@@ -57,49 +57,53 @@ jobs:
 
           # 1. Patch TSApplication.kt initApi()
           ts_app = Path("src/app/src/main/java/com/test/demo2/TSApplication.kt")
-          text = ts_app.read_text(encoding="utf-8")
-          old_init = '''    private fun initApi() {
-        val apiURL = WKSharedPreferencesUtil.getInstance().getSP("api_base_url")
-        if (TextUtils.isEmpty(apiURL)) {
-//            apiURL = ""
-//            WKApiConfig.initBaseURL(apiURL)
-            throw IllegalStateException("api_base_url 未设置，请先配置接口地址")
-        } else {
-            WKApiConfig.initBaseURLIncludeIP(apiURL)
-        }
-    }'''
-          new_init = '''    private fun initApi() {
-        var apiURL = WKSharedPreferencesUtil.getInstance().getSP("api_base_url")
-        if (TextUtils.isEmpty(apiURL)) {
-            apiURL = "https://api.154-36-185-215.sslip.io"
-            WKApiConfig.initBaseURL(apiURL)
-        } else {
-            WKApiConfig.initBaseURLIncludeIP(apiURL.trimEnd('/'))
-        }
-    }'''
-          normalized = text.replace("\r\n", "\n")
-          assert old_init in normalized, "Could not locate initApi() block in TSApplication.kt"
-          ts_app.write_text(normalized.replace(old_init, new_init, 1), encoding="utf-8")
+          text = ts_app.read_text(encoding="utf-8").replace("\r\n", "\n")
+          old_init = "\n".join([
+              "    private fun initApi() {",
+              '        val apiURL = WKSharedPreferencesUtil.getInstance().getSP("api_base_url")',
+              "        if (TextUtils.isEmpty(apiURL)) {",
+              '//            apiURL = ""',
+              "//            WKApiConfig.initBaseURL(apiURL)",
+              '            throw IllegalStateException("api_base_url 未设置，请先配置接口地址")',
+              "        } else {",
+              "            WKApiConfig.initBaseURLIncludeIP(apiURL)",
+              "        }",
+              "    }",
+          ])
+          new_init = "\n".join([
+              "    private fun initApi() {",
+              '        var apiURL = WKSharedPreferencesUtil.getInstance().getSP("api_base_url")',
+              "        if (TextUtils.isEmpty(apiURL)) {",
+              '            apiURL = "https://api.154-36-185-215.sslip.io"',
+              "            WKApiConfig.initBaseURL(apiURL)",
+              "        } else {",
+              "            WKApiConfig.initBaseURLIncludeIP(apiURL.trimEnd('/'))",
+              "        }",
+              "    }",
+          ])
+          assert old_init in text, "Could not locate initApi() block in TSApplication.kt"
+          ts_app.write_text(text.replace(old_init, new_init, 1), encoding="utf-8")
 
           # 2. Patch app/build.gradle signing & release buildType
           gradle_file = Path("src/app/build.gradle")
           g = gradle_file.read_text(encoding="utf-8").replace("\r\n", "\n")
 
-          signing_block = '''android {
-    signingConfigs {
-        release {
-            storeFile rootProject.file('tsdd-release.jks')
-            storePassword 'tsdd123456'
-            keyAlias 'tsdd'
-            keyPassword 'tsdd123456'
-            v1SigningEnabled true
-            v2SigningEnabled true
-        }
-    }'''
+          signing_block = "\n".join([
+              "android {",
+              "    signingConfigs {",
+              "        release {",
+              "            storeFile rootProject.file('tsdd-release.jks')",
+              "            storePassword 'tsdd123456'",
+              "            keyAlias 'tsdd'",
+              "            keyPassword 'tsdd123456'",
+              "            v1SigningEnabled true",
+              "            v2SigningEnabled true",
+              "        }",
+              "    }",
+          ])
           assert "android {" in g, "Could not locate android { in app/build.gradle"
           g = g.replace("android {", signing_block, 1)
 
-          # Replace release block safely
           release_pattern = re.compile(
               r"(release\s*\{[\s\S]*?)minifyEnabled\s+true([\s\S]*?)shrinkResources\s+true([\s\S]*?)//\s*signingConfig\s+signingConfigs\.release",
               re.MULTILINE,
@@ -222,7 +226,6 @@ jobs:
           test -n "$APP_PATH"
           cp -R "$APP_PATH" Payload/
           APP_BUNDLE=$(find Payload -maxdepth 1 -name "*.app" | head -n 1)
-          # 移除推送扩展与原描述文件，兼容免费个人 Apple ID 在 Sideloadly/AltStore/爱思助手自签
           rm -rf "$APP_BUNDLE/PlugIns" "$APP_BUNDLE/embedded.mobileprovision"
           codesign --force --deep --sign - "$APP_BUNDLE"
           zip -qry out/TangSengDaoDao-iOS-sideload.ipa Payload
