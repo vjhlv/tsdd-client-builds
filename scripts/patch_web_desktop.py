@@ -9,6 +9,11 @@ from pathlib import Path
 from PIL import Image
 from svg_utils import render_svg_rgba
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 SRC = Path("src")
 ASSETS = Path("builder/assets")
 API_BASE = "https://api.154-36-185-215.sslip.io"
