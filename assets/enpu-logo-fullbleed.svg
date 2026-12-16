@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="bgFull" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E4F0FE"/>
+    </linearGradient>
+    <linearGradient id="epBlueFull" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#69B3FF"/>
+      <stop offset="100%" stop-color="#3B82D6"/>
+    </linearGradient>
+  </defs>
+  <!-- 满铺无透明圆角底，供 iOS AppIcon 与 Android 启动图标由系统自动裁切 -->
+  <rect x="0" y="0" width="120" height="120" fill="url(#bgFull)"/>
+  <rect x="16" y="16" width="88" height="88" rx="20" fill="none" stroke="#B6D7FA" stroke-width="2.5" stroke-dasharray="14 8"/>
+  <path d="M31 39h25a4 4 0 0 1 0 8H39v9h14a4 4 0 0 1 0 8H39v9h17a4 4 0 0 1 0 8H31a4 4 0 0 1-4-4V43a4 4 0 0 1 4-4z" fill="url(#epBlueFull)"/>
+  <path d="M68 39h14c9.4 0 16 6 16 14.5S91.4 68 82 68h-8v9a4 4 0 0 1-8 0V43a4 4 0 0 1 2-4zm6 8v13h8c4.8 0 8-2.6 8-6.5S86.8 47 82 47h-8z" fill="#3B82D6"/>
+  <circle cx="88" cy="78" r="5" fill="#7AC0FF"/>
+</svg>
