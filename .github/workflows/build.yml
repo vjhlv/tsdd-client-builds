@@ -1,0 +1,362 @@
+name: Build TangSengDaoDao Multi-Platform Clients
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: '构建目标 (all / android / ios / desktop-win / desktop-mac)'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - android
+          - ios
+          - desktop-win
+          - desktop-mac
+
+jobs:
+  build-android:
+    name: Build Android APK
+    if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'android'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone TangSengDaoDaoAndroid
+        run: |
+          git clone --depth 1 -b master https://github.com/TangSengDaoDao/TangSengDaoDaoAndroid.git src
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Configure API URL, local.properties and Signing Keystore
+        run: |
+          set -euo pipefail
+          printf "sdk.dir=%s\napplicationId=com.test.ts\n" "$ANDROID_HOME" > src/local.properties
+
+          keytool -genkeypair -v \
+            -keystore src/tsdd-release.jks \
+            -alias tsdd \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -storepass tsdd123456 \
+            -keypass tsdd123456 \
+            -dname "CN=TangSengDaoDao, OU=IM, O=PrivateIM, L=SH, ST=SH, C=CN"
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          # 1. Patch TSApplication.kt initApi()
+          ts_app = Path("src/app/src/main/java/com/test/demo2/TSApplication.kt")
+          text = ts_app.read_text(encoding="utf-8")
+          old_init = '''    private fun initApi() {
+        val apiURL = WKSharedPreferencesUtil.getInstance().getSP("api_base_url")
+        if (TextUtils.isEmpty(apiURL)) {
+//            apiURL = ""
+//            WKApiConfig.initBaseURL(apiURL)
+            throw IllegalStateException("api_base_url 未设置，请先配置接口地址")
+        } else {
+            WKApiConfig.initBaseURLIncludeIP(apiURL)
+        }
+    }'''
+          new_init = '''    private fun initApi() {
+        var apiURL = WKSharedPreferencesUtil.getInstance().getSP("api_base_url")
+        if (TextUtils.isEmpty(apiURL)) {
+            apiURL = "https://api.154-36-185-215.sslip.io"
+            WKApiConfig.initBaseURL(apiURL)
+        } else {
+            WKApiConfig.initBaseURLIncludeIP(apiURL.trimEnd('/'))
+        }
+    }'''
+          normalized = text.replace("\r\n", "\n")
+          assert old_init in normalized, "Could not locate initApi() block in TSApplication.kt"
+          ts_app.write_text(normalized.replace(old_init, new_init, 1), encoding="utf-8")
+
+          # 2. Patch app/build.gradle signing & release buildType
+          gradle_file = Path("src/app/build.gradle")
+          g = gradle_file.read_text(encoding="utf-8").replace("\r\n", "\n")
+
+          signing_block = '''android {
+    signingConfigs {
+        release {
+            storeFile rootProject.file('tsdd-release.jks')
+            storePassword 'tsdd123456'
+            keyAlias 'tsdd'
+            keyPassword 'tsdd123456'
+            v1SigningEnabled true
+            v2SigningEnabled true
+        }
+    }'''
+          assert "android {" in g, "Could not locate android { in app/build.gradle"
+          g = g.replace("android {", signing_block, 1)
+
+          # Replace release block safely
+          release_pattern = re.compile(
+              r"(release\s*\{[\s\S]*?)minifyEnabled\s+true([\s\S]*?)shrinkResources\s+true([\s\S]*?)//\s*signingConfig\s+signingConfigs\.release",
+              re.MULTILINE,
+          )
+          g_new, count = release_pattern.subn(
+              r"\1minifyEnabled false\2shrinkResources false\3signingConfig signingConfigs.release",
+              g,
+              count=1,
+          )
+          assert count == 1, "Could not patch release buildType in app/build.gradle"
+          g_new = g_new.replace("proguard-android.txt", "proguard-android-optimize.txt")
+          gradle_file.write_text(g_new, encoding="utf-8")
+          print("Android patches applied successfully.")
+          PY
+
+          grep -n "api.154-36-185-215.sslip.io" src/app/src/main/java/com/test/demo2/TSApplication.kt
+          grep -n "signingConfig signingConfigs.release" src/app/build.gradle
+
+      - name: Build Signed Release APK
+        working-directory: src
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Verify APK Signature & Collect Artifact
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          APK_PATH=$(find src/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          echo "Found APK: $APK_PATH"
+          test -n "$APK_PATH"
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          echo "Using apksigner: $APKSIGNER"
+          "$APKSIGNER" verify --verbose "$APK_PATH"
+          cp "$APK_PATH" out/TangSengDaoDao-Android.apk
+          ls -lh out/TangSengDaoDao-Android.apk
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: out/TangSengDaoDao-Android.apk
+
+  build-ios:
+    name: Build iOS Sideload IPA
+    if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'ios'
+    runs-on: macos-latest
+    steps:
+      - name: Clone TangSengDaoDaoiOS
+        run: |
+          git clone --depth 1 -b main https://github.com/TangSengDaoDao/TangSengDaoDaoiOS.git src
+
+      - name: Patch API Server & Xcode 15/16 Compatibility
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          # 1. Patch AppDelegate.m SERVER_IP
+          app_delegate = Path("src/TangSengDaoDao/AppDelegate.m")
+          txt = app_delegate.read_text(encoding="utf-8")
+          old_def = '#define SERVER_IP @"api.botgate.cn"'
+          new_def = '#define SERVER_IP @"api.154-36-185-215.sslip.io"'
+          assert old_def in txt, "Could not find SERVER_IP macro in AppDelegate.m"
+          txt = txt.replace(old_def, new_def, 1)
+          assert '#define HTTPS_ON true' in txt, "HTTPS_ON is not true in AppDelegate.m"
+          app_delegate.write_text(txt, encoding="utf-8")
+
+          # 2. Patch deployment target 8.0-11.x -> 12.0 across pbxproj & xcconfig
+          dep_re = re.compile(r"IPHONEOS_DEPLOYMENT_TARGET\s*=\s*(?:8|9|10|11)\.[0-9]+;")
+          patched_dep = 0
+          for pattern in ["src/Pods/**/*.pbxproj", "src/Pods/**/*.xcconfig", "src/TangSengDaoDaoiOS.xcodeproj/**/*.pbxproj"]:
+              for f in Path(".").glob(pattern):
+                  c = f.read_text(encoding="utf-8", errors="ignore")
+                  c2, n = dep_re.subn("IPHONEOS_DEPLOYMENT_TARGET = 12.0;", c)
+                  if n > 0:
+                      f.write_text(c2, encoding="utf-8")
+                      patched_dep += n
+
+          # 3. Replace deprecated DT_TOOLCHAIN_DIR with TOOLCHAIN_DIR in Pods scripts/xcconfig
+          patched_tc = 0
+          for pattern in ["src/Pods/**/*.sh", "src/Pods/**/*.xcconfig"]:
+              for f in Path(".").glob(pattern):
+                  c = f.read_text(encoding="utf-8", errors="ignore")
+                  if "DT_TOOLCHAIN_DIR" in c:
+                      f.write_text(c.replace("DT_TOOLCHAIN_DIR", "TOOLCHAIN_DIR"), encoding="utf-8")
+                      patched_tc += 1
+
+          print(f"iOS patches applied: dep_targets={patched_dep}, toolchain_files={patched_tc}")
+          PY
+          grep -n "SERVER_IP" src/TangSengDaoDao/AppDelegate.m
+          xcodebuild -version
+
+      - name: Build Unsigned Release App for iphoneos
+        working-directory: src
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -workspace TangSengDaoDaoiOS.xcworkspace \
+            -scheme WuKongChatiOS \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath ../build \
+            ARCHS="arm64" \
+            ONLY_ACTIVE_ARCH=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            ENABLE_BITCODE=NO
+
+      - name: Package Sideload-Ready IPA
+        run: |
+          set -euo pipefail
+          mkdir -p Payload out
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          echo "Found .app: $APP_PATH"
+          test -n "$APP_PATH"
+          cp -R "$APP_PATH" Payload/
+          APP_BUNDLE=$(find Payload -maxdepth 1 -name "*.app" | head -n 1)
+          # 移除推送扩展与原描述文件，兼容免费个人 Apple ID 在 Sideloadly/AltStore/爱思助手自签
+          rm -rf "$APP_BUNDLE/PlugIns" "$APP_BUNDLE/embedded.mobileprovision"
+          codesign --force --deep --sign - "$APP_BUNDLE"
+          zip -qry out/TangSengDaoDao-iOS-sideload.ipa Payload
+          ls -lh out/TangSengDaoDao-iOS-sideload.ipa
+
+      - name: Upload iOS IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa
+          path: out/TangSengDaoDao-iOS-sideload.ipa
+
+  build-desktop:
+    name: Build Desktop (${{ matrix.os }})
+    if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'desktop-win' || inputs.target == 'desktop-mac'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - name: Skip Non-Selected Platform
+        id: check
+        shell: bash
+        run: |
+          TARGET="${{ inputs.target || 'all' }}"
+          if [ "$TARGET" = "desktop-win" ] && [ "${{ matrix.os }}" != "windows-latest" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif [ "$TARGET" = "desktop-mac" ] && [ "${{ matrix.os }}" != "macos-latest" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Clone TangSengDaoDaoWeb
+        if: steps.check.outputs.skip != 'true'
+        shell: bash
+        run: |
+          git clone --depth 1 -b main https://github.com/TangSengDaoDao/TangSengDaoDaoWeb.git src
+
+      - name: Setup Node.js 18
+        if: steps.check.outputs.skip != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+
+      - name: Patch API URL & Electron Builder Config
+        if: steps.check.outputs.skip != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if python3 --version >/dev/null 2>&1; then PY_BIN=python3; else PY_BIN=python; fi
+          "$PY_BIN" - <<'PY'
+          from pathlib import Path
+          import re
+
+          # 1. Patch apps/web/src/index.tsx
+          idx = Path("src/apps/web/src/index.tsx")
+          t = idx.read_text(encoding="utf-8")
+          assert 'const apiURL = "https://api.botgate.cn/v1/"' in t, "apiURL not found in index.tsx"
+          t = t.replace(
+              'const apiURL = "https://api.botgate.cn/v1/"',
+              'const apiURL = "https://api.154-36-185-215.sslip.io/v1/"',
+              1,
+          )
+          assert 'WKApp.apiClient.config.apiURL = "/api/v1/"' in t, "fallback apiURL not found in index.tsx"
+          t = t.replace(
+              'WKApp.apiClient.config.apiURL = "/api/v1/"',
+              'WKApp.apiClient.config.apiURL = apiURL',
+              1,
+          )
+          idx.write_text(t, encoding="utf-8")
+
+          # 2. Patch apps/web/src-election/main/confing.ts
+          cfg = Path("src/apps/web/src-election/main/confing.ts")
+          c = cfg.read_text(encoding="utf-8")
+          assert "https://api.botgate.cn/" in c, "updataUrl not found in confing.ts"
+          c = c.replace("https://api.botgate.cn/", "https://api.154-36-185-215.sslip.io/")
+          cfg.write_text(c, encoding="utf-8")
+
+          # 3. Patch apps/web/electron-builder.js
+          eb = Path("src/apps/web/electron-builder.js")
+          e = eb.read_text(encoding="utf-8")
+          assert "https://api.botgate.cn/v1/common/pcupdater/" in e, "publish url not found in electron-builder.js"
+          e = e.replace(
+              "https://api.botgate.cn/v1/common/pcupdater/",
+              "https://api.154-36-185-215.sslip.io/v1/common/pcupdater/",
+          )
+          e = re.sub(r"electronDownload\s*:\s*\{[\s\S]*?\}\s*,?", "", e, count=1)
+          eb.write_text(e, encoding="utf-8")
+          print("Desktop patches applied successfully.")
+          PY
+          grep -n "api.154-36-185-215.sslip.io" src/apps/web/src/index.tsx src/apps/web/src-election/main/confing.ts src/apps/web/electron-builder.js
+
+      - name: Install Dependencies & Build Web Bundle
+        if: steps.check.outputs.skip != 'true'
+        working-directory: src
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          yarn --version || npm install -g yarn
+          yarn install --network-timeout=300000
+          yarn build
+
+      - name: Build Windows Electron Installer
+        if: steps.check.outputs.skip != 'true' && matrix.os == 'windows-latest'
+        working-directory: src
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          yarn build-ele:win
+          mkdir -p ../out
+          ls -la apps/web/dist-ele/
+          EXE_FILE=$(ls -1 apps/web/dist-ele/*.exe | head -n 1)
+          cp "$EXE_FILE" ../out/TangSengDaoDao-Windows-Setup.exe
+          ls -lh ../out/
+
+      - name: Build macOS Electron DMG
+        if: steps.check.outputs.skip != 'true' && matrix.os == 'macos-latest'
+        working-directory: src
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          yarn build-ele:mac
+          mkdir -p ../out
+          ls -la apps/web/dist-ele/
+          cp apps/web/dist-ele/*.dmg ../out/
+          ls -lh ../out/
+
+      - name: Upload Desktop Artifacts
+        if: steps.check.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.os }}
+          path: out/*
