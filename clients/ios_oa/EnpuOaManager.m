@@ -581,6 +581,21 @@ completionHandler:(void (^)(BOOL))completionHandler {
     });
 }
 
+- (NSString *)apiOrigin {
+    NSString *rawApi = [WKApp shared].config.apiBaseUrl ?: @"";
+    rawApi = [rawApi stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    while ([rawApi hasSuffix:@"/"]) {
+        rawApi = [rawApi substringToIndex:rawApi.length - 1];
+    }
+    if (rawApi.length >= 3 && [[rawApi substringFromIndex:rawApi.length - 3].lowercaseString isEqualToString:@"/v1"]) {
+        rawApi = [rawApi substringToIndex:rawApi.length - 3];
+    }
+    while ([rawApi hasSuffix:@"/"]) {
+        rawApi = [rawApi substringToIndex:rawApi.length - 1];
+    }
+    return rawApi;
+}
+
 - (NSString *)installedVersionString {
     NSString *ver = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     return (ver.length > 0) ? ver : @"1.0.0";
