@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 from PIL import Image
 from svg_utils import render_svg_rgba
 
@@ -17,12 +18,15 @@ if hasattr(sys.stderr, "reconfigure"):
 
 SRC = Path(os.environ.get("ENPU_SRC_DIR", "src"))
 ASSETS = Path(os.environ.get("ENPU_ASSETS_DIR", "builder/brand"))
+WIN7_COMPAT = os.environ.get("ENPU_WIN7_COMPAT", "").strip() == "1"
 API_BASE = os.environ.get("ENPU_API_URL", "").strip().rstrip("/")
 if not API_BASE:
     raise SystemExit("错误：请通过环境变量 ENPU_API_URL 指定服务端 API 地址（如 https://api.im.enpu.com）")
 if API_BASE.endswith("/v1"):
     API_BASE = API_BASE[:-3]
 API_V1 = f"{API_BASE}/v1/"
+API_HOST = (urlparse(API_BASE).hostname or "").strip().lower()
+ROOT_DOMAIN = API_HOST[4:] if API_HOST.startswith("api.") else API_HOST
 
 ENPU_THEME_CSS = """
 /* =========================================================
@@ -351,8 +355,127 @@ def patch_enpu_rtc():
   }'''
     if "setPermissionRequestHandler" not in em:
         em = em.replace(ready_anchor, perm_snippet, 1)
+
+    # 3b. 原生截图插件安全懒加载（防止老旧 Win7 / 32位系统缺失 VC++ 运行库导致主进程闪退）
+    static_shot_import = 'import Screenshots from "electron-screenshots";'
+    safe_shot_loader = '''const Screenshots: any = (() => {
+  try {
+    const mod = require("electron-screenshots");
+    return mod.default || mod;
+  } catch (err) {
+    console.warn("enpu electron-screenshots unavailable, fallback to dummy:", err);
+    return class DummyScreenshots {
+      on() {}
+      startCapture() {}
+      endCapture() {}
+    };
+  }
+})();'''
+    if static_shot_import in em:
+        em = em.replace(static_shot_import, safe_shot_loader, 1)
+
+    old_shot_new = '''  screenshots = new Screenshots({
+    singleWindow: true,
+  });'''
+    safe_shot_new = '''  try {
+    screenshots = new Screenshots({
+      singleWindow: true,
+    });
+  } catch (err) {
+    console.warn("enpu screenshots init failed, fallback to dummy:", err);
+    screenshots = { on() {}, startCapture() {}, endCapture() {} };
+  }'''
+    if old_shot_new in em:
+        em = em.replace(old_shot_new, safe_shot_new, 1)
+
     elec_main.write_text(em, encoding="utf-8")
-    print("[Web/Desktop] 恩普 1v1 音视频通话组件与 Electron 媒体权限补丁完成")
+    print("[Web/Desktop] 恩普 1v1 音视频通话组件、截图降级保护与 Electron 媒体权限补丁完成")
+
+
+def patch_win7_compat():
+    """Windows 7 SP1 / 8.1 (32/64 位通用) 专用兼容补丁（Electron 22.3.27 LTS）"""
+    if not WIN7_COMPAT:
+        return
+
+    # 1. 锁定 Electron 22.3.27（官方最后支持 Win7 SP1 的 LTS 版本）及兼容 Node 16 的依赖
+    pkg_file = SRC / "apps/web/package.json"
+    pkg = json.loads(pkg_file.read_text(encoding="utf-8"))
+    pkg.setdefault("devDependencies", {})["electron"] = "22.3.27"
+    pkg.setdefault("devDependencies", {})["electron-builder"] = "24.13.3"
+    pkg.setdefault("dependencies", {})["electron-updater"] = "5.3.0"
+    pkg.setdefault("dependencies", {})["electron-log"] = "4.4.8"
+    pkg_file.write_text(json.dumps(pkg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    # 2. 更新 electron-builder.js：关闭原生重编译并打包 x64 + ia32 双架构通用 NSIS 安装包
+    eb = SRC / "apps/web/electron-builder.js"
+    e = eb.read_text(encoding="utf-8").replace("\r\n", "\n")
+    e = e.replace("buildDependenciesFromSource: true", "buildDependenciesFromSource: false")
+    e, n_tgt = re.subn(
+        r'target:\s*\["nsis",\s*"zip"\]',
+        'target: [{ target: "nsis", arch: ["x64", "ia32"] }]',
+        e,
+        count=1,
+    )
+    assert n_tgt == 1, "Win7 补丁：electron-builder.js 未匹配到 win.target"
+    e, n_art = re.subn(
+        r'artifactName:\s*"\$\{productName\}-Setup-\$\{version\}\.\$\{ext\}"',
+        'artifactName: "EnpuIM-Win7-Setup.${ext}"',
+        e,
+        count=1,
+    )
+    assert n_art == 1, "Win7 补丁：electron-builder.js 未匹配到 win.artifactName"
+    eb.write_text(e, encoding="utf-8", newline="\n")
+
+    # 3. 主进程注入：老旧 Win7/8 集显自动禁用硬件加速防白屏 + 自有企业域名缺失根证书信任兜底
+    elec_main = SRC / "apps/web/src-election/main/index.ts"
+    em = elec_main.read_text(encoding="utf-8").replace("\r\n", "\n")
+    ready_anchor = 'app.on("ready", () => {'
+    assert ready_anchor in em, "Win7 补丁：Electron main/index.ts 未找到 app.on(ready)"
+
+    win7_pre_ready = f'''// EnpuIM Windows 7 / 8 / 8.1 专用兼容保护（老集显防白屏 + 缺失 ISRG Root X1 根证书时的企业自有域名兜底）
+const ENPU_TRUSTED_API_HOST = {json.dumps(API_HOST)};
+const ENPU_TRUSTED_ROOT_DOMAIN = {json.dumps(ROOT_DOMAIN)};
+const isEnpuTrustedHost = (host: string): boolean => {{
+  const h = (host || "").trim().toLowerCase();
+  if (!h) return false;
+  if (ENPU_TRUSTED_API_HOST && h === ENPU_TRUSTED_API_HOST) return true;
+  if (ENPU_TRUSTED_ROOT_DOMAIN && (h === ENPU_TRUSTED_ROOT_DOMAIN || h.endsWith("." + ENPU_TRUSTED_ROOT_DOMAIN))) return true;
+  return false;
+}};
+try {{
+  const osMod = require("os");
+  if (process.platform === "win32" && /^(6\\.1|6\\.2|6\\.3)\\./.test(osMod.release())) {{
+    app.disableHardwareAcceleration();
+  }}
+}} catch (_e) {{}}
+
+app.on("certificate-error", (event, _webContents, url, _error, _certificate, callback) => {{
+  try {{
+    const host = new URL(url).hostname;
+    if (isEnpuTrustedHost(host)) {{
+      event.preventDefault();
+      callback(true);
+      return;
+    }}
+  }} catch (_e) {{}}
+  callback(false);
+}});
+
+{ready_anchor}
+  try {{
+    session.defaultSession.setCertificateVerifyProc((request: any, callback: (result: number) => void) => {{
+      if (isEnpuTrustedHost(request?.hostname || "")) {{
+        callback(0);
+        return;
+      }}
+      callback(-3);
+    }});
+  }} catch (_e) {{}}'''
+
+    if "ENPU_TRUSTED_ROOT_DOMAIN" not in em:
+        em = em.replace(ready_anchor, win7_pre_ready, 1)
+    elec_main.write_text(em, encoding="utf-8", newline="\n")
+    print(f"[Web/Desktop] Windows 7 SP1 兼容模式 (Electron 22.3.27, x64+ia32, trusted={ROOT_DOMAIN}) 补丁完成")
 
 
 def patch_enpu_oa():
@@ -509,6 +632,7 @@ def patch_icons():
 if __name__ == "__main__":
     patch_api_and_electron_config()
     patch_enpu_rtc()
+    patch_win7_compat()
     patch_enpu_oa()
     patch_html_strings_and_css()
     patch_icons()

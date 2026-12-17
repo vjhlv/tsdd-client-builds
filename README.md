@@ -100,7 +100,7 @@ sudo bash /opt/enpu-im/server/scripts/create-user.sh 13800000002 Enpu2026! 测�
 | `server/scripts/create-user.sh` | 命令行快速注册员工账号脚本 |
 | `clients/oa_web/` | 企业微信风 OA 审批工作台、四步可视化流程设计器、企业通讯录与组织权限管理前端源码（React + TypeScript + Vite） |
 | `clients/` | Android / iOS / Windows / macOS / Web 五端自动化换皮、WebRTC 音视频模块（`*_rtc/`）与免登 OA 原生桥接模块（`web_oa/`、`android_oa/`、`ios_oa/`） |
-| `.github/workflows/build.yml` | GitHub Actions 免费五端客户端一键云打包工作流 |
+| `.github/workflows/build.yml` | GitHub Actions 免费全平台客户端一键云打包工作流（含 Android / iOS / Windows 10·11 / Windows 7 32·64位兼容版 / macOS arm64·x64 / Web） |
 | `docs/` | 分步安装配置、客户端打包分发与日常运维迁移文档 |
 
 ---

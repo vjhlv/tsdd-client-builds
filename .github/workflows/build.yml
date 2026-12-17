@@ -9,7 +9,7 @@ on:
         default: 'https://api.im.example.com'
         type: string
       target:
-        description: '构建目标 (all / oa-web / android / ios / desktop / desktop-win / desktop-mac)'
+        description: '构建目标 (all / oa-web / android / ios / desktop / desktop-win / desktop-win7 / desktop-mac)'
         required: false
         default: 'all'
         type: choice
@@ -20,6 +20,7 @@ on:
           - ios
           - desktop
           - desktop-win
+          - desktop-win7
           - desktop-mac
 
 jobs:
@@ -361,3 +362,73 @@ jobs:
         with:
           name: enpu-desktop-${{ matrix.os }}
           path: out/*
+
+  build-desktop-win7:
+    name: Build EnpuIM Windows 7 Compat (32/64-bit)
+    if: inputs.target == 'all' || inputs.target == 'desktop' || inputs.target == 'desktop-win' || inputs.target == 'desktop-win7'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout EnpuIM Repo
+        uses: actions/checkout@v4
+        with:
+          path: builder
+
+      - name: Clone TangSengDaoDaoWeb
+        shell: bash
+        run: |
+          git clone --depth 1 -b main https://github.com/TangSengDaoDao/TangSengDaoDaoWeb.git src
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Apply Enpu Scheme B & Windows 7 (Electron 22.3.27) Patch
+        shell: bash
+        env:
+          ENPU_API_URL: ${{ inputs.api_url }}
+          ENPU_ASSETS_DIR: builder/brand
+          ENPU_WIN7_COMPAT: "1"
+        run: |
+          set -euo pipefail
+          if python3 --version >/dev/null 2>&1; then PY_BIN=python3; else PY_BIN=python; fi
+          "$PY_BIN" -m venv .venv
+          if [ -x ".venv/Scripts/python.exe" ]; then
+            VENV_PY=".venv/Scripts/python.exe"
+          else
+            VENV_PY=".venv/bin/python"
+          fi
+          "$VENV_PY" -m pip install --quiet resvg-py pillow
+          "$VENV_PY" builder/clients/patch_web_desktop.py
+
+      - name: Install Dependencies & Build Web Bundle (Win7 Compat)
+        working-directory: src
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          NODE_OPTIONS: "--openssl-legacy-provider"
+        run: |
+          yarn --version || npm install -g yarn
+          yarn install --ignore-engines --network-timeout=300000
+          yarn build
+
+      - name: Build Windows 7 32/64-bit Universal NSIS Installer
+        working-directory: src
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          NODE_OPTIONS: "--openssl-legacy-provider"
+        run: |
+          set -euo pipefail
+          yarn build-ele:win
+          mkdir -p ../out
+          EXE_FILE=$(ls -1 apps/web/dist-ele/*.exe | head -n 1)
+          test -n "$EXE_FILE"
+          cp "$EXE_FILE" ../out/EnpuIM-Win7-Setup.exe
+          ls -lh ../out/
+
+      - name: Upload EnpuIM Windows 7 Compat Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: enpu-desktop-win7
+          path: out/EnpuIM-Win7-Setup.exe

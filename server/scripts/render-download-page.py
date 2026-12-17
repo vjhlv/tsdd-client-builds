@@ -546,6 +546,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     .plat-badge.blue    { background: #EBF4FF; border-color: #BFDBFE; color: #2563EB; }
     .plat-badge.cyan    { background: #ECFEFF; border-color: #A5F3FC; color: #0891B2; }
     .plat-badge.amber   { background: #FFFBEB; border-color: #FDE68A; color: #D97706; }
+    .plat-badge.slate   { background: #F1F5F9; border-color: #CBD5E1; color: #334155; }
 
     .plat-name { font-size: 14.5px; font-weight: 600; color: var(--ink); display: block; line-height: 1.3; }
     .plat-req  { font-size: 12px; color: var(--muted); display: block; margin-top: 2px; }
@@ -1083,6 +1084,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
                 <div class="def-desc">双击 <code>.exe</code> 若弹出 Windows SmartScreen 蓝色提示框，点击「更多信息」→「仍要运行」。关闭主窗口默认最小化至右下角托盘常驻。</div>
               </div>
               <div class="def-row">
+                <div class="def-term"><span class="jewel-dot indigo"></span>Windows 7 SP1（32/64 位）</div>
+                <div class="def-desc">老旧办公电脑请下载「<strong>Windows 7 兼容版</strong>」（<code>EnpuIM-Win7-Setup.exe</code>，支持 32 位与 64 位系统自动适配）。已内置老旧集显防白屏保护与缺失根证书直连兜底，安装后即可直接登录聊天、音视频通话与使用审批工作台。</div>
+              </div>
+              <div class="def-row">
                 <div class="def-term"><span class="jewel-dot emerald"></span>macOS 架构区分</div>
                 <div class="def-desc">点击屏幕左上角  → 关于本机：Apple M1–M4 请下载 <code>arm64.dmg</code>，Intel 处理器请下载 <code>x64.dmg</code>，打开后拖入「应用程序」文件夹。</div>
               </div>
@@ -1277,6 +1282,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         autoDoc = "doc3";
       } else if (/Mac OS X|Macintosh/i.test(ua)) {
         osKey = "macos";
+      } else if (/Windows NT 6\.[123]/i.test(ua) && ENPU_PACKAGES["windows_win7"] && ENPU_PACKAGES["windows_win7"].exists === "1") {
+        osKey = "windows_win7";
+        autoDoc = "doc4";
       } else if (/Windows/i.test(ua)) {
         osKey = "windows";
       }
@@ -1335,7 +1343,14 @@ def main() -> None:
 
     apk = find_first(dl_dir, ["EnpuIM-Android.apk", "*.apk"])
     ipa = find_first(dl_dir, ["EnpuIM-iOS-sideload.ipa", "*.ipa"])
-    exe = find_first(dl_dir, ["EnpuIM-Windows-Setup.exe", "*.exe"])
+    exe_win7 = find_first(dl_dir, ["EnpuIM-Win7-Setup.exe", "*Win7*.exe", "*win7*.exe"])
+    exe = find_first(dl_dir, ["EnpuIM-Windows-Setup.exe"])
+    if not exe:
+        for cand in sorted(dl_dir.glob("*.exe")):
+            if exe_win7 and cand == exe_win7:
+                continue
+            exe = cand
+            break
     dmg_arm = find_first(dl_dir, ["*arm64*.dmg"])
     dmg_x64 = find_first(dl_dir, ["*x64*.dmg", "*amd64*.dmg"])
 
@@ -1345,11 +1360,12 @@ def main() -> None:
 
     apk_meta = build_file_meta(apk, "下载 Android / 鸿蒙安装包 (.apk)", "下载 .apk ↓")
     ipa_meta = build_file_meta(ipa, "下载 iPhone / iPad 安装包 (.ipa)", "下载 .ipa ↓")
-    exe_meta = build_file_meta(exe, "下载 Windows 64 位安装包 (.exe)", "下载 .exe ↓")
+    exe_meta = build_file_meta(exe, "下载 Windows 10/11 安装包 (.exe)", "下载 .exe ↓")
+    win7_meta = build_file_meta(exe_win7, "下载 Windows 7 兼容版 (.exe)", "下载 Win7 版 ↓")
     arm_meta = build_file_meta(dmg_arm, "下载 macOS M 芯片安装包 (.dmg)", "下载 .dmg ↓")
     x64_meta = build_file_meta(dmg_x64, "下载 macOS Intel 安装包 (.dmg)", "下载 .dmg ↓")
 
-    all_existing = [p for p in [apk, ipa, exe, dmg_arm, dmg_x64] if p and p.exists()]
+    all_existing = [p for p in [apk, ipa, exe, exe_win7, dmg_arm, dmg_x64] if p and p.exists()]
     if all_existing:
         latest_file = max(all_existing, key=lambda p: p.stat().st_mtime)
         latest_date = format_date(latest_file)
@@ -1417,10 +1433,19 @@ def main() -> None:
                 "windows",
                 "blue",
                 svg_win,
-                "Windows",
+                "Windows 10 / 11",
                 "Windows 10 / 11 (64-bit)",
                 exe_meta,
                 is_default_match=(default_match_key == "windows"),
+            ),
+            render_ledger_row(
+                "windows_win7",
+                "slate",
+                svg_win,
+                "Windows 7 兼容版",
+                "Windows 7 SP1 / 8.1 (32/64 位通用)",
+                win7_meta,
+                is_default_match=False,
             ),
             render_ledger_row(
                 "macos",
@@ -1479,6 +1504,7 @@ def main() -> None:
             "android": apk_meta,
             "ios": ipa_meta,
             "windows": exe_meta,
+            "windows_win7": win7_meta,
             "macos": arm_meta,
             "macos_intel": x64_meta,
         },
