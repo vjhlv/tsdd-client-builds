@@ -15,6 +15,7 @@ echo "=== 1. 系统服务与资源概览 ==="
 if systemctl is-active --quiet caddy; then ok "caddy 服务运行中"; else fail "caddy 服务未运行"; fi
 if systemctl is-active --quiet coturn; then ok "coturn STUN/TURN 服务运行中"; else fail "coturn 服务未运行"; fi
 if systemctl is-active --quiet enpu-rtc; then ok "enpu-rtc 音视频信令服务运行中"; else fail "enpu-rtc 服务未运行"; fi
+if systemctl is-active --quiet enpu-oa; then ok "enpu-oa 组织权限与审批工作流服务运行中"; else fail "enpu-oa 服务未运行"; fi
 free -h | awk 'NR<=3{print "  " $0}'
 df -h / | awk 'NR==2{print "  根分区磁盘: 已用 " $3 " / 共 " $2 " (" $5 ")"}'
 
@@ -62,6 +63,20 @@ else
   fail "coturn UDP 3478 未监听"
 fi
 
+OA_HEALTH="$(curl -fsS --max-time 5 http://127.0.0.1:8096/v1/oa/health 2>/dev/null || echo 'ERROR')"
+if echo "${OA_HEALTH}" | grep -Eq '"status"[[:space:]]*:[[:space:]]*"up"'; then
+  ok "组织与审批引擎 /v1/oa/health -> ${OA_HEALTH}"
+else
+  fail "组织与审批引擎异常 -> ${OA_HEALTH}"
+fi
+
+OA_WEB_CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8096/oa-web/ || echo 000)"
+if [[ "${OA_WEB_CODE}" == "200" ]]; then
+  ok "OA 工作台静态页面 /oa-web/ -> HTTP ${OA_WEB_CODE}"
+else
+  fail "OA 工作台静态页面异常 /oa-web/ -> HTTP ${OA_WEB_CODE}"
+fi
+
 echo ""
 echo "=== 4. 公网 HTTPS 与 WSS 外部连通性检查 ==="
 if [[ -f "${ENV_FILE}" ]]; then
@@ -69,7 +84,15 @@ if [[ -f "${ENV_FILE}" ]]; then
   # shellcheck disable=SC1090
   source "${ENV_FILE}"
   set +a
-  for url in "${TS_EXTERNAL_WEBLOGINURL}/" "${TS_EXTERNAL_WEBLOGINURL}/download/" "${TS_EXTERNAL_BASEURL}/v1/health" "${TS_EXTERNAL_BASEURL}/v1/rtc/health" "${TS_MINIO_DOWNLOADURL}/minio/health/live"; do
+  for url in \
+    "${TS_EXTERNAL_WEBLOGINURL}/" \
+    "${TS_EXTERNAL_WEBLOGINURL}/oa-web/" \
+    "${TS_EXTERNAL_WEBLOGINURL}/api/v1/oa/health" \
+    "${TS_EXTERNAL_WEBLOGINURL}/download/" \
+    "${TS_EXTERNAL_BASEURL}/v1/health" \
+    "${TS_EXTERNAL_BASEURL}/v1/rtc/health" \
+    "${TS_EXTERNAL_BASEURL}/v1/oa/health" \
+    "${TS_MINIO_DOWNLOADURL}/minio/health/live"; do
     code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 "${url}" || echo 000)"
     if [[ "${code}" == "200" ]]; then
       ok "HTTPS ${code} -> ${url}"

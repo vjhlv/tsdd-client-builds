@@ -12,6 +12,7 @@ if hasattr(sys.stdout, "reconfigure"):
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 RTC_SRC_DIR = SCRIPT_DIR / "android_rtc"
+OA_SRC_DIR = SCRIPT_DIR / "android_oa"
 SRC = Path(os.environ.get("ENPU_SRC_DIR", "src"))
 ASSETS = Path(os.environ.get("ENPU_ASSETS_DIR", "builder/brand"))
 API_URL = os.environ.get("ENPU_API_URL", "").strip().rstrip("/")
@@ -348,20 +349,37 @@ def patch_background_push_and_keepalive():
         )
         assert "</application>" in mf, "AndroidManifest.xml 未找到 </application>"
         mf = mf.replace("</application>", call_activity_decl, 1)
+    if "EnpuOaWebActivity" not in mf:
+        oa_activity_decl = (
+            '        <activity\n'
+            '            android:name="com.test.demo2.EnpuOaWebActivity"\n'
+            '            android:exported="false"\n'
+            '            android:configChanges="orientation|screenSize|keyboardHidden"\n'
+            '            android:windowSoftInputMode="adjustResize" />\n'
+            '    </application>'
+        )
+        assert "</application>" in mf, "AndroidManifest.xml 未找到 </application>"
+        mf = mf.replace("</application>", oa_activity_decl, 1)
     assert "com.test.demo2.EnpuCallActivity" in mf, "AndroidManifest.xml 未注册 EnpuCallActivity"
+    assert "com.test.demo2.EnpuOaWebActivity" in mf, "AndroidManifest.xml 未注册 EnpuOaWebActivity"
     write_lf(manifest, mf)
 
-    # 5. TSApplication.kt: 禁止 onBack 断连与注销监听、启动保活与 RTC 信令、升级消息/通话通知渠道为 IMPORTANCE_HIGH + 锁屏公开
+    # 5. TSApplication.kt: 禁止 onBack 断连与注销监听、启动保活与 RTC/OA 模块、升级消息/通话通知渠道为 IMPORTANCE_HIGH + 锁屏公开
     ts_app = SRC / "app/src/main/java/com/test/demo2/TSApplication.kt"
     ts = ts_app.read_text(encoding="utf-8").replace("\r\n", "\n")
 
-    # 5a. initAll() 中初始化 EnpuRtcManager
+    # 5a. initAll() 中初始化 EnpuRtcManager 与 EnpuOaManager
     old_init_all_tail = "        addAppFrontBack()\n        addListener()"
-    new_init_all_tail = "        addAppFrontBack()\n        addListener()\n        EnpuRtcManager.init(this)"
+    new_init_all_tail = (
+        "        addAppFrontBack()\n"
+        "        addListener()\n"
+        "        EnpuRtcManager.init(this)\n"
+        "        EnpuOaManager.init(this)"
+    )
     assert old_init_all_tail in ts, "TSApplication.kt 未找到 initAll() 尾部调用"
     ts = ts.replace(old_init_all_tail, new_init_all_tail, 1)
 
-    # 5b. onActivityResumed 中进入主页后自动拉起前台保活服务并确保 RTC 信令在线
+    # 5b. onActivityResumed 中进入主页后自动拉起前台保活服务并确保 RTC 信令与 OA 待办角标同步
     old_resumed = """            override fun onActivityResumed(p0: Activity) {
                 ActManagerUtils.getInstance().currentActivity = p0
             }"""
@@ -370,12 +388,13 @@ def patch_background_push_and_keepalive():
                 if (!TextUtils.isEmpty(WKConfig.getInstance().token) && p0.javaClass.name.endsWith("TabActivity")) {
                     EnpuKeepAliveService.start(this@TSApplication)
                     EnpuRtcManager.ensureConnected()
+                    EnpuOaManager.refreshBadgeFromServer()
                 }
             }"""
     assert old_resumed in ts, "TSApplication.kt 未找到 onActivityResumed"
     ts = ts.replace(old_resumed, new_resumed, 1)
 
-    # 5c. onFront 追加保活启动与 RTC 重连；onBack 彻底移除 stopConn() 与 removeListener()
+    # 5c. onFront 追加保活启动、RTC 重连与 OA 角标同步；onBack 彻底移除 stopConn() 与 removeListener()
     old_front_back = re.compile(
         r"override fun onFront\(\) \{[\s\S]*?override fun onBack\(\) \{[\s\S]*?putLong\(\"lock_start_time\", WKTimeUtils\.getInstance\(\)\.currentSeconds\)\s*\}",
         re.MULTILINE,
@@ -387,6 +406,7 @@ def patch_background_push_and_keepalive():
                     UserModel.getInstance().getOnlineUsers()
                     EnpuKeepAliveService.start(this@TSApplication)
                     EnpuRtcManager.ensureConnected()
+                    EnpuOaManager.refreshBadgeFromServer()
                 }
             }
 
@@ -728,10 +748,84 @@ def patch_webrtc_rtc():
     print(f"[Android] 已生成方案B 通话图标: {voice_icon.name}, {video_icon.name}")
 
 
+def draw_oa_approval_icon(size: int = 120) -> Image.Image:
+    """使用 Pillow 绘制清晰的方案B（#4A90E2）圆角审批工作台图标（剪贴板 + 对勾）"""
+    big = size * 4
+    img = make_rtc_rounded_bg(big)
+    d = ImageDraw.Draw(img)
+    white = (255, 255, 255, 255)
+    theme_blue = (66, 134, 214, 255)
+
+    # 白色圆角单据面板
+    board_box = (int(big * 0.24), int(big * 0.24), int(big * 0.76), int(big * 0.80))
+    d.rounded_rectangle(board_box, radius=int(big * 0.065), fill=white)
+
+    # 顶部夹子突起
+    clip_box = (int(big * 0.38), int(big * 0.17), int(big * 0.62), int(big * 0.28))
+    d.rounded_rectangle(clip_box, radius=int(big * 0.045), fill=white)
+    inner_clip = (int(big * 0.43), int(big * 0.205), int(big * 0.57), int(big * 0.245))
+    d.rounded_rectangle(inner_clip, radius=int(big * 0.02), fill=theme_blue)
+
+    # 中部方案B蓝色审批通过对勾
+    stroke_w = int(big * 0.065)
+    p1 = (int(big * 0.36), int(big * 0.53))
+    p2 = (int(big * 0.46), int(big * 0.63))
+    p3 = (int(big * 0.65), int(big * 0.42))
+    d.line([p1, p2, p3], fill=theme_blue, width=stroke_w, joint="curve")
+
+    return img.resize((size, size), Image.LANCZOS)
+
+
+def draw_oa_org_icon(size: int = 120) -> Image.Image:
+    """使用 Pillow 绘制清晰的方案B（#4A90E2）圆角企业组织架构图标（三级树形节点）"""
+    big = size * 4
+    img = make_rtc_rounded_bg(big)
+    d = ImageDraw.Draw(img)
+    white = (255, 255, 255, 255)
+
+    lw = int(big * 0.055)
+    # 连接干线
+    d.line([(int(big * 0.50), int(big * 0.35)), (int(big * 0.50), int(big * 0.52))], fill=white, width=lw)
+    d.line([(int(big * 0.30), int(big * 0.52)), (int(big * 0.70), int(big * 0.52))], fill=white, width=lw)
+    d.line([(int(big * 0.30), int(big * 0.52)), (int(big * 0.30), int(big * 0.64))], fill=white, width=lw)
+    d.line([(int(big * 0.70), int(big * 0.52)), (int(big * 0.70), int(big * 0.64))], fill=white, width=lw)
+
+    # 顶层组织节点与两个下级部门节点
+    r = int(big * 0.04)
+    d.rounded_rectangle((int(big * 0.37), int(big * 0.20), int(big * 0.63), int(big * 0.36)), radius=r, fill=white)
+    d.rounded_rectangle((int(big * 0.18), int(big * 0.63), int(big * 0.42), int(big * 0.79)), radius=r, fill=white)
+    d.rounded_rectangle((int(big * 0.58), int(big * 0.63), int(big * 0.82), int(big * 0.79)), radius=r, fill=white)
+
+    return img.resize((size, size), Image.LANCZOS)
+
+
+def patch_enpu_oa():
+    """复制 Android 原生审批工作台与组织架构源码并生成方案B 入口图标"""
+    target_dir = SRC / "app/src/main/java/com/test/demo2"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for filename in ("EnpuOaWebActivity.kt", "EnpuOaManager.kt"):
+        src_file = OA_SRC_DIR / filename
+        assert src_file.exists(), f"未找到 Android OA 源码文件: {src_file}"
+        dst_file = target_dir / filename
+        write_lf(dst_file, src_file.read_text(encoding="utf-8"))
+        print(f"[Android] 已写入 OA 源码: {dst_file}")
+
+    drawable_dir = SRC / "app/src/main/res/drawable-xxhdpi"
+    drawable_dir.mkdir(parents=True, exist_ok=True)
+    approval_icon = drawable_dir / "ic_enpu_oa_approval.png"
+    org_icon = drawable_dir / "ic_enpu_oa_org.png"
+    draw_oa_approval_icon(120).save(approval_icon, format="PNG")
+    draw_oa_org_icon(120).save(org_icon, format="PNG")
+    assert approval_icon.exists() and approval_icon.stat().st_size > 200, "审批工作台图标生成失败"
+    assert org_icon.exists() and org_icon.stat().st_size > 200, "组织架构图标生成失败"
+    print(f"[Android] 已生成方案B OA 图标: {approval_icon.name}, {org_icon.name}")
+
+
 if __name__ == "__main__":
     patch_api_and_gradle()
     patch_background_push_and_keepalive()
     patch_webrtc_rtc()
+    patch_enpu_oa()
     patch_strings_and_colors()
     patch_icons()
-    print("[Android] 方案B + 后台消息实时推送 + 原生 1v1 WebRTC 音视频通话补丁全部应用成功！")
+    print("[Android] 方案B + 后台消息实时推送 + 原生 1v1 WebRTC 音视频通话 + 企业审批与组织架构补丁全部应用成功！")

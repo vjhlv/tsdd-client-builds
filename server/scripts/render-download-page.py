@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """
-恩普内部通信（方案B · 雾光淡蓝）离线 SVG 二维码下载导航页生成器
-- 自动扫描下载目录内的 .apk / .ipa / .exe / .dmg，计算精确体积、更新时间、完整与短 SHA256
-- 自动探测当前 APK 内置特性以识别线上版本（v1.2.0 / v1.1.0 / v1.0.0），亦支持 --version 显式指定
-- 内置离线矢量 SVG 二维码（segno）、设备智能推荐、微信扫码提示、深浅色主题切换、四端交互式使用手册、FAQ 与版本更新日志
-- 零外部前端 CDN 依赖，内网/离线环境同样秒开
+恩普内部通信（方案B · 雾光淡蓝）高定工程发行页与离线 SVG 二维码生成器
+- 基于 Google Stitch + taste-design 精修的「方案 A 高定版」：
+  支持「雾光（雾光青玉微彩）」默认主题与「深海（午夜蓝宝石撞色双调）」一键切换
+- 自动扫描下载目录内的 .apk / .ipa / .exe / .dmg，计算精确体积、更新时间、12 位展示摘要与 64 位完整 SHA-256
+- 自动探测当前 APK 内置特性识别线上版本（v1.2.0 / v1.1.0 / v1.0.0），亦支持 --version 显式指定
+- 内置离线矢量 SVG 二维码（segno）、设备系统自动推荐、微信扫码提示、5 章节技术手册与双栏更新记录
+- 零外部前端 CDN 依赖，内网与离线环境同样秒开
 """
 import argparse
 import datetime
 import hashlib
 import html
 import io
+import json
 import zipfile
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -20,10 +23,10 @@ def format_size(num_bytes: int) -> str:
     return f"{num_bytes / (1024 * 1024):.2f} MB"
 
 
-def format_mtime(path: Path) -> str:
+def format_date(path: Path) -> str:
     tz = datetime.timezone(datetime.timedelta(hours=8))
     dt = datetime.datetime.fromtimestamp(path.stat().st_mtime, tz=tz)
-    return dt.strftime("%Y-%m-%d %H:%M")
+    return dt.strftime("%Y-%m-%d")
 
 
 def calc_sha256(path: Path) -> Tuple[str, str]:
@@ -49,12 +52,25 @@ def make_qr_svg(url: str) -> str:
         kind="svg",
         scale=5,
         border=2,
-        dark="#172A3E",
+        dark="#132232",
         light="#FFFFFF",
         xmldecl=False,
         svgclass="qr-svg",
     )
-    return buf.getvalue().decode("utf-8")
+    svg = buf.getvalue().decode("utf-8")
+    # 确保自带 viewBox 以便自适应缩放容器
+    if "viewBox=" not in svg:
+        import re
+
+        m = re.search(r'width="(\d+)"\s+height="(\d+)"', svg)
+        if m:
+            w, h = m.group(1), m.group(2)
+            svg = svg.replace(
+                f'width="{w}" height="{h}"',
+                f'width="{w}" height="{h}" viewBox="0 0 {w} {h}"',
+                1,
+            )
+    return svg
 
 
 def find_first(dl_dir: Path, patterns: List[str]) -> Optional[Path]:
@@ -71,10 +87,11 @@ def detect_live_version(apk: Optional[Path], forced: str = "auto") -> str:
     if apk and apk.exists():
         try:
             with zipfile.ZipFile(apk, "r") as zf:
-                dex_names = [n for n in zf.namelist() if n.endswith(".dex")]
                 has_rtc = False
                 has_keepalive = False
-                for name in dex_names:
+                for name in zf.namelist():
+                    if not name.endswith(".dex"):
+                        continue
                     data = zf.read(name)
                     if b"EnpuCallActivity" in data or b"EnpuRtcManager" in data:
                         has_rtc = True
@@ -90,1555 +107,1201 @@ def detect_live_version(apk: Optional[Path], forced: str = "auto") -> str:
     return "v1.0.0"
 
 
-def build_file_meta(f: Optional[Path]) -> Dict[str, str]:
+def build_file_meta(f: Optional[Path], cta_label: str, short_btn: str) -> Dict[str, str]:
     if not f or not f.exists():
         return {
             "exists": "0",
             "name": "",
-            "size": "",
-            "mtime": "",
+            "href": "",
+            "size": "待上传",
+            "date": "",
             "sha_full": "",
             "sha_short": "",
+            "cta_label": cta_label,
+            "short_btn": short_btn,
         }
     sha_full, sha_short = calc_sha256(f)
     return {
         "exists": "1",
         "name": f.name,
+        "href": f"/download/{f.name}",
         "size": format_size(f.stat().st_size),
-        "mtime": format_mtime(f),
+        "date": format_date(f),
         "sha_full": sha_full,
         "sha_short": sha_short,
+        "cta_label": cta_label,
+        "short_btn": short_btn,
     }
 
 
-def render_single_meta_html(meta: Dict[str, str]) -> str:
-    if meta["exists"] != "1":
-        return '<div class="meta-empty">当前尚未上传该平台安装包，请通过 GitHub Actions 编译后放入下载目录。</div>'
+def render_ledger_row(
+    row_key: str,
+    badge_tone: str,
+    icon_svg: str,
+    plat_title: str,
+    plat_req: str,
+    meta: Dict[str, str],
+    is_default_match: bool = False,
+) -> str:
+    tr_cls = ' class="is-match"' if is_default_match else ""
+    if meta["exists"] == "1":
+        sha_cell = (
+            f'<button type="button" class="sha-btn mono" data-copy="{html.escape(meta["sha_full"])}" '
+            f'title="点击复制完整 64 位 SHA-256 校验值">sha256:{html.escape(meta["sha_short"])}</button>'
+        )
+        dl_cell = (
+            f'<a class="dl-pill" href="{html.escape(meta["href"])}" download>'
+            f'{html.escape(meta["short_btn"])}</a>'
+        )
+    else:
+        sha_cell = '<span class="sha-empty mono">—</span>'
+        dl_cell = '<span class="dl-pill disabled">待上传</span>'
+
     return (
-        '<div class="meta-grid">'
-        f'<span>体积：<strong>{html.escape(meta["size"])}</strong></span>'
-        f'<span>更新：<strong>{html.escape(meta["mtime"])}</strong></span>'
-        f'<span class="sha-wrap">SHA256：<button type="button" class="sha-chip" '
-        f'data-copy="{html.escape(meta["sha_full"])}" title="点击复制完整 64 位 SHA256 校验值">'
-        f'<code>{html.escape(meta["sha_short"])}</code><span class="copy-ico">复制</span></button></span>'
+        f'<tr data-os="{html.escape(row_key)}"{tr_cls}>'
+        "<td>"
+        '<div class="plat-cell">'
+        f'<span class="plat-badge {html.escape(badge_tone)}" aria-hidden="true">{icon_svg}</span>'
+        f'<div><span class="plat-name">{html.escape(plat_title)}</span>'
+        f'<span class="plat-req">{html.escape(plat_req)}</span></div>'
         "</div>"
+        "</td>"
+        f'<td class="cell-size mono">{html.escape(meta["size"])}</td>'
+        f"<td>{sha_cell}</td>"
+        f"<td>{dl_cell}</td>"
+        "</tr>"
     )
 
 
-def render_mac_meta_html(arm: Dict[str, str], x64: Dict[str, str]) -> str:
-    rows = []
-    if arm["exists"] == "1":
-        rows.append(
-            '<div class="meta-line">'
-            f'<span class="arch-pill">M 芯片 (arm64)</span>'
-            f'<strong>{html.escape(arm["size"])}</strong>'
-            f'<span class="dot-sep">·</span><span>{html.escape(arm["mtime"])}</span>'
-            f'<button type="button" class="sha-chip" data-copy="{html.escape(arm["sha_full"])}" title="点击复制完整 SHA256">'
-            f'<code>{html.escape(arm["sha_short"])}</code><span class="copy-ico">复制</span></button>'
-            "</div>"
-        )
-    if x64["exists"] == "1":
-        rows.append(
-            '<div class="meta-line">'
-            f'<span class="arch-pill secondary">Intel (x64)</span>'
-            f'<strong>{html.escape(x64["size"])}</strong>'
-            f'<span class="dot-sep">·</span><span>{html.escape(x64["mtime"])}</span>'
-            f'<button type="button" class="sha-chip" data-copy="{html.escape(x64["sha_full"])}" title="点击复制完整 SHA256">'
-            f'<code>{html.escape(x64["sha_short"])}</code><span class="copy-ico">复制</span></button>'
-            "</div>"
-        )
-    if not rows:
-        return '<div class="meta-empty">当前尚未上传 macOS 安装包。</div>'
-    return '<div class="meta-stack">' + "".join(rows) + "</div>"
-
-
-def render_dl_btn(meta: Dict[str, str], label: str, cls: str = "dl-btn") -> str:
-    if meta["exists"] != "1":
-        return f'<span class="{cls} disabled">待上传安装包</span>'
-    fname = html.escape(meta["name"])
-    return f'<a class="{cls}" href="/download/{fname}" download>{html.escape(label)}</a>'
-
-
 HTML_TEMPLATE = r"""<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-style="mist">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>恩普内部通信 · 全平台客户端下载中心与使用手册</title>
+  <title>恩普内部通信 · 客户端发行中心与技术手册</title>
   <meta name="theme-color" content="#4A90E2" />
-  <meta name="description" content="恩普内部通信（方案B · 雾光淡蓝）全平台客户端下载、分平台使用手册与版本更新日志" />
+  <meta name="description" content="恩普内部通信私有化部署全平台客户端下载中心、安装保活使用手册与版本更新记录" />
   <link rel="icon" href="/favicon.ico" />
   <style>
     :root {
-      --primary: #4A90E2;
-      --primary-hover: #3B7CC9;
-      --primary-disabled: #A9CCF2;
-      --bubble-bg: #DCEBFB;
-      --bubble-text: #172A3E;
-      --bg: #EFF3F8;
-      --header: rgba(246, 249, 252, 0.9);
-      --card: #FFFFFF;
-      --card-sub: #F8FBFF;
-      --text: #1F2937;
-      --muted: #64748B;
-      --border: #DCE6F0;
-      --code-bg: #F1F5F9;
-      --shadow: 0 8px 24px rgba(23, 42, 62, 0.06);
-      --shadow-hover: 0 12px 30px rgba(74, 144, 226, 0.14);
-      --badge-green-bg: #DCFCE7;
-      --badge-green-text: #166534;
-      --badge-amber-bg: #FEF3C7;
-      --badge-amber-text: #92400E;
-      --badge-blue-bg: #DCEBFB;
-      --badge-blue-text: #1D4ED8;
-      --badge-gray-bg: #E2E8F0;
-      --badge-gray-text: #475569;
-      --warn-bg: #FFFBEB;
-      --warn-border: #FCD34D;
-      --warn-text: #92400E;
+      --canvas: #F6F9FC;
+      --surface: #FFFFFF;
+      --ink: #132232;
+      --prose: #4E6073;
+      --muted: #7B8EA1;
+      --rule: #D8E4F0;
+      --rule-soft: #E8F0F7;
+      --accent: #3B82D6;
+      --accent-dark: #2A6BB8;
+      --shadow-card: 0 1px 2px rgba(19, 34, 50, 0.04), 0 14px 36px -10px rgba(36, 82, 140, 0.10);
+      --shadow-cta: 0 8px 20px -4px rgba(46, 111, 190, 0.36);
+
+      /* 默认主题：雾光（雾光青玉微彩高定版） */
+      --top-bg: rgba(255, 255, 255, 0.84);
+      --top-border: rgba(213, 227, 242, 0.88);
+      --top-ink: #132232;
+      --top-muted: #56697C;
+      --hero-bg: radial-gradient(62% 110% at 14% 0%, rgba(216, 235, 253, 0.78) 0%, rgba(216, 235, 253, 0) 68%),
+                 radial-gradient(50% 95% at 88% 6%, rgba(218, 245, 240, 0.65) 0%, rgba(218, 245, 240, 0) 66%),
+                 linear-gradient(180deg, #EEF5FD 0%, #F6F9FC 100%);
+      --hero-dot: rgba(59, 130, 214, 0.13);
+      --hero-ink: #132232;
+      --hero-muted: #5C7084;
+      --hero-chip-bg: rgba(255, 255, 255, 0.92);
+      --hero-chip-border: #D5E3F2;
+      --hero-chip-ink: #24384D;
+      --hero-link: #3B5571;
+      --online-bg: #ECFDF5;
+      --online-border: #A7F3D0;
+      --online-ink: #047857;
+      --top-btn-bg: rgba(255, 255, 255, 0.92);
+      --top-btn-border: #D5E3F2;
+      --top-btn-ink: #1E3247;
     }
 
-    html[data-theme="dark"] {
-      --primary: #5B9FF0;
-      --primary-hover: #4A90E2;
-      --primary-disabled: #2B4B72;
-      --bubble-bg: #234A7A;
-      --bubble-text: #EEF5FD;
-      --bg: #111824;
-      --header: rgba(23, 32, 46, 0.92);
-      --card: #1E2736;
-      --card-sub: #17202E;
-      --text: #E5E7EB;
-      --muted: #94A3B8;
-      --border: #253244;
-      --code-bg: #111824;
-      --shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
-      --shadow-hover: 0 14px 34px rgba(91, 159, 240, 0.18);
-      --badge-green-bg: rgba(34, 197, 94, 0.18);
-      --badge-green-text: #86EFAC;
-      --badge-amber-bg: rgba(245, 158, 11, 0.18);
-      --badge-amber-text: #FDE68A;
-      --badge-blue-bg: rgba(91, 159, 240, 0.22);
-      --badge-blue-text: #BFDBFE;
-      --badge-gray-bg: #253244;
-      --badge-gray-text: #CBD5E1;
-      --warn-bg: rgba(245, 158, 11, 0.12);
-      --warn-border: rgba(245, 158, 11, 0.42);
-      --warn-text: #FDE68A;
+    /* 切换主题：深海（午夜蓝宝石撞色双调版） */
+    html[data-style="sapphire"] {
+      --top-bg: rgba(14, 28, 47, 0.86);
+      --top-border: rgba(255, 255, 255, 0.10);
+      --top-ink: #F1F6FC;
+      --top-muted: #9CB2C9;
+      --hero-bg: radial-gradient(55% 115% at 18% 0%, rgba(56, 139, 235, 0.24) 0%, rgba(14, 28, 47, 0) 66%),
+                 radial-gradient(42% 90% at 86% 12%, rgba(20, 184, 166, 0.18) 0%, rgba(14, 28, 47, 0) 62%),
+                 linear-gradient(180deg, #0D1B2E 0%, #162B47 100%);
+      --hero-dot: rgba(148, 197, 255, 0.12);
+      --hero-ink: #F8FAFC;
+      --hero-muted: #9FB5CC;
+      --hero-chip-bg: rgba(255, 255, 255, 0.08);
+      --hero-chip-border: rgba(255, 255, 255, 0.16);
+      --hero-chip-ink: #E2EEF9;
+      --hero-link: #C8DDF4;
+      --online-bg: rgba(16, 185, 129, 0.14);
+      --online-border: rgba(52, 211, 153, 0.34);
+      --online-ink: #6EE7B7;
+      --top-btn-bg: rgba(255, 255, 255, 0.08);
+      --top-btn-border: rgba(255, 255, 255, 0.16);
+      --top-btn-ink: #EEF5FD;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html { scroll-behavior: smooth; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
-      background: var(--bg);
-      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+      background: var(--canvas);
+      color: var(--ink);
+      font-size: 14px;
       line-height: 1.65;
-      min-height: 100vh;
-      transition: background 0.2s ease, color 0.2s ease;
+      -webkit-font-smoothing: antialiased;
     }
-    a { color: var(--primary); }
+    .mono {
+      font-family: ui-monospace, "JetBrains Mono", "Cascadia Code", SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { color: var(--accent-dark); }
 
-    /* 吸顶毛玻璃顶栏 */
+    /* 毛玻璃吸顶导航栏 */
     .topbar {
       position: sticky;
       top: 0;
       z-index: 40;
-      background: var(--header);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
-      border-bottom: 1px solid var(--border);
-      padding: 14px 20px;
+      height: 58px;
+      background: var(--top-bg);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--top-border);
+      transition: background 0.25s ease, border-color 0.25s ease;
     }
     .topbar-inner {
-      max-width: 1080px;
+      max-width: 1120px;
+      height: 100%;
       margin: 0 auto;
+      padding: 0 28px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 14px;
-      flex-wrap: wrap;
     }
     .brand {
       display: flex;
       align-items: center;
-      gap: 12px;
-      text-decoration: none;
+      gap: 10px;
+      color: var(--top-ink);
+      font-weight: 600;
+      font-size: 14.5px;
     }
     .brand svg {
-      width: 46px;
-      height: 46px;
-      border-radius: 12px;
-      box-shadow: 0 6px 16px rgba(74, 144, 226, 0.2);
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      box-shadow: 0 3px 10px rgba(59, 130, 214, 0.22);
       flex-shrink: 0;
     }
-    .brand h1 {
-      font-size: 19px;
-      color: var(--bubble-text);
-      font-weight: 700;
-      letter-spacing: 0.2px;
-      line-height: 1.25;
-    }
-    .brand p {
-      font-size: 12px;
-      color: var(--muted);
-    }
-    .nav-links {
-      display: flex;
-      align-items: center;
-      gap: 4px;
-      flex-wrap: wrap;
-    }
+    .brand-slash { color: var(--top-muted); font-weight: 400; font-size: 13px; }
+    .nav-right { display: flex; align-items: center; gap: 18px; }
+    .nav-links { display: flex; align-items: center; gap: 20px; }
     .nav-links a {
-      text-decoration: none;
-      color: var(--muted);
-      font-size: 14px;
-      font-weight: 600;
-      padding: 6px 12px;
+      color: var(--top-muted);
+      font-size: 13.5px;
+      font-weight: 500;
+      padding: 4px 0;
+      border-bottom: 2px solid transparent;
+    }
+    .nav-links a:hover, .nav-links a.active {
+      color: var(--top-ink);
+      border-bottom-color: #4A90E2;
+    }
+    .top-actions { display: flex; align-items: center; gap: 8px; }
+
+    .style-pill {
+      display: inline-flex;
+      padding: 2px;
       border-radius: 8px;
-      transition: background 0.15s ease, color 0.15s ease;
+      background: var(--top-btn-bg);
+      border: 1px solid var(--top-btn-border);
     }
-    .nav-links a:hover {
-      background: var(--bubble-bg);
-      color: var(--bubble-text);
-    }
-    .topbar-actions {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-    .theme-btn {
-      width: 38px;
-      height: 38px;
-      border-radius: 10px;
-      border: 1px solid var(--border);
-      background: var(--card);
-      color: var(--text);
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      transition: border-color 0.15s ease, background 0.15s ease;
-    }
-    .theme-btn:hover {
-      border-color: var(--primary);
-      background: var(--bubble-bg);
-    }
-    .web-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 9px 16px;
-      background: var(--primary);
-      color: #FFFFFF;
-      text-decoration: none;
-      border-radius: 10px;
-      font-size: 14px;
+    .style-pill button {
+      border: none;
+      background: transparent;
+      color: var(--top-muted);
+      font-size: 12px;
       font-weight: 600;
-      transition: background 0.15s ease, transform 0.12s ease;
-    }
-    .web-btn:hover {
-      background: var(--primary-hover);
-      transform: translateY(-1px);
-    }
-
-    .container {
-      max-width: 1080px;
-      margin: 22px auto 64px;
-      padding: 0 20px;
-    }
-
-    /* 微信内置浏览器提示条 & 智能设备推荐条 */
-    .wechat-banner {
-      display: none;
-      background: var(--warn-bg);
-      border: 1px solid var(--warn-border);
-      color: var(--warn-text);
-      border-radius: 12px;
-      padding: 12px 16px;
-      margin-bottom: 16px;
-      font-size: 13.5px;
-      font-weight: 600;
-    }
-    .device-banner {
-      display: none;
-      align-items: center;
-      justify-content: space-between;
-      gap: 14px;
-      flex-wrap: wrap;
-      background: linear-gradient(135deg, var(--bubble-bg) 0%, var(--card) 100%);
-      border: 1px solid var(--primary);
-      border-radius: 14px;
-      padding: 14px 18px;
-      margin-bottom: 18px;
-      box-shadow: var(--shadow);
-    }
-    .device-banner-text {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      font-size: 14px;
-      color: var(--bubble-text);
-    }
-    .device-dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background: #22C55E;
-      box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.2);
-      flex-shrink: 0;
-    }
-
-    /* 英雄区与双离线二维码 */
-    .hero-qr {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 26px;
-      margin-bottom: 24px;
-      box-shadow: var(--shadow);
-      display: grid;
-      grid-template-columns: 1.25fr 1fr;
-      gap: 24px;
-      align-items: center;
-    }
-    @media (max-width: 820px) {
-      .hero-qr { grid-template-columns: 1fr; padding: 20px; }
-      .nav-links { display: none; }
-    }
-    .badge-row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-      margin-bottom: 12px;
-    }
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      background: var(--bubble-bg);
-      color: var(--bubble-text);
-      font-size: 12px;
-      font-weight: 700;
-      padding: 4px 11px;
-      border-radius: 999px;
-    }
-    .badge.live {
-      background: var(--badge-green-bg);
-      color: var(--badge-green-text);
-    }
-    .hero-text h2 {
-      font-size: 25px;
-      color: var(--bubble-text);
-      margin-bottom: 10px;
-      line-height: 1.3;
-    }
-    .hero-text p {
-      font-size: 14px;
-      color: var(--muted);
-      margin-bottom: 10px;
-    }
-    .hero-quick-actions {
-      display: flex;
-      gap: 10px;
-      flex-wrap: wrap;
-      margin-top: 14px;
-    }
-    .ghost-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 8px 14px;
-      border-radius: 10px;
-      border: 1px solid var(--border);
-      background: var(--card-sub);
-      color: var(--bubble-text);
-      font-size: 13px;
-      font-weight: 600;
-      text-decoration: none;
-      cursor: pointer;
-      transition: background 0.15s ease, border-color 0.15s ease;
-    }
-    .ghost-btn:hover {
-      background: var(--bubble-bg);
-      border-color: var(--primary);
-    }
-    .qr-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 14px;
-    }
-    .qr-box {
-      background: var(--card-sub);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 14px 12px;
-      text-align: center;
-    }
-    .qr-box svg.qr-svg {
-      width: 144px;
-      height: 144px;
-      max-width: 100%;
-      border-radius: 10px;
-      border: 1px solid var(--border);
-      background: #FFFFFF;
-      padding: 4px;
-    }
-    .qr-fallback {
-      width: 144px;
-      height: 144px;
-      margin: 0 auto;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      border: 1px dashed var(--primary-disabled);
-      border-radius: 10px;
-      font-size: 12px;
-      color: var(--muted);
-      padding: 8px;
-    }
-    .qr-label {
-      margin-top: 8px;
-      font-size: 13px;
-      font-weight: 700;
-      color: var(--bubble-text);
-    }
-    .qr-sub {
-      font-size: 11px;
-      color: var(--muted);
-    }
-
-    /* 通用区块标题 */
-    .section-head {
-      display: flex;
-      align-items: flex-end;
-      justify-content: space-between;
-      gap: 12px;
-      flex-wrap: wrap;
-      margin: 30px 0 14px;
-    }
-    .section-head h3 {
-      font-size: 20px;
-      font-weight: 700;
-      color: var(--bubble-text);
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .section-head p {
-      font-size: 13px;
-      color: var(--muted);
-    }
-    .anchor-offset { scroll-margin-top: 84px; }
-
-    /* 下载卡片 */
-    .cards {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 18px;
-    }
-    @media (max-width: 740px) {
-      .cards { grid-template-columns: 1fr; }
-    }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 22px;
-      box-shadow: var(--shadow);
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      gap: 14px;
-      transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
-    }
-    .card:hover {
-      transform: translateY(-2px);
-      box-shadow: var(--shadow-hover);
-      border-color: var(--primary-disabled);
-    }
-    .card.recommended {
-      border: 2px solid var(--primary);
-      box-shadow: var(--shadow-hover);
-    }
-    .card-head {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 10px;
-    }
-    .card-title-wrap {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-    .plat-icon {
-      width: 38px;
-      height: 38px;
-      border-radius: 10px;
-      background: var(--bubble-bg);
-      color: var(--primary);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
-    }
-    .card-title {
-      font-size: 17px;
-      font-weight: 700;
-      color: var(--bubble-text);
-    }
-    .card-sub {
-      font-size: 12px;
-      color: var(--muted);
-    }
-    .tag {
-      font-size: 12px;
-      padding: 3px 9px;
+      padding: 4px 10px;
       border-radius: 6px;
-      background: var(--bubble-bg);
-      color: var(--bubble-text);
-      font-weight: 700;
-      white-space: nowrap;
-    }
-    .card-desc {
-      font-size: 13.5px;
-      color: var(--muted);
-      margin-top: 10px;
-    }
-    .meta-grid {
-      margin-top: 12px;
-      padding: 10px 12px;
-      border-radius: 10px;
-      background: var(--card-sub);
-      border: 1px solid var(--border);
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 8px 14px;
-      font-size: 12.5px;
-      color: var(--muted);
-    }
-    .meta-stack {
-      margin-top: 12px;
-      padding: 10px 12px;
-      border-radius: 10px;
-      background: var(--card-sub);
-      border: 1px solid var(--border);
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      font-size: 12.5px;
-      color: var(--muted);
-    }
-    .meta-line {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 6px;
-    }
-    .arch-pill {
-      font-size: 11px;
-      font-weight: 700;
-      padding: 2px 7px;
-      border-radius: 5px;
-      background: var(--bubble-bg);
-      color: var(--bubble-text);
-    }
-    .arch-pill.secondary {
-      background: var(--badge-gray-bg);
-      color: var(--badge-gray-text);
-    }
-    .dot-sep { opacity: 0.45; }
-    .meta-empty {
-      margin-top: 10px;
-      font-size: 12.5px;
-      color: var(--muted);
-    }
-    .sha-wrap {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-    }
-    .sha-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      border: 1px solid var(--border);
-      background: var(--card);
-      color: var(--bubble-text);
-      padding: 2px 7px;
-      border-radius: 6px;
-      cursor: pointer;
-      font-size: 12px;
-      transition: border-color 0.15s ease, background 0.15s ease;
-    }
-    .sha-chip:hover {
-      border-color: var(--primary);
-      background: var(--bubble-bg);
-    }
-    .sha-chip code {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 11.5px;
-    }
-    .copy-ico {
-      font-size: 11px;
-      color: var(--primary);
-      font-weight: 600;
-    }
-    .btn-row {
-      display: flex;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-    .dl-btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-      padding: 10px 16px;
-      background: var(--primary);
-      color: #FFFFFF;
-      text-decoration: none;
-      border-radius: 10px;
-      font-size: 14px;
-      font-weight: 600;
-      flex: 1;
-      min-width: 148px;
-      text-align: center;
-      transition: background 0.15s ease;
-    }
-    .dl-btn:hover { background: var(--primary-hover); }
-    .dl-btn.secondary {
-      background: var(--card-sub);
-      color: var(--bubble-text);
-      border: 1px solid var(--border);
-    }
-    .dl-btn.secondary:hover { background: var(--bubble-bg); border-color: var(--primary); }
-    .dl-btn.disabled {
-      background: var(--primary-disabled);
-      cursor: not-allowed;
-      pointer-events: none;
-    }
-
-    .web-strip {
-      margin-top: 16px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 18px 22px;
-      box-shadow: var(--shadow);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-      flex-wrap: wrap;
-    }
-
-    /* 使用手册交互式 Tab 面板 */
-    .panel {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 22px;
-      box-shadow: var(--shadow);
-    }
-    .tab-bar {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-      border-bottom: 1px solid var(--border);
-      padding-bottom: 14px;
-      margin-bottom: 18px;
-    }
-    .tab-btn {
-      border: 1px solid var(--border);
-      background: var(--card-sub);
-      color: var(--muted);
-      padding: 8px 15px;
-      border-radius: 10px;
-      font-size: 13.5px;
-      font-weight: 600;
       cursor: pointer;
       transition: all 0.15s ease;
     }
-    .tab-btn:hover {
-      border-color: var(--primary);
-      color: var(--bubble-text);
-    }
-    .tab-btn.active {
-      background: var(--primary);
-      border-color: var(--primary);
+    .style-pill button.active {
+      background: #3B82D6;
       color: #FFFFFF;
     }
-    .tab-pane { display: none; }
-    .tab-pane.active { display: block; }
+    .top-btn {
+      display: inline-flex;
+      align-items: center;
+      height: 31px;
+      padding: 0 11px;
+      border-radius: 8px;
+      border: 1px solid var(--top-btn-border);
+      background: var(--top-btn-bg);
+      color: var(--top-btn-ink);
+      font-size: 12.5px;
+      font-weight: 500;
+    }
+    .top-btn:hover { border-color: #4A90E2; color: #4A90E2; }
+    .online-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 31px;
+      padding: 0 11px;
+      border-radius: 999px;
+      background: var(--online-bg);
+      border: 1px solid var(--online-border);
+      color: var(--online-ink);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .online-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #10B981;
+    }
 
-    .step-grid {
+    /* 微信内置浏览器顶部提示条 */
+    .wechat-strip {
+      display: none;
+      background: #FFFBEB;
+      border-bottom: 1px solid #FDE68A;
+      color: #92400E;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 10px 20px;
+      text-align: center;
+    }
+
+    /* 首屏雾光漫射层与建筑点阵 */
+    .hero-band {
+      position: relative;
+      padding-bottom: 54px;
+      border-bottom: 1px solid var(--rule-soft);
+      overflow: hidden;
+    }
+    .hero-backdrop {
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 100%;
+      background: var(--hero-bg);
+      transition: background 0.3s ease;
+      z-index: 0;
+    }
+    html[data-style="sapphire"] .hero-backdrop {
+      height: 292px;
+    }
+    .hero-backdrop::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background-image: radial-gradient(var(--hero-dot) 1px, transparent 1px);
+      background-size: 20px 20px;
+      mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.8) 0%, rgba(0, 0, 0, 0) 92%);
+      -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.8) 0%, rgba(0, 0, 0, 0) 92%);
+    }
+
+    .wrap {
+      position: relative;
+      z-index: 2;
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 28px;
+    }
+
+    .hero-grid {
+      padding-top: 44px;
       display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 14px;
+      grid-template-columns: minmax(0, 1.86fr) 316px;
+      gap: 38px;
+      align-items: start;
     }
-    @media (max-width: 740px) {
-      .step-grid { grid-template-columns: 1fr; }
+    .page-title {
+      font-size: 32px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      color: var(--hero-ink);
+      line-height: 1.2;
     }
-    .step-card {
-      background: var(--card-sub);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 16px;
+    .release-meta {
+      margin-top: 8px;
+      font-size: 13px;
+      color: var(--hero-muted);
     }
-    .step-card h4 {
-      font-size: 15px;
-      color: var(--bubble-text);
-      margin-bottom: 8px;
+
+    .primary-bar {
+      margin-top: 22px;
       display: flex;
       align-items: center;
-      gap: 8px;
+      flex-wrap: wrap;
+      gap: 12px;
     }
-    .step-num {
-      width: 24px;
-      height: 24px;
-      border-radius: 50%;
-      background: var(--primary);
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 42px;
+      padding: 0 20px;
+      border-radius: 10px;
+      background: linear-gradient(180deg, #4E96E8 0%, #2D6FBE 100%);
       color: #FFFFFF;
+      font-size: 14px;
+      font-weight: 600;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), var(--shadow-cta);
+      transition: transform 0.12s ease, filter 0.15s ease;
+    }
+    .btn-primary:hover { filter: brightness(1.05); color: #FFFFFF; transform: translateY(-1px); }
+    .btn-primary:active { transform: translateY(1px); }
+
+    .sha-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      height: 42px;
+      padding: 0 10px 0 12px;
+      border-radius: 10px;
+      background: var(--hero-chip-bg);
+      border: 1px solid var(--hero-chip-border);
+      backdrop-filter: blur(10px);
+      font-size: 12.5px;
+      color: var(--hero-chip-ink);
+    }
+    .shield-ico { color: #10B981; flex-shrink: 0; display: inline-flex; }
+    .copy-pill {
+      border: none;
+      border-radius: 6px;
+      background: #EBF4FF;
+      color: #2563EB;
       font-size: 12px;
-      font-weight: 700;
+      font-weight: 600;
+      padding: 4px 9px;
+      cursor: pointer;
+    }
+    html[data-style="sapphire"] .copy-pill {
+      background: rgba(96, 165, 250, 0.22);
+      color: #BFDBFE;
+    }
+    .copy-pill:hover { filter: brightness(0.95); }
+    .hero-quiet-link {
+      font-size: 13.5px;
+      color: var(--hero-link);
+      font-weight: 500;
+      margin-left: 4px;
+    }
+    .hero-quiet-link:hover { color: #60A5FA; }
+
+    /* 白瓷 5 端发行清单表 */
+    .ledger {
+      margin-top: 26px;
+      background: var(--surface);
+      border: 1px solid var(--rule);
+      border-radius: 14px;
+      box-shadow: var(--shadow-card);
+      overflow: hidden;
+    }
+    .ledger-table { width: 100%; border-collapse: collapse; }
+    .ledger-table th {
+      text-align: left;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      padding: 12px 18px;
+      background: #F8FBFF;
+      border-bottom: 1px solid var(--rule-soft);
+    }
+    .ledger-table th:last-child, .ledger-table td:last-child { text-align: right; }
+    .ledger-table td {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--rule-soft);
+      vertical-align: middle;
+    }
+    .ledger-table tbody tr:last-child td { border-bottom: none; }
+    .ledger-table tbody tr { transition: background 0.14s ease; }
+    .ledger-table tbody tr:hover { background: #FAFDFE; }
+    .ledger-table tbody tr.is-match {
+      background: #F2F8FF;
+      box-shadow: inset 3px 0 0 #3B82D6;
+    }
+
+    .plat-cell { display: flex; align-items: center; gap: 12px; }
+    .plat-badge {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
+      border: 1px solid transparent;
     }
-    .step-card p, .step-card li {
-      font-size: 13.5px;
+    .plat-badge.emerald { background: #ECFDF5; border-color: #A7F3D0; color: #059669; }
+    .plat-badge.indigo  { background: #EEF2FF; border-color: #C7D2FE; color: #4F46E5; }
+    .plat-badge.blue    { background: #EBF4FF; border-color: #BFDBFE; color: #2563EB; }
+    .plat-badge.cyan    { background: #ECFEFF; border-color: #A5F3FC; color: #0891B2; }
+    .plat-badge.amber   { background: #FFFBEB; border-color: #FDE68A; color: #D97706; }
+
+    .plat-name { font-size: 14.5px; font-weight: 600; color: var(--ink); display: block; line-height: 1.3; }
+    .plat-req  { font-size: 12px; color: var(--muted); display: block; margin-top: 2px; }
+    .cell-size { font-size: 13px; color: var(--prose); white-space: nowrap; }
+    .sha-btn {
+      border: none;
+      background: transparent;
       color: var(--muted);
-    }
-    .step-card ul, .step-card ol {
-      padding-left: 18px;
-      margin-top: 6px;
-    }
-    .step-card li { margin-bottom: 5px; }
-    .step-card strong { color: var(--text); }
-    .inline-code {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       font-size: 12px;
-      background: var(--code-bg);
-      color: var(--bubble-text);
+      cursor: pointer;
+      padding: 4px 7px;
+      border-radius: 6px;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+    .sha-btn:hover { background: #EBF4FF; color: #2563EB; }
+    .sha-empty { font-size: 12px; color: var(--muted); }
+    .dl-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: #F0F7FF;
+      border: 1px solid #CEE3FA;
+      color: #2563EB;
+      font-size: 12.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+    .dl-pill:hover { background: #2563EB; border-color: #2563EB; color: #FFFFFF; }
+    .dl-pill.disabled { background: #F1F5F9; border-color: #E2E8F0; color: #94A3B8; pointer-events: none; }
+
+    /* 右侧精工扫码凭证卡 */
+    .qr-card {
+      background: linear-gradient(180deg, #EBF4FE 0%, #FFFFFF 36%);
+      border: 1px solid var(--rule);
+      border-radius: 16px;
+      padding: 18px;
+      box-shadow: var(--shadow-card);
+      text-align: center;
+    }
+    .qr-switch {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      padding: 3px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.72);
+      border: 1px solid #D5E4F4;
+      margin-bottom: 18px;
+    }
+    .qr-switch button {
+      height: 30px;
+      border: none;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--prose);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .qr-switch button.active {
+      background: #FFFFFF;
+      color: var(--ink);
+      font-weight: 600;
+      box-shadow: 0 2px 6px rgba(19, 34, 50, 0.08);
+    }
+    .qr-pedestal {
+      position: relative;
+      width: 214px;
+      height: 214px;
+      margin: 0 auto;
+      padding: 16px;
+      background: #FFFFFF;
+      border-radius: 12px;
+      border: 1px solid #E5EEF8;
+      box-shadow: 0 4px 14px rgba(59, 130, 214, 0.07);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .vf { position: absolute; width: 14px; height: 14px; border-color: #4A90E2; border-style: solid; pointer-events: none; }
+    .vf.tl { top: 8px; left: 8px; border-width: 2px 0 0 2px; border-top-left-radius: 3px; }
+    .vf.tr { top: 8px; right: 8px; border-width: 2px 2px 0 0; border-top-right-radius: 3px; }
+    .vf.bl { bottom: 8px; left: 8px; border-width: 0 0 2px 2px; border-bottom-left-radius: 3px; }
+    .vf.br { bottom: 8px; right: 8px; border-width: 0 2px 2px 0; border-bottom-right-radius: 3px; }
+    .qr-pedestal svg.qr-svg { width: 100%; height: 100%; display: block; }
+    .qr-fallback { font-size: 12px; color: var(--muted); line-height: 1.5; }
+
+    .qr-caption { margin-top: 14px; font-size: 12.5px; font-weight: 600; color: var(--ink); }
+    .qr-verified { margin-top: 4px; font-size: 12px; font-weight: 600; color: #047857; }
+    .qr-amber-note {
+      margin-top: 12px;
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: #FFFBEB;
+      border: 1px solid #FDE68A;
+      color: #B45309;
+      font-size: 11.5px;
+      font-weight: 500;
+      line-height: 1.45;
+    }
+
+    /* 使用手册：左目录 + 白瓷阅读卡 + 3D 键帽 + 深海黑曜石终端 */
+    .doc-section {
+      padding: 58px 0;
+      border-bottom: 1px solid var(--rule-soft);
+      scroll-margin-top: 66px;
+    }
+    .sec-title {
+      font-size: 21px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      margin-bottom: 26px;
+    }
+    .doc-grid {
+      display: grid;
+      grid-template-columns: 236px minmax(0, 1fr);
+      gap: 38px;
+      align-items: start;
+    }
+    .doc-rail {
+      position: sticky;
+      top: 80px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .rail-item {
+      text-align: left;
+      border: none;
+      border-left: 3px solid transparent;
+      border-radius: 0 9px 9px 0;
+      background: transparent;
+      padding: 10px 14px;
+      font-size: 13.5px;
+      color: var(--prose);
+      cursor: pointer;
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      transition: all 0.14s ease;
+    }
+    .rail-item:hover { color: var(--ink); background: rgba(235, 244, 255, 0.55); }
+    .rail-item.active {
+      border-left-color: #3B82D6;
+      background: #EBF4FF;
+      color: #1D4ED8;
+      font-weight: 600;
+    }
+    .rail-num { font-size: 12px; color: var(--muted); }
+    .rail-item.active .rail-num { color: #2563EB; }
+
+    .doc-card {
+      background: var(--surface);
+      border: 1px solid var(--rule);
+      border-radius: 16px;
+      padding: 28px 32px;
+      box-shadow: var(--shadow-card);
+      max-width: 720px;
+    }
+    .doc-pane { display: none; }
+    .doc-pane.active { display: block; }
+    .doc-pane h3 { font-size: 18px; font-weight: 700; color: var(--ink); margin-bottom: 10px; }
+    .doc-lead { font-size: 14px; color: var(--prose); line-height: 1.75; margin-bottom: 18px; }
+    .doc-lead code, .def-desc code, .rel-notes code {
+      font-family: ui-monospace, "JetBrains Mono", SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
       padding: 2px 6px;
       border-radius: 5px;
-      border: 1px solid var(--border);
-      word-break: break-all;
-    }
-    .callout {
-      margin-top: 14px;
-      padding: 13px 16px;
-      border-radius: 12px;
-      background: var(--bubble-bg);
-      color: var(--bubble-text);
-      font-size: 13.5px;
-      border-left: 4px solid var(--primary);
-    }
-    .callout.warn {
-      background: var(--warn-bg);
-      color: var(--warn-text);
-      border-left-color: #F59E0B;
+      background: #F1F5F9;
+      color: #1E3A5F;
+      border: 1px solid #DCE6F2;
     }
 
-    /* FAQ 折叠面板 */
-    .faq-list {
+    .keycap-row {
       display: flex;
-      flex-direction: column;
-      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 20px;
     }
-    details.faq-item {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 14px 18px;
-      box-shadow: var(--shadow);
+    .keycap {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 10px;
+      border-radius: 7px;
+      background: linear-gradient(180deg, #FFFFFF 0%, #F4F7FB 100%);
+      border: 1px solid #CBD9E8;
+      box-shadow: 0 2px 0 #D5E2F0;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink);
     }
-    details.faq-item summary {
-      cursor: pointer;
-      list-style: none;
-      font-size: 15px;
-      font-weight: 700;
-      color: var(--bubble-text);
+    .keycap-sep { color: var(--muted); font-size: 12px; }
+
+    .def-list { border-top: 1px solid var(--rule-soft); }
+    .def-row {
+      display: grid;
+      grid-template-columns: 160px minmax(0, 1fr);
+      gap: 18px;
+      padding: 15px 0;
+      border-bottom: 1px solid var(--rule-soft);
+      align-items: start;
+    }
+    .def-term {
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-    }
-    details.faq-item summary::-webkit-details-marker { display: none; }
-    details.faq-item summary::after {
-      content: "+";
-      font-size: 18px;
-      color: var(--primary);
-      font-weight: 700;
-      flex-shrink: 0;
-    }
-    details.faq-item[open] summary::after { content: "−"; }
-    .faq-body {
-      margin-top: 10px;
-      padding-top: 10px;
-      border-top: 1px solid var(--border);
-      font-size: 13.5px;
-      color: var(--muted);
-    }
-    .faq-body p { margin-bottom: 6px; }
-    .cmd-box {
-      margin-top: 6px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
       gap: 8px;
-      background: var(--code-bg);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 8px 10px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 12px;
-      color: var(--bubble-text);
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .jewel-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    .jewel-dot.blue { background: #3B82D6; }
+    .jewel-dot.amber { background: #D97706; }
+    .jewel-dot.emerald { background: #059669; }
+    .jewel-dot.indigo { background: #4F46E5; }
+    .def-desc { font-size: 13.5px; color: var(--prose); line-height: 1.7; }
+
+    .cmd-label { margin-top: 20px; margin-bottom: 8px; font-size: 12.5px; color: var(--muted); }
+    .terminal-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px 12px 16px;
+      border-radius: 11px;
+      background: linear-gradient(180deg, #132338 0%, #0D1928 100%);
+      border: 1px solid #223854;
+      box-shadow: 0 10px 24px -8px rgba(13, 25, 40, 0.42);
+      color: #E2ECF7;
+      font-size: 12.5px;
       overflow-x: auto;
     }
+    .term-prompt { color: #34D399; font-weight: 700; margin-right: 6px; }
+    .term-flag { color: #7DD3FC; }
+    .term-copy {
+      flex-shrink: 0;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.08);
+      color: #E2ECF7;
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .term-copy:hover { background: rgba(255, 255, 255, 0.16); }
 
-    /* 时间轴更新日志 */
-    .timeline {
-      position: relative;
-      padding-left: 26px;
+    /* 更新记录 */
+    .changelog-section { padding: 56px 0 64px; scroll-margin-top: 66px; }
+    .release-list { border-top: 1px solid var(--rule); }
+    .release-row {
+      display: grid;
+      grid-template-columns: 210px minmax(0, 1fr);
+      gap: 36px;
+      padding: 26px 0;
+      border-bottom: 1px solid var(--rule-soft);
+      align-items: start;
+    }
+    .rel-ver { font-size: 17px; font-weight: 700; color: var(--ink); display: block; }
+    .rel-ver.current { color: #2563EB; }
+    .rel-date { font-size: 12.5px; color: var(--muted); display: block; margin-top: 2px; }
+    .sem-badge {
+      display: inline-flex;
+      align-items: center;
+      margin-top: 8px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      border: 1px solid transparent;
+    }
+    .sem-badge.amber { background: #FFFBEB; border-color: #FDE68A; color: #B45309; }
+    .sem-badge.emerald { background: #ECFDF5; border-color: #A7F3D0; color: #047857; }
+    .sem-badge.slate { background: #F1F5F9; border-color: #CBD5E1; color: #475569; }
+
+    .rel-notes {
+      list-style: none;
+      max-width: 680px;
       display: flex;
       flex-direction: column;
-      gap: 18px;
+      gap: 10px;
     }
-    .timeline::before {
-      content: "";
-      position: absolute;
-      left: 8px;
-      top: 10px;
-      bottom: 10px;
-      width: 2px;
-      background: var(--border);
-    }
-    .release {
+    .rel-notes li {
+      font-size: 14px;
+      color: var(--prose);
+      line-height: 1.72;
+      padding-left: 18px;
       position: relative;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 20px 22px;
-      box-shadow: var(--shadow);
     }
-    .release::before {
+    .rel-notes li::before {
       content: "";
       position: absolute;
-      left: -23px;
-      top: 24px;
-      width: 12px;
-      height: 12px;
+      left: 2px;
+      top: 9px;
+      width: 6px;
+      height: 6px;
       border-radius: 50%;
-      background: var(--primary);
-      border: 3px solid var(--bg);
-      box-shadow: 0 0 0 2px var(--primary);
+      background: var(--dot-color, #94A3B8);
     }
-    .release-head {
+    .rel-notes.amber { --dot-color: #D97706; }
+    .rel-notes.emerald { --dot-color: #10B981; }
+    .rel-notes.slate { --dot-color: #64748B; }
+
+    .footer {
+      border-top: 1px solid var(--rule);
+      padding: 22px 0 38px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      gap: 12px;
       flex-wrap: wrap;
-      margin-bottom: 12px;
-    }
-    .release-ver-group {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .release-ver {
-      font-size: 18px;
-      font-weight: 800;
-      color: var(--bubble-text);
-    }
-    .status-pill {
-      font-size: 11.5px;
-      font-weight: 700;
-      padding: 3px 9px;
-      border-radius: 999px;
-    }
-    .status-pill.latest { background: var(--badge-green-bg); color: var(--badge-green-text); }
-    .status-pill.rolling { background: var(--badge-amber-bg); color: var(--badge-amber-text); }
-    .status-pill.history { background: var(--badge-gray-bg); color: var(--badge-gray-text); }
-    .plat-pill {
-      font-size: 11.5px;
-      font-weight: 600;
-      padding: 2px 8px;
-      border-radius: 6px;
-      background: var(--card-sub);
-      border: 1px solid var(--border);
-      color: var(--muted);
-    }
-    .release-date {
-      font-size: 12.5px;
-      color: var(--muted);
-      font-weight: 600;
-    }
-    .log-list {
-      list-style: none;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .log-list li {
-      font-size: 13.5px;
-      color: var(--text);
-      display: flex;
-      align-items: flex-start;
-      gap: 8px;
-    }
-    .log-tag {
-      font-size: 11px;
-      font-weight: 700;
-      padding: 2px 7px;
-      border-radius: 5px;
-      flex-shrink: 0;
-      margin-top: 2px;
-    }
-    .log-tag.add { background: var(--badge-blue-bg); color: var(--badge-blue-text); }
-    .log-tag.opt { background: var(--badge-green-bg); color: var(--badge-green-text); }
-    .log-tag.fix { background: var(--badge-amber-bg); color: var(--badge-amber-text); }
-
-    .footer {
-      text-align: center;
-      margin-top: 38px;
-      padding-top: 18px;
-      border-top: 1px solid var(--border);
       font-size: 12.5px;
       color: var(--muted);
     }
 
-    /* 轻提示 Toast */
     .toast {
       position: fixed;
       left: 50%;
-      bottom: 28px;
-      transform: translateX(-50%) translateY(20px);
-      background: #172A3E;
-      color: #FFFFFF;
-      padding: 10px 18px;
+      bottom: 24px;
+      transform: translateX(-50%) translateY(12px);
+      background: #0F1D2E;
+      color: #F8FAFC;
+      padding: 9px 16px;
       border-radius: 999px;
-      font-size: 13px;
-      font-weight: 600;
+      font-size: 12.5px;
+      font-weight: 500;
       opacity: 0;
       pointer-events: none;
-      transition: opacity 0.2s ease, transform 0.2s ease;
-      z-index: 99;
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.25);
+      transition: all 0.16s ease;
+      z-index: 80;
+      box-shadow: 0 10px 28px rgba(15, 29, 46, 0.3);
     }
-    .toast.show {
-      opacity: 1;
-      transform: translateX(-50%) translateY(0);
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    @media (max-width: 900px) {
+      .hero-grid { grid-template-columns: 1fr; gap: 26px; }
+      .doc-grid { grid-template-columns: 1fr; gap: 22px; }
+      .doc-rail { position: static; flex-direction: row; overflow-x: auto; }
+      .rail-item { border-left: none; border-bottom: 2px solid transparent; border-radius: 8px; white-space: nowrap; }
+      .rail-item.active { border-bottom-color: #3B82D6; }
+      .release-row { grid-template-columns: 1fr; gap: 12px; }
+      .nav-links, .online-pill { display: none; }
+    }
+    @media (max-width: 600px) {
+      .wrap, .topbar-inner { padding: 0 16px; }
+      .ledger-table th:nth-child(3), .ledger-table td:nth-child(3) { display: none; }
+      .def-row { grid-template-columns: 1fr; gap: 6px; }
+      .doc-card { padding: 20px; }
     }
   </style>
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand" href="#top">
+      <a class="brand" href="#downloads">
         __LOGO_SVG__
-        <div>
-          <h1>恩普内部通信</h1>
-          <p>安全高效的企业内部通信平台 · 私有服务器直连版</p>
-        </div>
+        <span>恩普内部通信</span>
+        <span class="brand-slash">/ 客户端与文档</span>
       </a>
-      <nav class="nav-links" aria-label="页面导航">
-        <a href="#downloads">客户端下载</a>
-        <a href="#manual">使用手册</a>
-        <a href="#faq">常见问题</a>
-        <a href="#changelog">更新日志</a>
-      </nav>
-      <div class="topbar-actions">
-        <button type="button" class="theme-btn" id="themeToggle" title="切换浅色 / 深色主题" aria-label="切换主题">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="4"></circle>
-            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
-          </svg>
-        </button>
-        <a class="web-btn" href="__WEB_URL__/" target="_blank" rel="noopener">打开网页版直连聊天</a>
+      <div class="nav-right">
+        <nav class="nav-links" aria-label="页面导航">
+          <a href="#downloads" class="active">下载</a>
+          <a href="#manual">使用手册</a>
+          <a href="#changelog">更新记录</a>
+        </nav>
+        <div class="top-actions">
+          <div class="style-pill" title="切换首屏视觉风格">
+            <button type="button" class="active" data-set-style="mist">雾光</button>
+            <button type="button" data-set-style="sapphire">深海</button>
+          </div>
+          <a class="top-btn" href="__WEB_URL__/" target="_blank" rel="noopener">网页版直连 ↗</a>
+          <span class="online-pill"><span class="online-dot"></span>私有节点在线</span>
+        </div>
       </div>
     </div>
   </header>
 
-  <main class="container" id="top">
-    <div class="wechat-banner" id="wechatBanner">
-      检测到您正在微信内置浏览器中访问：微信会拦截安装包直接下载，请点击右上角「⋯」选择「在浏览器打开」后下载安装。
-    </div>
+  <div class="wechat-strip" id="wechatStrip">
+    检测到微信内置浏览器：请点击右上角「⋯」选择「在浏览器打开」，即可直接下载安装包。
+  </div>
 
-    <div class="device-banner" id="deviceBanner">
-      <div class="device-banner-text">
-        <span class="device-dot"></span>
-        <span id="deviceBannerMsg">已为您匹配适合当前设备的客户端版本</span>
-      </div>
-      <a class="web-btn" id="deviceBannerBtn" href="#downloads">立即前往下载</a>
-    </div>
-
-    <section class="hero-qr">
-      <div class="hero-text">
-        <div class="badge-row">
-          <span class="badge">方案B · 雾光淡蓝定制版</span>
-          <span class="badge live">当前线上版本：__LIVE_VERSION__</span>
-        </div>
-        <h2>全平台客户端下载中心</h2>
-        <p>所有客户端均已内置企业私有加密服务器通道与 EP 品牌标识，<strong>安装打开即可直接登录互通</strong>，无需手动配置任何服务器地址。</p>
-        <p>右侧二维码纯离线矢量生成，无外部依赖，手机微信或浏览器扫码即刻打开。</p>
-        <div class="hero-quick-actions">
-          <a class="ghost-btn" href="#manual">查看新手与保活使用手册</a>
-          <a class="ghost-btn" href="#changelog">查看版本更新日志</a>
-          <button type="button" class="ghost-btn" data-copy="__PORTAL_URL__">复制本下载页链接</button>
-        </div>
-      </div>
-      <div class="qr-grid">
-        <div class="qr-box">
-          __QR_PORTAL__
-          <div class="qr-label">扫码打开下载中心</div>
-          <div class="qr-sub">手机查看全平台安装包与手册</div>
-        </div>
-        <div class="qr-box">
-          __QR_APK__
-          <div class="qr-label">Android / 鸿蒙扫码直装</div>
-          <div class="qr-sub">系统浏览器扫码直接下载 APK</div>
-        </div>
-      </div>
-    </section>
-
-    <div class="section-head anchor-offset" id="downloads">
-      <div>
-        <h3>全平台客户端下载</h3>
-        <p>支持 Android / 鸿蒙、iPhone / iPad、Windows、macOS 与网页版五端消息实时同步</p>
-      </div>
-      <p>点击校验码可一键复制完整 64 位 SHA256</p>
-    </div>
-
-    <section class="cards">
-      <article class="card" data-platform="android">
+  <section class="hero-band" id="downloads">
+    <div class="hero-backdrop" aria-hidden="true"></div>
+    <div class="wrap">
+      <div class="hero-grid">
         <div>
-          <div class="card-head">
-            <div class="card-title-wrap">
-              <div class="plat-icon" aria-hidden="true">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
-                  <line x1="12" y1="18" x2="12.01" y2="18"></line>
-                </svg>
+          <h1 class="page-title">客户端下载</h1>
+          <p class="release-meta mono">Release __LIVE_VER_NUM__ · 更新于 __LATEST_DATE__ · __HERO_TAGLINE__</p>
+
+          <div class="primary-bar">
+            <a class="btn-primary" id="primaryCta" href="__DEFAULT_CTA_HREF__" download>__DEFAULT_CTA_LABEL__</a>
+            <div class="sha-bar mono" id="primaryShaWrap" style="__DEFAULT_SHA_STYLE__">
+              <span class="shield-ico" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+              </span>
+              <span id="primaryShaText">SHA-256: __DEFAULT_SHA_SHORT__</span>
+              <button type="button" class="copy-pill" id="primaryShaCopy" data-copy="__DEFAULT_SHA_FULL__">复制</button>
+            </div>
+            <a class="hero-quiet-link" href="__WEB_URL__/" target="_blank" rel="noopener">或直接打开网页版 ↗</a>
+          </div>
+
+          <div class="ledger">
+            <table class="ledger-table">
+              <thead>
+                <tr>
+                  <th>平台与系统要求</th>
+                  <th>体积</th>
+                  <th>校验摘要</th>
+                  <th>安装包</th>
+                </tr>
+              </thead>
+              <tbody>
+                __LEDGER_ROWS__
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <aside class="qr-card">
+          <div class="qr-switch" role="tablist">
+            <button type="button" class="active" data-qr="apk">Android 直装</button>
+            <button type="button" data-qr="portal">手机访问本页</button>
+          </div>
+          <div class="qr-pedestal">
+            <span class="vf tl"></span><span class="vf tr"></span><span class="vf bl"></span><span class="vf br"></span>
+            <div id="qrApk" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;">__QR_APK__</div>
+            <div id="qrPortal" style="display:none;width:100%;height:100%;align-items:center;justify-content:center;">__QR_PORTAL__</div>
+          </div>
+          <div class="qr-caption mono" id="qrCaption">__QR_APK_CAPTION__</div>
+          <div class="qr-verified" id="qrSub">✓ 已签名安装包直链</div>
+          <div class="qr-amber-note">微信扫码后请点右上角「⋯」在浏览器打开下载</div>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <main class="wrap">
+    <section class="doc-section" id="manual">
+      <h2 class="sec-title">使用手册</h2>
+      <div class="doc-grid">
+        <div class="doc-rail" role="tablist">
+          <button type="button" class="rail-item" data-doc="doc1"><span class="rail-num mono">01</span><span>登录与多端同步</span></button>
+          <button type="button" class="rail-item active" data-doc="doc2"><span class="rail-num mono">02</span><span>Android 后台保活与提醒</span></button>
+          <button type="button" class="rail-item" data-doc="doc3"><span class="rail-num mono">03</span><span>iPhone 侧载与 7 天续签</span></button>
+          <button type="button" class="rail-item" data-doc="doc4"><span class="rail-num mono">04</span><span>Windows / macOS 安全放行</span></button>
+          <button type="button" class="rail-item" data-doc="doc5"><span class="rail-num mono">05</span><span>完整性校验与排障</span></button>
+        </div>
+
+        <div class="doc-card">
+          <article class="doc-pane" id="doc1">
+            <h3>01 登录与多端同步</h3>
+            <p class="doc-lead">所有安装包均已预置企业私有节点地址，安装后打开即可直接登录，无需手动配置 IP、端口或域名。</p>
+            <div class="def-list">
+              <div class="def-row">
+                <div class="def-term"><span class="jewel-dot blue"></span>账号登录与注册</div>
+                <div class="def-desc">已分配账号的员工直接使用手机号与初始密码登录；新员工可在登录页点击「注册」，填写手机号、密码及管理员提供的企业内部注册验证码。</div>
               </div>
-              <div>
-                <div class="card-title">Android 安卓 / 鸿蒙端</div>
-                <div class="card-sub">Android 7.0+ · 鸿蒙 3/4 &amp; 5+ 卓易通</div>
+              <div class="def-row">
+                <div class="def-term"><span class="jewel-dot emerald"></span>多端同时在线</div>
+                <div class="def-desc">支持手机端与 Windows / macOS / 网页端同时在线，聊天记录与文件在私有服务器实时同步。电脑端与网页端支持用手机「扫一扫」免密登录。</div>
+              </div>
+              <div class="def-row">
+                <div class="def-term"><span class="jewel-dot indigo"></span>添加同事与通话</div>
+                <div class="def-desc">点击「+ → 添加朋友」通过手机号、恩普账号或二维码添加同事。单聊窗口支持 1v1 加密实时语音与视频通话，首次发起请授予麦克风与摄像头权限。</div>
               </div>
             </div>
-            <span class="tag">__ANDROID_TAG__</span>
-          </div>
-          <p class="card-desc">__ANDROID_DESC__</p>
-          __ANDROID_META__
-        </div>
-        <div class="btn-row">
-          __ANDROID_BTN__
-          <a class="dl-btn secondary" href="#manual" data-jump-tab="android">查看保活设置</a>
-        </div>
-      </article>
+          </article>
 
-      <article class="card" data-platform="ios">
-        <div>
-          <div class="card-head">
-            <div class="card-title-wrap">
-              <div class="plat-icon" aria-hidden="true">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 20.94c1.5 0 2.75 1.06 4 1.06 3 0 6-8 6-12.22A4.91 4.91 0 0 0 17 5c-2.22 0-4 1.44-5 2-1-.56-2.78-2-5-2a4.9 4.9 0 0 0-5 4.78C2 14 5 22 8 22c1.25 0 2.5-1.06 4-1.06Z"></path>
-                  <path d="M10 2c1 .5 2 2 2 5"></path>
-                </svg>
+          <article class="doc-pane active" id="doc2">
+            <h3>02 Android 后台保活与提醒</h3>
+            <p class="doc-lead">私有化部署环境下，恩普内部通信不依赖第三方厂商推送通道，而是通过内置的 <code>EnpuKeepAliveService</code> 前台守护服务维持长连接。为确保锁屏与切后台后消息即时送达，请按以下路径完成三项系统放行：</p>
+            <div class="keycap-row">
+              <span class="keycap">设置</span><span class="keycap-sep">›</span>
+              <span class="keycap">应用</span><span class="keycap-sep">›</span>
+              <span class="keycap">恩普内部通信</span><span class="keycap-sep">›</span>
+              <span class="keycap">通知管理</span>
+            </div>
+            <div class="def-list">
+              <div class="def-row">
+                <div class="def-term"><span class="jewel-dot blue"></span>通知与横幅权限</div>
+                <div class="def-desc">开启「允许通知」，并在 <code>enpu_msg_high_v2</code> 渠道中勾选锁屏显示、横幅通知与响铃震动；请勿关闭状态栏静音常驻的守护条。</div>
               </div>
-              <div>
-                <div class="card-title">iPhone / iPad（iOS 端）</div>
-                <div class="card-sub">iOS 13.0+ · 免越狱个人 Apple ID 侧载</div>
+              <div class="def-row">
+                <div class="def-term"><span class="jewel-dot amber"></span>电池无限制与自启动</div>
+                <div class="def-desc">在电池优化中设为「无限制 / 允许后台高耗电」，同时开启应用「允许自启动」与「关联启动」，防止系统休眠断连。</div>
+              </div>
+              <div class="def-row">
+                <div class="def-term"><span class="jewel-dot emerald"></span>最近任务卡片加锁</div>
+                <div class="def-desc">呼出系统多任务视图，下拉或长按恩普内部通信卡片并点击锁定图标，避免一键清理误杀进程。鸿蒙 5+ 用户可先装「卓易通」后直接安装本 APK。</div>
               </div>
             </div>
-            <span class="tag">免费自签 / 巨魔直装</span>
-          </div>
-          <p class="card-desc">已剔除不兼容免费个人 Apple ID 的推送扩展，兼容 Sideloadly / 爱思助手免越狱自签及巨魔商店（TrollStore）永久直装。</p>
-          __IOS_META__
-        </div>
-        <div class="btn-row">
-          __IOS_BTN__
-          <a class="dl-btn secondary" href="#manual" data-jump-tab="ios">3 步安装指引</a>
-        </div>
-      </article>
+            <div class="cmd-label">安装包完整性校验示例（macOS / Linux）：</div>
+            <div class="terminal-bar mono">
+              <span><span class="term-prompt">$</span>shasum <span class="term-flag">-a 256</span> EnpuIM-macOS-arm64.dmg</span>
+              <button type="button" class="term-copy" data-copy="shasum -a 256 EnpuIM-macOS-arm64.dmg">复制</button>
+            </div>
+          </article>
 
-      <article class="card" data-platform="windows">
-        <div>
-          <div class="card-head">
-            <div class="card-title-wrap">
-              <div class="plat-icon" aria-hidden="true">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
-                  <line x1="8" y1="21" x2="16" y2="21"></line>
-                  <line x1="12" y1="17" x2="12" y2="21"></line>
-                </svg>
+          <article class="doc-pane" id="doc3">
+            <h3>03 iPhone 侧载与 7 天续签</h3>
+            <p class="doc-lead">已剔除不兼容个人免费 Apple ID 的推送扩展，无需越狱与付费开发者账号，可通过 Sideloadly 或爱思助手直接自签安装。</p>
+            <div class="keycap-row">
+              <span class="keycap">设置</span><span class="keycap-sep">›</span>
+              <span class="keycap">通用</span><span class="keycap-sep">›</span>
+              <span class="keycap">VPN 与设备管理</span><span class="keycap-sep">›</span>
+              <span class="keycap">信任证书</span>
+            </div>
+            <div class="def-list">
+              <div class="def-row">
+                <div class="def-term"><span class="jewel-dot indigo"></span>电脑端自签安装</div>
+                <div class="def-desc">在电脑安装 Sideloadly（<code>sideloadly.io</code>）或爱思助手，数据线连接 iPhone 点击「信任此电脑」，拖入 <code>.ipa</code> 输入普通个人 Apple ID 完成安装。</div>
               </div>
-              <div>
-                <div class="card-title">Windows 桌面客户端</div>
-                <div class="card-sub">Windows 10 / Windows 11 (64 位)</div>
+              <div class="def-row">
+                <div class="def-term"><span class="jewel-dot amber"></span>iOS 16+ 开发者模式</div>
+                <div class="def-desc">首次安装后除信任描述文件外，需前往「设置 → 隐私与安全性 → 开发者模式」开启开关并按提示重启一次手机。</div>
+              </div>
+              <div class="def-row">
+                <div class="def-term"><span class="jewel-dot emerald"></span>7 天无损续签</div>
+                <div class="def-desc">免费 Apple ID 签名有效期 7 天，到期闪退时<strong>切勿卸载 App</strong>，用同一 Apple ID 覆盖重签即可 100% 保留聊天数据。在 Sideloadly 勾选 Wi-Fi Sideloading 后同局域网自动续签；巨魔商店（TrollStore）可永久直装。</div>
               </div>
             </div>
-            <span class="tag">Win10 / Win11</span>
-          </div>
-          <p class="card-desc">原生桌面安装程序，自动创建「恩普内部通信」桌面快捷方式，支持托盘后台常驻、快捷键截屏与本地离线消息缓存。</p>
-          __WIN_META__
-        </div>
-        <div class="btn-row">
-          __WIN_BTN__
-          <a class="dl-btn secondary" href="#manual" data-jump-tab="desktop">安装说明</a>
-        </div>
-      </article>
+          </article>
 
-      <article class="card" data-platform="macos">
-        <div>
-          <div class="card-head">
-            <div class="card-title-wrap">
-              <div class="plat-icon" aria-hidden="true">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="3" y="4" width="18" height="12" rx="2"></rect>
-                  <path d="M2 20h20"></path>
-                </svg>
+          <article class="doc-pane" id="doc4">
+            <h3>04 Windows / macOS 安全放行</h3>
+            <p class="doc-lead">企业内网自编译桌面端未走应用商店商业公证，首次运行若遇系统安全提示，按下列步骤放行一次即可。</p>
+            <div class="def-list">
+              <div class="def-row">
+                <div class="def-term"><span class="jewel-dot blue"></span>Windows 10 / 11</div>
+                <div class="def-desc">双击 <code>.exe</code> 若弹出 Windows SmartScreen 蓝色提示框，点击「更多信息」→「仍要运行」。关闭主窗口默认最小化至右下角托盘常驻。</div>
               </div>
-              <div>
-                <div class="card-title">macOS 桌面客户端</div>
-                <div class="card-sub">macOS 11+ · Apple Silicon M1–M4 / Intel</div>
+              <div class="def-row">
+                <div class="def-term"><span class="jewel-dot emerald"></span>macOS 架构区分</div>
+                <div class="def-desc">点击屏幕左上角  → 关于本机：Apple M1–M4 请下载 <code>arm64.dmg</code>，Intel 处理器请下载 <code>x64.dmg</code>，打开后拖入「应用程序」文件夹。</div>
+              </div>
+              <div class="def-row">
+                <div class="def-term"><span class="jewel-dot amber"></span>macOS 未验证开发者</div>
+                <div class="def-desc">先尝试打开一次后前往「系统设置 → 隐私与安全性」底部点击「仍要打开」；或在终端运行下方命令一键解除隔离标记。</div>
               </div>
             </div>
-            <span class="tag">双架构原生包</span>
-          </div>
-          <p class="card-desc">提供 Apple Silicon（M1–M4 系列）与 Intel 双架构原生安装包，打开 DMG 拖入「应用程序」文件夹即可使用。</p>
-          __MAC_META__
-        </div>
-        <div class="btn-row">
-          __MAC_ARM_BTN__
-          __MAC_X64_BTN__
-        </div>
-      </article>
-    </section>
+            <div class="cmd-label">macOS 终端一键放行命令：</div>
+            <div class="terminal-bar mono">
+              <span><span class="term-prompt">$</span>sudo xattr <span class="term-flag">-rd</span> com.apple.quarantine /Applications/EnpuIM.app</span>
+              <button type="button" class="term-copy" data-copy="sudo xattr -rd com.apple.quarantine /Applications/EnpuIM.app">复制</button>
+            </div>
+          </article>
 
-    <section class="web-strip">
-      <div>
-        <div class="card-title" style="font-size:16px;">免安装网页聊天端（Web 极速版）</div>
-        <p class="card-sub" style="margin-top:3px;">临时使用公共电脑或不想安装软件？直接用 Chrome / Edge / Safari 浏览器访问即可收发消息、传输文件与加密通话。</p>
-      </div>
-      <div class="btn-row" style="flex:0 0 auto;">
-        <a class="web-btn" href="__WEB_URL__/" target="_blank" rel="noopener">立即打开网页版</a>
-        <button type="button" class="ghost-btn" data-copy="__WEB_URL__/">复制网页版网址</button>
-      </div>
-    </section>
-
-    <!-- 使用手册 -->
-    <div class="section-head anchor-offset" id="manual">
-      <div>
-        <h3>使用手册</h3>
-        <p>涵盖新员工快速上手、安卓后台保活防漏提醒、iPhone 免越狱自签续签及电脑端放行指引</p>
-      </div>
-    </div>
-
-    <section class="panel">
-      <div class="tab-bar" role="tablist">
-        <button type="button" class="tab-btn active" data-tab="quickstart" role="tab">1. 快速上手</button>
-        <button type="button" class="tab-btn" data-tab="android" role="tab">2. Android / 鸿蒙保活必设</button>
-        <button type="button" class="tab-btn" data-tab="ios" role="tab">3. iPhone / iPad 安装与续签</button>
-        <button type="button" class="tab-btn" data-tab="desktop" role="tab">4. Windows / macOS 与网页版</button>
-      </div>
-
-      <!-- Tab 1: 快速上手 -->
-      <div class="tab-pane active" id="tab-quickstart">
-        <div class="step-grid">
-          <div class="step-card">
-            <h4><span class="step-num">1</span>免配置直连企业私有服</h4>
-            <p>所有端客户端在打包时均已内置企业私有服务器地址与 HTTPS/WSS 加密通道，打开应用直接进入登录页，<strong>无需填写 IP、端口或域名</strong>。</p>
-          </div>
-          <div class="step-card">
-            <h4><span class="step-num">2</span>账号登录与自助注册</h4>
-            <ul>
-              <li><strong>管理员已分配账号</strong>：直接输入手机号与初始密码登录（登录后建议在「我的 → 账号与安全」修改密码）。</li>
-              <li><strong>自助注册新账号</strong>：点击「注册」→ 输入手机号、设置密码并填入企业内部注册验证码（联系管理员获取）。</li>
-              <li><strong>电脑端扫码登录</strong>：手机端点击右上角「+ → 扫一扫」扫描电脑/网页端二维码即可秒登，支持手机 + 电脑<strong>多端同时在线</strong>。</li>
-            </ul>
-          </div>
-          <div class="step-card">
-            <h4><span class="step-num">3</span>添加同事与发起沟通</h4>
-            <ul>
-              <li>点击右上角「<strong>+ → 添加朋友</strong>」，输入同事的<strong>手机号</strong>或<strong>恩普账号</strong>搜索添加，或面对面扫二维码名片。</li>
-              <li>支持单聊、企业多人群聊、<code>@</code> 指定成员提醒、消息引用回复、2 分钟内撤回、图片/语音/大文件传输及历史消息云端漫游。</li>
-            </ul>
-          </div>
-          <div class="step-card">
-            <h4><span class="step-num">4</span>实时语音与视频通话（1v1）</h4>
-            <ul>
-              <li>在单聊窗口中，电脑/网页端点击输入框上方工具栏的<strong>话筒 / 摄像机图标</strong>，手机端点击右下角「<strong>+ → 语音通话 / 视频通话</strong>」即可发起。</li>
-              <li>音视频流经由企业自建加密中继传输，不经过任何第三方商业云；首次通话时请在弹窗点击<strong>允许麦克风与摄像头权限</strong>。</li>
-            </ul>
-          </div>
-        </div>
-      </div>
-
-      <!-- Tab 2: Android / 鸿蒙 -->
-      <div class="tab-pane" id="tab-android">
-        <div class="step-grid">
-          <div class="step-card">
-            <h4><span class="step-num">1</span>下载安装与鸿蒙兼容说明</h4>
-            <ul>
-              <li>若微信扫码后无法直接下载 APK，请点右上角「<strong>⋯ → 在浏览器打开</strong>」。</li>
-              <li><strong>鸿蒙 HarmonyOS NEXT（5.0+）</strong>：先在华为应用市场安装「卓易通」，即可正常安装运行本 APK。</li>
-              <li>若曾安装过早期 <code>v1.0</code> 内部测试包且提示「签名冲突」，请先卸载旧版再安装新版（聊天记录会从服务端自动同步）。</li>
-            </ul>
-          </div>
-          <div class="step-card">
-            <h4><span class="step-num">2</span>开启全部通知权限（锁屏/横幅必开）</h4>
-            <p>进入手机 <strong>设置 → 应用 → 恩普内部通信 → 通知管理</strong>：</p>
-            <ul>
-              <li>打开总开关「<strong>允许通知</strong>」；</li>
-              <li>进入「新消息通知 / 音视频来电」，开启<strong>横幅通知、锁屏显示、响铃与震动</strong>；</li>
-              <li>请<strong>保留</strong>状态栏静音常驻的「消息实时接收服务运行中」通知渠道，这是后台保活核心守护进程。</li>
-            </ul>
-          </div>
-          <div class="step-card">
-            <h4><span class="step-num">3</span>关闭省电限制并允许自启动</h4>
-            <p>进入应用详情页的 <strong>电池 / 耗电管理 / 省电策略</strong>：</p>
-            <ul>
-              <li>设为「<strong>无限制 / 允许后台高耗电 / 不优化电池使用</strong>」；</li>
-              <li>开启「<strong>允许自启动</strong>」与「<strong>允许后台活动</strong>」（小米/华为/OPPO/vivo 等国产系统均需开启，否则锁屏 5 分钟后会被冻结网络）。</li>
-            </ul>
-          </div>
-          <div class="step-card">
-            <h4><span class="step-num">4</span>多任务后台卡片加锁（强烈推荐）</h4>
-            <p>从屏幕底部上滑打开「最近任务」多任务视图，找到<strong>恩普内部通信</strong>卡片，下拉或点击右上角菜单选择<strong>「锁定」（出现小锁图标）</strong>，防止一键清理内存时将后台连接杀掉。</p>
-          </div>
-        </div>
-        <div class="callout">
-          <strong>提示：</strong><code>v1.1.0</code> 及以上版本已彻底修复原版退至后台自动断开长连接的缺陷，并内置 <code>EnpuKeepAliveService</code> 前台守护与断网重连机制。按上述 3 步放行后即可在后台与锁屏状态稳定接收新消息与来电提醒。
-        </div>
-      </div>
-
-      <!-- Tab 3: iPhone / iPad -->
-      <div class="tab-pane" id="tab-ios">
-        <div class="step-grid">
-          <div class="step-card">
-            <h4><span class="step-num">1</span>准备免费自签工具并连接手机</h4>
-            <p>在 Windows 或 Mac 电脑安装免费签名工具 <strong>Sideloadly</strong>（官网 <span class="inline-code">sideloadly.io</span>，推荐）或 <strong>爱思助手</strong>，用数据线连接 iPhone 并在手机弹窗点击「<strong>信任此电脑</strong>」。</p>
-          </div>
-          <div class="step-card">
-            <h4><span class="step-num">2</span>导入 IPA 使用个人 Apple ID 签名</h4>
-            <p>将本页下载的 <span class="inline-code">EnpuIM-iOS-sideload.ipa</span> 拖入工具，输入任意普通个人 <strong>Apple ID</strong> 与密码（仅提交至 Apple 官方服务器验证，无需付费开发者账号），点击 <strong>Start</strong> 等待安装至桌面。</p>
-          </div>
-          <div class="step-card">
-            <h4><span class="step-num">3</span>信任证书与开启开发者模式</h4>
-            <ul>
-              <li>打开 iPhone <strong>设置 → 通用 → VPN 与设备管理</strong>，在「开发者 App」下点击您的 Apple ID 并选择「<strong>信任</strong>」。</li>
-              <li><strong>iOS 16 / 17 / 18+ 用户</strong>：首次安装侧载应用需打开 <strong>设置 → 隐私与安全性 → 开发者模式</strong>（页面底部），开启后按提示重启手机并确认即可正常启动。</li>
-            </ul>
-          </div>
-          <div class="step-card">
-            <h4><span class="step-num">4</span>7 天无损续签与巨魔永久方案</h4>
-            <ul>
-              <li>苹果限制免费个人 Apple ID 签名有效期为 <strong>7 天</strong>。到期后点击图标闪退时，<strong>切勿卸载 App</strong>，直接用同一 Apple ID 重新覆盖签名一次即可恢复，本地数据零丢失。</li>
-              <li><strong>省心技巧</strong>：在 Sideloadly 中勾选「<strong>Wi-Fi Sideloading</strong>」，手机与电脑同在一个 Wi-Fi 下会自动无感续签。</li>
-              <li>已安装 <strong>TrollStore（巨魔商店）</strong> 的设备直接在 Safari 下载 IPA 分享给巨魔安装即可永久免续签。</li>
-            </ul>
-          </div>
-        </div>
-      </div>
-
-      <!-- Tab 4: Windows / macOS / Web -->
-      <div class="tab-pane" id="tab-desktop">
-        <div class="step-grid">
-          <div class="step-card">
-            <h4><span class="step-num">1</span>Windows 客户端安装与放行</h4>
-            <ul>
-              <li>双击 <span class="inline-code">EnpuIM-Windows-Setup.exe</span> 一键安装，桌面将自动创建「恩普内部通信」图标。</li>
-              <li>首次运行若弹出 <strong>Windows SmartScreen 蓝色提示</strong>（企业内网自编译包未走商业代码签名），点击「<strong>更多信息</strong>」→「<strong>仍要运行</strong>」即可。</li>
-              <li>点击右上角关闭按钮默认最小化到右下角系统托盘常驻接收消息，右键托盘图标可彻底退出。</li>
-            </ul>
-          </div>
-          <div class="step-card">
-            <h4><span class="step-num">2</span>macOS 架构选择（M 芯片 vs Intel）</h4>
-            <p>点击屏幕左上角 <strong> → 关于本机</strong>：</p>
-            <ul>
-              <li>处理器/芯片显示 <strong>Apple M1 / M2 / M3 / M4</strong>：请下载 <strong>M 芯片版（arm64.dmg）</strong>；</li>
-              <li>处理器显示 <strong>Intel Core</strong>：请下载 <strong>Intel 版（x64.dmg）</strong>；</li>
-              <li>双击打开 DMG，将「恩普内部通信」拖入右侧 <strong>Applications（应用程序）</strong> 文件夹完成安装。</li>
-            </ul>
-          </div>
-          <div class="step-card">
-            <h4><span class="step-num">3</span>macOS 首次打开提示「未验证开发者」处理</h4>
-            <ul>
-              <li><strong>图形界面法</strong>：先尝试打开一次提示弹窗后点击取消，接着前往 <strong>系统设置 → 隐私与安全性</strong>，滑到底部点击「<strong>仍要打开</strong>」并输入开机密码放行。</li>
-              <li><strong>终端一键放行</strong>：打开「终端」粘贴执行：<br/><span class="inline-code">sudo xattr -rd com.apple.quarantine /Applications/EnpuIM.app</span></li>
-            </ul>
-          </div>
-          <div class="step-card">
-            <h4><span class="step-num">4</span>网页版浏览器使用建议</h4>
-            <ul>
-              <li>推荐使用最新版 <strong>Chrome / Edge / Safari</strong> 访问网页端 <span class="inline-code">__WEB_URL__/</span>。</li>
-              <li>如需接收新消息桌面弹窗通知或进行 1v1 音视频通话，请在浏览器地址栏左侧权限弹窗中选择「<strong>允许通知 / 麦克风 / 摄像头</strong>」。</li>
-            </ul>
-          </div>
+          <article class="doc-pane" id="doc5">
+            <h3>05 完整性校验与排障</h3>
+            <p class="doc-lead">点击上方发行清单中的任意 <code>sha256</code> 摘要可复制完整 64 位校验值，用于核对安装包在传输过程中是否完整无损。</p>
+            <div class="def-list">
+              <div class="def-row">
+                <div class="def-term"><span class="jewel-dot amber"></span>手机端一直「连接中」</div>
+                <div class="def-desc">手机原生客户端通过加密 TCP <code>5100</code> 端口连接；若公司内网限制非 443 端口，请切 4G/5G 验证并联系 IT 放行出口 <code>5100/tcp</code>。</div>
+              </div>
+              <div class="def-row">
+                <div class="def-term"><span class="jewel-dot blue"></span>音视频无声或黑屏</div>
+                <div class="def-desc">确认授予应用与浏览器麦克风和摄像头权限；无摄像头的台式机接听视频通话会自动降级为纯语音参与。严苛内网需放行自建中继端口 <code>3478</code> 与 UDP <code>49160-49200</code>。</div>
+              </div>
+              <div class="def-row">
+                <div class="def-term"><span class="jewel-dot emerald"></span>换机与历史记录</div>
+                <div class="def-desc">好友、群组与消息均安全同步于企业私有服务器，更换设备或重装后登录同一账号即可自动恢复最近会话与历史聊天记录。</div>
+              </div>
+            </div>
+            <div class="cmd-label">Windows PowerShell 校验示例：</div>
+            <div class="terminal-bar mono">
+              <span><span class="term-prompt">PS&gt;</span>Get-FileHash .\EnpuIM-Windows-Setup.exe <span class="term-flag">-Algorithm SHA256</span></span>
+              <button type="button" class="term-copy" data-copy="Get-FileHash .\EnpuIM-Windows-Setup.exe -Algorithm SHA256">复制</button>
+            </div>
+          </article>
         </div>
       </div>
     </section>
 
-    <!-- 常见问题 FAQ -->
-    <div class="section-head anchor-offset" id="faq">
-      <div>
-        <h3>常见问题（FAQ）</h3>
-        <p>遇到连接、校验或音视频权限疑问？先看这里快速定位</p>
-      </div>
-    </div>
-
-    <section class="faq-list">
-      <details class="faq-item">
-        <summary>Q1：手机端一直显示「连接中」或收不到消息怎么办？</summary>
-        <div class="faq-body">
-          <p>网页版与电脑端通过 HTTPS/WSS 443 端口通信，而 Android / iOS 手机端采用独立加密长连接（TCP <code>5100</code> 端口）以降低耗电。</p>
-          <p>若公司内网 Wi-Fi 封禁了非常规端口，请先切换手机 4G/5G 网络验证；若 4G/5G 正常而公司内网无法连接，请联系企业 IT 放行出口 TCP <code>5100</code> 端口。</p>
-        </div>
-      </details>
-
-      <details class="faq-item">
-        <summary>Q2：如何通过 SHA256 核对下载的安装包是否完整、未被篡改？</summary>
-        <div class="faq-body">
-          <p>点击上方任意下载卡片中的 SHA256 徽章即可复制官方完整 64 位校验值，随后在本机终端执行对应命令比对即可：</p>
-          <div class="cmd-box">
-            <span>Windows PowerShell: Get-FileHash .\EnpuIM-Windows-Setup.exe -Algorithm SHA256</span>
-            <button type="button" class="sha-chip" data-copy="Get-FileHash .\EnpuIM-Windows-Setup.exe -Algorithm SHA256"><span class="copy-ico">复制</span></button>
-          </div>
-          <div class="cmd-box">
-            <span>macOS / Linux 终端: shasum -a 256 EnpuIM-macOS-arm64.dmg</span>
-            <button type="button" class="sha-chip" data-copy="shasum -a 256 EnpuIM-macOS-arm64.dmg"><span class="copy-ico">复制</span></button>
-          </div>
-        </div>
-      </details>
-
-      <details class="faq-item">
-        <summary>Q3：发起语音或视频通话时没有声音或黑屏怎么办？</summary>
-        <div class="faq-body">
-          <p>1. 请检查系统与浏览器是否已授予「恩普内部通信」<strong>麦克风与摄像头权限</strong>（macOS 桌面端授权后若未立即生效，重启一次应用即可）。</p>
-          <p>2. 台式机若未连接摄像头，发起或接听视频通话时会自动降级为<strong>纯麦克风语音参与</strong>，仍可正常听到并看到对方画面。</p>
-          <p>3. 严苛内网环境下请确认出口允许访问自建中继端口（UDP/TCP <code>3478</code> 及 UDP <code>49160-49200</code>）。</p>
-        </div>
-      </details>
-
-      <details class="faq-item">
-        <summary>Q4：更换新手机或卸载重装后，之前的聊天记录与群组还在吗？</summary>
-        <div class="faq-body">
-          <p><strong>都在。</strong>所有好友关系、群组与消息记录均安全存储在企业私有服务器上，使用同一账号在新设备登录即可自动同步最近会话与历史记录。</p>
-        </div>
-      </details>
-    </section>
-
-    <!-- 版本更新日志 -->
-    <div class="section-head anchor-offset" id="changelog">
-      <div>
-        <h3>版本更新日志</h3>
-        <p>记录恩普内部通信客户端与服务端的核心功能迭代与稳定性修复</p>
-      </div>
-    </div>
-
-    <section class="timeline">
-      <article class="release">
-        <div class="release-head">
-          <div class="release-ver-group">
-            <span class="release-ver">v1.2.0</span>
+    <section class="changelog-section" id="changelog">
+      <h2 class="sec-title">更新记录</h2>
+      <div class="release-list">
+        <article class="release-row">
+          <div>
+            <span class="rel-ver __V120_VER_CLS__ mono">1.2.0</span>
+            <span class="rel-date mono">__V120_DATE__</span>
             __V120_BADGE__
-            <span class="plat-pill">全平台（Android / iOS / Win / macOS / Web）</span>
-            <span class="plat-pill">服务端</span>
           </div>
-          <span class="release-date">__V120_DATE__</span>
-        </div>
-        <ul class="log-list">
-          <li><span class="log-tag add">新增</span><span><strong>全平台 100% 私有化 1v1 加密语音与视频通话</strong>：基于自建开源 <code>coturn</code> STUN/TURN 中继与 <code>enpu-rtc</code> 动态 HMAC-SHA1 鉴权信令微服务，音视频媒体流全程留存企业自有服务器，零第三方商业云依赖，实现五端互联互通。</span></li>
-          <li><span class="log-tag add">新增</span><span><strong>完整通话控制与多端协同体验</strong>：支持来电振铃与桌面/手机通知提醒、锁屏唤醒接听、静音、扬声器/听筒切换、前后镜头切换与画中画预览、实时计时、忙线/离线反馈、多端登录一端接听其他设备自动止铃，以及挂断后自动发送通话时长记录气泡。</span></li>
-          <li><span class="log-tag opt">优化</span><span><strong>下载中心全面升级</strong>：新增分平台交互式使用手册、常见问题排查（FAQ）、访问设备自动识别与微信内置浏览器下载引导、完整 SHA256 一键复制、方案B 深浅色护眼主题切换以及版本更新日志时间轴。</span></li>
-        </ul>
-      </article>
+          <ul class="rel-notes __V120_LIST_TONE__">
+            <li>全平台自建开源 WebRTC（<code>coturn</code> + <code>enpu-rtc</code> 动态鉴权）1v1 加密语音与视频通话，音视频流全程留存私有节点，不经过任何第三方商业云。</li>
+            <li>支持来电振铃与锁屏提醒、静音、扬声器/听筒切换、前后镜头切换与画中画预览、多端登录一端接听其他端自动止铃，以及挂断后自动归档通话时长记录。</li>
+            <li>全新改版下载中心与技术手册：提供雾光/深海双高定视觉主题、五端发行清单与完整 SHA-256 校验、离线取景框扫码台与 5 章节分平台指南。</li>
+          </ul>
+        </article>
 
-      <article class="release">
-        <div class="release-head">
-          <div class="release-ver-group">
-            <span class="release-ver">v1.1.0</span>
+        <article class="release-row">
+          <div>
+            <span class="rel-ver __V110_VER_CLS__ mono">1.1.0</span>
+            <span class="rel-date mono">2026-12-17</span>
             __V110_BADGE__
-            <span class="plat-pill">Android / 鸿蒙</span>
           </div>
-          <span class="release-date">2026-12-17</span>
-        </div>
-        <ul class="log-list">
-          <li><span class="log-tag add">新增</span><span>新增 <code>EnpuKeepAliveService</code> 前台消息守护服务（适配 Android 14+ <code>dataSync</code> 规范），并集成网络切换监听与自动重连，大幅提升锁屏与后台在线稳定性。</span></li>
-          <li><span class="log-tag opt">优化</span><span>升级消息通知渠道至 <code>enpu_msg_high_v2</code>（高优先级横幅弹窗 + 锁屏公开可见 + 震动提示），按不同会话分配独立通知 ID，避免多条消息互相覆盖。</span></li>
-          <li><span class="log-tag fix">修复</span><span>修复原版退至后台自动断开 TCP 长连接与注销监听导致收不到消息的问题，并修复首次陌生会话 <code>channel == null</code> 时偶发漏弹通知的缺陷。</span></li>
-        </ul>
-      </article>
+          <ul class="rel-notes __V110_LIST_TONE__">
+            <li>新增 Android 前台消息守护服务（<code>EnpuKeepAliveService</code>，适配 Android 14+ <code>dataSync</code>）与断网自动重连机制；</li>
+            <li>通知渠道升级为 <code>enpu_msg_high_v2</code> 高优先级锁屏横幅与震动提醒，按会话分配独立通知 ID 互不覆盖；</li>
+            <li>修复原版退至后台自动断开 TCP 连接与陌生会话首次来信漏弹通知的问题。</li>
+          </ul>
+        </article>
 
-      <article class="release">
-        <div class="release-head">
-          <div class="release-ver-group">
-            <span class="release-ver">v1.0.0</span>
-            <span class="status-pill history">初始首发</span>
-            <span class="plat-pill">全平台 + 管理后台 + 服务端</span>
+        <article class="release-row">
+          <div>
+            <span class="rel-ver mono">1.0.0</span>
+            <span class="rel-date mono">2026-12-16</span>
+            <span class="sem-badge slate">初始首发</span>
           </div>
-          <span class="release-date">2026-12-16</span>
-        </div>
-        <ul class="log-list">
-          <li><span class="log-tag add">新增</span><span>「恩普内部通信（方案B · 雾光淡蓝）」全栈私有化首发上线，完成 Android / iOS / Windows / macOS / Web 五端与管理后台的品牌名称、专属 EP 矢量图标及深浅双色护眼主题定制。</span></li>
-          <li><span class="log-tag add">新增</span><span>上线自动化服务端一键部署与健康巡检体系（WuKongIM v2 + TangSengDaoDao + MySQL + Redis + MinIO + Caddy 自动 HTTPS）、DiceBear 默认头像国内加速反代、iOS 免费个人 Apple ID 侧载包及离线矢量二维码下载页。</span></li>
-        </ul>
-      </article>
+          <ul class="rel-notes slate">
+            <li>恩普内部通信（方案B · 雾光淡蓝）全栈私有化首发上线，完成 Android / iOS / Windows / macOS / Web 五端与管理后台定制、免配置直连及离线矢量二维码下载页。</li>
+          </ul>
+        </article>
+      </div>
     </section>
 
     <footer class="footer">
-      <div>恩普内部通信 · 企业私有部署专用下载中心（方案B · 雾光淡蓝）</div>
-      <div style="margin-top:4px;">页面自动同步服务器最新安装包元数据 · 最后渲染时间：__RENDER_TIME__ (UTC+8)</div>
+      <span>恩普内部通信 · 私有化部署内部发行站</span>
+      <span class="mono">同步时间 __RENDER_TIME__ UTC+8</span>
     </footer>
   </main>
 
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite">已复制到剪贴板</div>
 
   <script>
     (function () {
-      // 1. 深浅色主题切换（记忆用户偏好，默认跟随系统）
-      var root = document.documentElement;
-      var savedTheme = null;
-      try { savedTheme = localStorage.getItem("enpu_dl_theme"); } catch (e) {}
-      var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-      root.setAttribute("data-theme", savedTheme || (prefersDark ? "dark" : "light"));
+      var ENPU_PACKAGES = __PACKAGES_JSON__;
+      var PORTAL_HOST = "__PORTAL_HOST__";
+      var APK_CAPTION = "__QR_APK_CAPTION__";
 
-      var toggleBtn = document.getElementById("themeToggle");
-      if (toggleBtn) {
-        toggleBtn.addEventListener("click", function () {
-          var next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
-          root.setAttribute("data-theme", next);
-          try { localStorage.setItem("enpu_dl_theme", next); } catch (e) {}
-          showToast(next === "dark" ? "已切换至深色护眼主题" : "已切换至雾光淡蓝浅色主题");
-        });
-      }
-
-      // 2. Toast 轻提示与一键复制（支持 HTTPS clipboard 与兼容降级）
-      var toastEl = document.getElementById("toast");
-      var toastTimer = null;
+      var toast = document.getElementById("toast");
+      var tmr = null;
       function showToast(msg) {
-        if (!toastEl) return;
-        toastEl.textContent = msg;
-        toastEl.classList.add("show");
-        clearTimeout(toastTimer);
-        toastTimer = setTimeout(function () {
-          toastEl.classList.remove("show");
-        }, 2200);
+        if (!toast) return;
+        toast.textContent = msg;
+        toast.classList.add("show");
+        clearTimeout(tmr);
+        tmr = setTimeout(function () { toast.classList.remove("show"); }, 1900);
       }
 
-      function copyText(text) {
-        if (!text) return;
+      function copyStr(s) {
+        if (!s) return;
         if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(text).then(function () {
+          navigator.clipboard.writeText(s).then(function () {
             showToast("已复制到剪贴板");
-          }).catch(function () {
-            fallbackCopy(text);
-          });
-        } else {
-          fallbackCopy(text);
-        }
+          }).catch(function () { fb(s); });
+        } else { fb(s); }
       }
-
-      function fallbackCopy(text) {
+      function fb(s) {
         var ta = document.createElement("textarea");
-        ta.value = text;
-        ta.style.position = "fixed";
-        ta.style.opacity = "0";
-        document.body.appendChild(ta);
-        ta.select();
-        try {
-          document.execCommand("copy");
-          showToast("已复制到剪贴板");
-        } catch (e) {
-          showToast("复制失败，请手动选中复制");
-        }
+        ta.value = s; ta.style.position = "fixed"; ta.style.opacity = "0";
+        document.body.appendChild(ta); ta.select();
+        try { document.execCommand("copy"); showToast("已复制到剪贴板"); } catch (e) {}
         document.body.removeChild(ta);
       }
-
       document.querySelectorAll("[data-copy]").forEach(function (el) {
-        el.addEventListener("click", function () {
-          copyText(el.getAttribute("data-copy"));
+        el.addEventListener("click", function () { copyStr(el.getAttribute("data-copy")); });
+      });
+
+      // 首屏视觉风格切换（雾光 / 深海，持久化偏好）
+      function applyStyle(st, silent) {
+        document.documentElement.setAttribute("data-style", st);
+        document.querySelectorAll("[data-set-style]").forEach(function (b) {
+          b.classList.toggle("active", b.getAttribute("data-set-style") === st);
+        });
+        try { localStorage.setItem("enpu_dl_style", st); } catch (e) {}
+        if (!silent) showToast(st === "sapphire" ? "已切换：深海蓝宝石双调首屏" : "已切换：雾光青玉浅色首屏");
+      }
+      var savedStyle = null;
+      try { savedStyle = localStorage.getItem("enpu_dl_style"); } catch (e) {}
+      if (savedStyle === "mist" || savedStyle === "sapphire") {
+        applyStyle(savedStyle, true);
+      }
+      document.querySelectorAll("[data-set-style]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          applyStyle(btn.getAttribute("data-set-style"), false);
         });
       });
 
-      // 3. 使用手册 Tab 切换与卡片内快捷跳转
-      function activateTab(tabName) {
-        document.querySelectorAll(".tab-btn").forEach(function (btn) {
-          btn.classList.toggle("active", btn.getAttribute("data-tab") === tabName);
+      // 二维码切换
+      var qrApk = document.getElementById("qrApk");
+      var qrPortal = document.getElementById("qrPortal");
+      var qrCaption = document.getElementById("qrCaption");
+      var qrSub = document.getElementById("qrSub");
+      document.querySelectorAll(".qr-switch button").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          document.querySelectorAll(".qr-switch button").forEach(function (b) { b.classList.remove("active"); });
+          btn.classList.add("active");
+          var isApk = btn.getAttribute("data-qr") === "apk";
+          qrApk.style.display = isApk ? "flex" : "none";
+          qrPortal.style.display = isApk ? "none" : "flex";
+          qrCaption.textContent = isApk ? APK_CAPTION : PORTAL_HOST + "/download/";
+          qrSub.textContent = isApk ? "✓ 已签名安装包直链" : "✓ 手机浏览器直接访问";
         });
-        document.querySelectorAll(".tab-pane").forEach(function (pane) {
-          pane.classList.toggle("active", pane.id === "tab-" + tabName);
+      });
+
+      // 使用手册左目录切换
+      function activateDoc(docId) {
+        document.querySelectorAll(".rail-item").forEach(function (b) {
+          b.classList.toggle("active", b.getAttribute("data-doc") === docId);
+        });
+        document.querySelectorAll(".doc-pane").forEach(function (p) {
+          p.classList.toggle("active", p.id === docId);
         });
       }
-
-      document.querySelectorAll(".tab-btn").forEach(function (btn) {
-        btn.addEventListener("click", function () {
-          activateTab(btn.getAttribute("data-tab"));
-        });
+      document.querySelectorAll(".rail-item").forEach(function (btn) {
+        btn.addEventListener("click", function () { activateDoc(btn.getAttribute("data-doc")); });
       });
 
-      document.querySelectorAll("[data-jump-tab]").forEach(function (link) {
-        link.addEventListener("click", function () {
-          activateTab(link.getAttribute("data-jump-tab"));
-        });
-      });
-
-      // 4. 微信内置浏览器检测 & 当前设备系统智能推荐
+      // 微信内置浏览器识别 + 当前设备智能匹配推荐按钮与高亮行
       var ua = navigator.userAgent || "";
       if (/MicroMessenger/i.test(ua)) {
-        var wb = document.getElementById("wechatBanner");
-        if (wb) wb.style.display = "block";
+        var ws = document.getElementById("wechatStrip");
+        if (ws) ws.style.display = "block";
       }
 
-      var detected = "";
-      var label = "";
-      var manualTab = "quickstart";
+      var osKey = "";
+      var autoDoc = "";
       if (/Android|HarmonyOS|OpenHarmony/i.test(ua)) {
-        detected = "android";
-        label = "检测到您当前使用 Android / 鸿蒙设备，推荐下载安卓直装版并查看后台保活设置";
-        manualTab = "android";
+        osKey = "android";
+        autoDoc = "doc2";
       } else if (/iPhone|iPad|iPod/i.test(ua)) {
-        detected = "ios";
-        label = "检测到您当前使用 iPhone / iPad，推荐下载 iOS 侧载安装包（支持 Sideloadly / 爱思助手免越狱安装）";
-        manualTab = "ios";
+        osKey = "ios";
+        autoDoc = "doc3";
       } else if (/Mac OS X|Macintosh/i.test(ua)) {
-        detected = "macos";
-        label = "检测到您当前使用 macOS 电脑，请按芯片类型选择 M 芯片版或 Intel 版安装";
-        manualTab = "desktop";
+        osKey = "macos";
       } else if (/Windows/i.test(ua)) {
-        detected = "windows";
-        label = "检测到您当前使用 Windows 电脑，推荐下载 Windows 桌面安装包（或直接使用网页版）";
-        manualTab = "desktop";
+        osKey = "windows";
       }
 
-      if (detected) {
-        var card = document.querySelector('.card[data-platform="' + detected + '"]');
-        var banner = document.getElementById("deviceBanner");
-        var msgEl = document.getElementById("deviceBannerMsg");
-        var btnEl = document.getElementById("deviceBannerBtn");
-        if (card) {
-          card.classList.add("recommended");
-          var firstLink = card.querySelector("a.dl-btn");
-          if (banner && msgEl && btnEl) {
-            msgEl.textContent = label;
-            if (firstLink && firstLink.getAttribute("href")) {
-              btnEl.setAttribute("href", firstLink.getAttribute("href"));
-              btnEl.setAttribute("download", "");
-              btnEl.textContent = firstLink.textContent;
-            }
-            banner.style.display = "flex";
-          }
+      if (osKey && ENPU_PACKAGES[osKey] && ENPU_PACKAGES[osKey].exists === "1") {
+        var pkg = ENPU_PACKAGES[osKey];
+        var cta = document.getElementById("primaryCta");
+        var shaWrap = document.getElementById("primaryShaWrap");
+        var shaText = document.getElementById("primaryShaText");
+        var shaCopy = document.getElementById("primaryShaCopy");
+        if (cta) {
+          cta.href = pkg.href;
+          cta.textContent = pkg.cta_label;
         }
-        activateTab(manualTab);
+        if (shaWrap && shaText && shaCopy && pkg.sha_short) {
+          shaWrap.style.display = "inline-flex";
+          shaText.textContent = "SHA-256: " + pkg.sha_short;
+          shaCopy.setAttribute("data-copy", pkg.sha_full);
+        }
+        document.querySelectorAll(".ledger-table tbody tr").forEach(function (tr) {
+          tr.classList.toggle("is-match", tr.getAttribute("data-os") === osKey);
+        });
+      }
+      if (autoDoc) {
+        activateDoc(autoDoc);
       }
     })();
   </script>
@@ -1648,7 +1311,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="生成恩普内部通信方案B离线二维码下载导航页（含使用手册与更新日志）")
+    parser = argparse.ArgumentParser(
+        description="生成恩普内部通信高定工程发行页与离线二维码下载中心"
+    )
     parser.add_argument("--web-url", required=True, help="网页端主地址，如 https://im.enpu.com")
     parser.add_argument("--download-dir", default="/var/www/tsdd-download", help="下载目录路径")
     parser.add_argument("--logo", default="brand/enpu-logo-rounded.svg", help="圆角 EP SVG 图标路径")
@@ -1656,13 +1321,14 @@ def main() -> None:
     args = parser.parse_args()
 
     web_url = args.web_url.rstrip("/")
+    portal_host = web_url.replace("https://", "").replace("http://", "")
     dl_dir = Path(args.download_dir)
     dl_dir.mkdir(parents=True, exist_ok=True)
 
     logo_path = Path(args.logo)
     if logo_path.exists():
         logo_svg = logo_path.read_text(encoding="utf-8").replace(
-            'width="1024" height="1024"', 'width="64" height="64"'
+            'width="1024" height="1024"', 'width="28" height="28"'
         )
     else:
         logo_svg = ""
@@ -1674,69 +1340,185 @@ def main() -> None:
     dmg_x64 = find_first(dl_dir, ["*x64*.dmg", "*amd64*.dmg"])
 
     live_ver = detect_live_version(apk, args.version)
+    live_ver_num = live_ver.lstrip("v")
     is_v120_live = live_ver >= "v1.2.0"
 
-    apk_meta = build_file_meta(apk)
-    ipa_meta = build_file_meta(ipa)
-    exe_meta = build_file_meta(exe)
-    arm_meta = build_file_meta(dmg_arm)
-    x64_meta = build_file_meta(dmg_x64)
+    apk_meta = build_file_meta(apk, "下载 Android / 鸿蒙安装包 (.apk)", "下载 .apk ↓")
+    ipa_meta = build_file_meta(ipa, "下载 iPhone / iPad 安装包 (.ipa)", "下载 .ipa ↓")
+    exe_meta = build_file_meta(exe, "下载 Windows 64 位安装包 (.exe)", "下载 .exe ↓")
+    arm_meta = build_file_meta(dmg_arm, "下载 macOS M 芯片安装包 (.dmg)", "下载 .dmg ↓")
+    x64_meta = build_file_meta(dmg_x64, "下载 macOS Intel 安装包 (.dmg)", "下载 .dmg ↓")
+
+    all_existing = [p for p in [apk, ipa, exe, dmg_arm, dmg_x64] if p and p.exists()]
+    if all_existing:
+        latest_file = max(all_existing, key=lambda p: p.stat().st_mtime)
+        latest_date = format_date(latest_file)
+    else:
+        latest_date = datetime.datetime.now(
+            datetime.timezone(datetime.timedelta(hours=8))
+        ).strftime("%Y-%m-%d")
+
+    # 选择服务端默认首屏主推包（桌面端默认 Windows，缺失时顺延）
+    default_pkg = next(
+        (m for m in [exe_meta, apk_meta, arm_meta, ipa_meta, x64_meta] if m["exists"] == "1"),
+        None,
+    )
+    if default_pkg:
+        default_cta_href = default_pkg["href"]
+        default_cta_label = default_pkg["cta_label"]
+        default_sha_short = default_pkg["sha_short"]
+        default_sha_full = default_pkg["sha_full"]
+        default_sha_style = "display:inline-flex;"
+        default_match_key = (
+            "windows"
+            if default_pkg is exe_meta
+            else "android"
+            if default_pkg is apk_meta
+            else "macos"
+            if default_pkg is arm_meta
+            else "ios"
+            if default_pkg is ipa_meta
+            else "macos_intel"
+        )
+    else:
+        default_cta_href = f"{web_url}/"
+        default_cta_label = "打开网页版直连聊天"
+        default_sha_short = ""
+        default_sha_full = ""
+        default_sha_style = "display:none;"
+        default_match_key = ""
+
+    svg_android = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>'
+    svg_ios = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="3"/><line x1="10" y1="5" x2="14" y2="5"/></svg>'
+    svg_win = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M3 3h8v8H3V3zm10 0h8v8h-8V3zM3 13h8v8H3v-8zm10 0h8v8h-8v-8z"/></svg>'
+    svg_mac = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>'
+
+    ledger_rows = "\n".join(
+        [
+            render_ledger_row(
+                "android",
+                "emerald",
+                svg_android,
+                "Android / 鸿蒙",
+                "Android 7.0+, HarmonyOS 5+ 卓易通",
+                apk_meta,
+                is_default_match=(default_match_key == "android"),
+            ),
+            render_ledger_row(
+                "ios",
+                "indigo",
+                svg_ios,
+                "iPhone / iPad",
+                "iOS 13.0+ 个人 Apple ID 侧载 / 巨魔",
+                ipa_meta,
+                is_default_match=(default_match_key == "ios"),
+            ),
+            render_ledger_row(
+                "windows",
+                "blue",
+                svg_win,
+                "Windows",
+                "Windows 10 / 11 (64-bit)",
+                exe_meta,
+                is_default_match=(default_match_key == "windows"),
+            ),
+            render_ledger_row(
+                "macos",
+                "cyan",
+                svg_mac,
+                "macOS (Apple Silicon)",
+                "Apple M1 – M4 芯片 (arm64)",
+                arm_meta,
+                is_default_match=(default_match_key == "macos"),
+            ),
+            render_ledger_row(
+                "macos_intel",
+                "amber",
+                svg_mac,
+                "macOS (Intel)",
+                "Intel 处理器 (x64)",
+                x64_meta,
+                is_default_match=(default_match_key == "macos_intel"),
+            ),
+        ]
+    )
 
     portal_url = f"{web_url}/download/"
     apk_url = f"{web_url}/download/{apk.name}" if apk else portal_url
     qr_portal = make_qr_svg(portal_url)
     qr_apk = make_qr_svg(apk_url)
+    qr_apk_caption = (
+        f"{apk_meta['name']} · {apk_meta['size']}" if apk_meta["exists"] == "1" else f"{portal_host}/download/"
+    )
 
     if is_v120_live:
-        android_tag = f"{live_ver} 推荐直装 · 支持音视频"
-        android_desc = (
-            f"支持 Android 7.0+ 与鸿蒙（含鸿蒙 5+ 卓易通），内置 1v1 加密语音/视频通话、后台前台保活守护与高优先级横幅通知（{live_ver}）。"
-        )
-        v120_badge = '<span class="status-pill latest">当前最新版本</span>'
-        v110_badge = '<span class="status-pill history">历史版本</span>'
-        v120_date = apk_meta["mtime"].split(" ")[0] if apk_meta["mtime"] else "2026-12-17"
+        hero_tagline = "内置私有节点直连与 1v1 加密音视频通话"
+        v120_ver_cls = "current"
+        v120_badge = '<span class="sem-badge emerald">当前正式版</span>'
+        v120_list_tone = "emerald"
+        v120_date = apk_meta["date"] or latest_date
+        v110_ver_cls = ""
+        v110_badge = '<span class="sem-badge slate">历史版本</span>'
+        v110_list_tone = "slate"
     else:
-        android_tag = f"{live_ver} 稳定版 · 推荐直装"
-        android_desc = (
-            f"支持 Android 7.0+ 与鸿蒙（含鸿蒙 5+ 卓易通），已内置后台保活守护与高优先级横幅通知（{live_ver}，早期 v1.0 测试版请先卸载后安装）。"
-        )
-        v120_badge = '<span class="status-pill rolling">服务端已就绪 · 客户端打包上线中</span>'
-        v110_badge = '<span class="status-pill latest">当前正式版</span>'
-        v120_date = "2026-12-17（发布中）"
+        hero_tagline = "内置私有节点直连，免配置服务器"
+        v120_ver_cls = ""
+        v120_badge = '<span class="sem-badge amber">构建上线中</span>'
+        v120_list_tone = "amber"
+        v120_date = "2026-12-17"
+        v110_ver_cls = "current"
+        v110_badge = '<span class="sem-badge emerald">当前正式版</span>'
+        v110_list_tone = "emerald"
 
-    now_str = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y-%m-%d %H:%M")
+    now_str = datetime.datetime.now(
+        datetime.timezone(datetime.timedelta(hours=8))
+    ).strftime("%Y-%m-%d %H:%M")
+
+    packages_json = json.dumps(
+        {
+            "android": apk_meta,
+            "ios": ipa_meta,
+            "windows": exe_meta,
+            "macos": arm_meta,
+            "macos_intel": x64_meta,
+        },
+        ensure_ascii=False,
+    )
 
     replacements = {
         "__LOGO_SVG__": logo_svg,
         "__WEB_URL__": html.escape(web_url),
-        "__PORTAL_URL__": html.escape(portal_url),
-        "__LIVE_VERSION__": html.escape(live_ver),
-        "__QR_PORTAL__": qr_portal,
+        "__PORTAL_HOST__": html.escape(portal_host),
+        "__LIVE_VER_NUM__": html.escape(live_ver_num),
+        "__LATEST_DATE__": html.escape(latest_date),
+        "__HERO_TAGLINE__": html.escape(hero_tagline),
+        "__DEFAULT_CTA_HREF__": html.escape(default_cta_href),
+        "__DEFAULT_CTA_LABEL__": html.escape(default_cta_label),
+        "__DEFAULT_SHA_STYLE__": default_sha_style,
+        "__DEFAULT_SHA_SHORT__": html.escape(default_sha_short),
+        "__DEFAULT_SHA_FULL__": html.escape(default_sha_full),
+        "__LEDGER_ROWS__": ledger_rows,
         "__QR_APK__": qr_apk,
-        "__ANDROID_TAG__": html.escape(android_tag),
-        "__ANDROID_DESC__": html.escape(android_desc),
-        "__ANDROID_META__": render_single_meta_html(apk_meta),
-        "__ANDROID_BTN__": render_dl_btn(apk_meta, f"下载 {apk_meta['name']}" if apk_meta["exists"] == "1" else "下载 Android APK"),
-        "__IOS_META__": render_single_meta_html(ipa_meta),
-        "__IOS_BTN__": render_dl_btn(ipa_meta, f"下载 {ipa_meta['name']}" if ipa_meta["exists"] == "1" else "下载 iOS IPA"),
-        "__WIN_META__": render_single_meta_html(exe_meta),
-        "__WIN_BTN__": render_dl_btn(exe_meta, "下载 Windows 安装包 (.exe)"),
-        "__MAC_META__": render_mac_meta_html(arm_meta, x64_meta),
-        "__MAC_ARM_BTN__": render_dl_btn(arm_meta, "下载 M 芯片版 (.dmg)"),
-        "__MAC_X64_BTN__": render_dl_btn(x64_meta, "下载 Intel 版 (.dmg)", "dl-btn secondary"),
-        "__V120_BADGE__": v120_badge,
-        "__V110_BADGE__": v110_badge,
+        "__QR_PORTAL__": qr_portal,
+        "__QR_APK_CAPTION__": html.escape(qr_apk_caption),
+        "__V120_VER_CLS__": v120_ver_cls,
         "__V120_DATE__": html.escape(v120_date),
+        "__V120_BADGE__": v120_badge,
+        "__V120_LIST_TONE__": v120_list_tone,
+        "__V110_VER_CLS__": v110_ver_cls,
+        "__V110_BADGE__": v110_badge,
+        "__V110_LIST_TONE__": v110_list_tone,
         "__RENDER_TIME__": html.escape(now_str),
+        "__PACKAGES_JSON__": packages_json,
     }
 
     rendered = HTML_TEMPLATE
-    for key, val in replacements.items():
-        rendered = rendered.replace(key, val)
+    for k, v in replacements.items():
+        rendered = rendered.replace(k, v)
 
     out = dl_dir / "index.html"
     out.write_text(rendered, encoding="utf-8", newline="\n")
-    print(f"已生成下载导航页: {out} ({out.stat().st_size} bytes, live_version={live_ver})")
+    print(f"已生成高定下载发行页: {out} ({out.stat().st_size} bytes, live_version={live_ver})")
 
 
 if __name__ == "__main__":

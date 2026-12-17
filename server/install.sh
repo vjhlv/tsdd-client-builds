@@ -103,7 +103,7 @@ install_dependencies() {
   log "检查基础系统工具、Docker、Docker Compose v2 与 Caddy..."
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
-  apt-get install -y -qq ca-certificates curl gnupg lsb-release openssl python3 python3-aiohttp coturn tar >/dev/null
+  apt-get install -y -qq ca-certificates curl gnupg lsb-release openssl python3 python3-venv python3-pip python3-aiohttp coturn tar >/dev/null
 
   if ! command -v docker >/dev/null 2>&1; then
     log "安装 Docker 引擎..."
@@ -151,6 +151,7 @@ MINIO_DOMAIN="minio.${BASE_DOMAIN}"
 log "目标部署规划："
 log "  公网 IP   : ${PUBLIC_IP}"
 log "  网页端    : https://${WEB_DOMAIN}"
+log "  审批工作台: https://${WEB_DOMAIN}/oa-web/"
 log "  下载中心  : https://${WEB_DOMAIN}/download/"
 log "  管理后台  : https://${ADMIN_DOMAIN}"
 log "  业务 API  : https://${API_DOMAIN}"
@@ -172,6 +173,9 @@ WK_JWT_SECRET=""
 TURN_SECRET=""
 TURN_PORT="3478"
 RTC_LISTEN_PORT="8095"
+OA_LISTEN_PORT="8096"
+OA_BOT_UID="u_enpu_approval"
+OA_BOT_NAME="审批通知"
 
 if [[ -f "${ENV_FILE}" && "${FORCE_REINIT_ENV}" -eq 0 ]]; then
   log "检测到已有 ${ENV_FILE}，保留现有数据库、MinIO、JWT 与管理员凭据并更新域名配置..."
@@ -190,6 +194,9 @@ ADMIN_PWD="${ADMIN_PWD:-$(rand_alnum 14)}"
 TURN_SECRET="${TURN_SECRET:-$(rand_alnum 32)}"
 TURN_PORT="${TURN_PORT:-3478}"
 RTC_LISTEN_PORT="${RTC_LISTEN_PORT:-8095}"
+OA_LISTEN_PORT="${OA_LISTEN_PORT:-8096}"
+OA_BOT_UID="${OA_BOT_UID:-u_enpu_approval}"
+OA_BOT_NAME="${OA_BOT_NAME:-审批通知}"
 
 cat > "${ENV_FILE}" <<EOF
 EXTERNAL_IP=${PUBLIC_IP}
@@ -232,6 +239,12 @@ TURN_HOST=${PUBLIC_IP}
 TURN_PORT=${TURN_PORT}
 TURN_SECRET=${TURN_SECRET}
 RTC_LISTEN_PORT=${RTC_LISTEN_PORT}
+
+# 组织架构、RBAC 权限与自定义审批工作流配置（enpu-oa）
+OA_LISTEN_HOST=127.0.0.1
+OA_LISTEN_PORT=${OA_LISTEN_PORT}
+OA_BOT_UID=${OA_BOT_UID}
+OA_BOT_NAME=${OA_BOT_NAME}
 EOF
 chmod 600 "${ENV_FILE}"
 ok "已生成 ${ENV_FILE}（权限 600）"
@@ -330,6 +343,73 @@ if [[ -f "${SCRIPT_DIR}/rtc/enpu_rtc_server.py" ]]; then
   fi
 fi
 
+# 6b. 配置并启动企业组织架构、RBAC 与自定义审批流微服务 (enpu-oa)
+if [[ -f "${SCRIPT_DIR}/oa/main.py" ]]; then
+  log "部署企业组织架构、RBAC 权限与审批工作流引擎 (enpu-oa) -> ${INSTALL_DIR}/oa ..."
+  mkdir -p "${INSTALL_DIR}/oa" "${INSTALL_DIR}/oa/uploads" "${INSTALL_DIR}/oa/web_dist"
+  cp "${SCRIPT_DIR}/oa/main.py" "${INSTALL_DIR}/oa/main.py"
+  cp "${SCRIPT_DIR}/oa/requirements.txt" "${INSTALL_DIR}/oa/requirements.txt"
+  rm -rf "${INSTALL_DIR}/oa/enpu_oa"
+  cp -R "${SCRIPT_DIR}/oa/enpu_oa" "${INSTALL_DIR}/oa/enpu_oa"
+
+  # 部署 OA 工作台前端静态包 -> ${INSTALL_DIR}/oa/web_dist
+  if [[ -f "${SCRIPT_DIR}/oa/web_dist/index.html" ]]; then
+    log "复制预编译 OA 工作台静态前端 -> ${INSTALL_DIR}/oa/web_dist ..."
+    rm -rf "${INSTALL_DIR}/oa/web_dist/"*
+    cp -R "${SCRIPT_DIR}/oa/web_dist/"* "${INSTALL_DIR}/oa/web_dist/"
+    chmod -R a+rX "${INSTALL_DIR}/oa/web_dist"
+    ok "OA 工作台前端静态产物已就绪"
+  elif [[ -f "${SCRIPT_DIR}/dist/enpu-oa-web-dist.tar.gz" ]]; then
+    log "解压预编译 OA 工作台静态归档 -> ${INSTALL_DIR}/oa/web_dist ..."
+    rm -rf "${INSTALL_DIR}/oa/web_dist/"*
+    tar -xzf "${SCRIPT_DIR}/dist/enpu-oa-web-dist.tar.gz" -C "${INSTALL_DIR}/oa/web_dist/"
+    chmod -R a+rX "${INSTALL_DIR}/oa/web_dist"
+    ok "OA 工作台前端静态产物已就绪"
+  elif command -v npm >/dev/null 2>&1 && [[ -f "${REPO_ROOT}/clients/oa_web/package.json" ]]; then
+    log "使用本机 npm 构建 OA 工作台前端 -> ${INSTALL_DIR}/oa/web_dist ..."
+    (cd "${REPO_ROOT}/clients/oa_web" && npm install --no-audit --no-fund && npm run build)
+    if [[ -f "${SCRIPT_DIR}/oa/web_dist/index.html" ]]; then
+      rm -rf "${INSTALL_DIR}/oa/web_dist/"*
+      cp -R "${SCRIPT_DIR}/oa/web_dist/"* "${INSTALL_DIR}/oa/web_dist/"
+      chmod -R a+rX "${INSTALL_DIR}/oa/web_dist"
+      ok "OA 工作台前端现场构建并部署完成"
+    fi
+  else
+    warn "未检测到预编译 OA 前端产物 (${SCRIPT_DIR}/oa/web_dist/index.html)，请先构建 clients/oa_web"
+  fi
+
+  # 初始化独立 Python 虚拟环境并安装 FastAPI / SQLAlchemy / PyMySQL 等依赖
+  if [[ ! -x "${INSTALL_DIR}/oa/.venv/bin/python" ]]; then
+    log "创建 enpu-oa Python 虚拟环境 (${INSTALL_DIR}/oa/.venv)..."
+    python3 -m venv "${INSTALL_DIR}/oa/.venv"
+  fi
+  log "安装/更新 enpu-oa Python 运行依赖..."
+  "${INSTALL_DIR}/oa/.venv/bin/pip" install --quiet --upgrade pip
+  "${INSTALL_DIR}/oa/.venv/bin/pip" install --quiet -r "${INSTALL_DIR}/oa/requirements.txt"
+
+  sed \
+    -e "s|__INSTALL_DIR__|${INSTALL_DIR}|g" \
+    -e "s|__OA_LISTEN_PORT__|${OA_LISTEN_PORT}|g" \
+    "${SCRIPT_DIR}/oa/enpu-oa.service" > /etc/systemd/system/enpu-oa.service
+  systemctl daemon-reload
+  systemctl enable enpu-oa >/dev/null 2>&1 || true
+  systemctl restart enpu-oa
+
+  OA_READY=0
+  for _ in $(seq 1 25); do
+    if curl -fsS --max-time 2 "http://127.0.0.1:${OA_LISTEN_PORT}/v1/oa/health" 2>/dev/null | grep -Eq '"status"[[:space:]]*:[[:space:]]*"up"'; then
+      OA_READY=1
+      break
+    fi
+    sleep 1
+  done
+  if [[ "${OA_READY}" -eq 1 ]]; then
+    ok "enpu-oa 组织权限与审批工作流引擎 (:${OA_LISTEN_PORT}) 运行就绪"
+  else
+    warn "enpu-oa 未在 25 秒内响应，请检查 journalctl -u enpu-oa -n 50"
+  fi
+fi
+
 # 7. 配置并重载 Caddyfile（如已有非本脚本管理的 Caddyfile 先自动备份）
 CADDY_FILE="/etc/caddy/Caddyfile"
 if [[ -f "${CADDY_FILE}" ]] && ! grep -q "Managed by enpu-im" "${CADDY_FILE}"; then
@@ -357,6 +437,7 @@ cat <<EOF
   恩普内部通信（方案B · 雾光淡蓝）服务端部署完成！
 ================================================================================
   网页聊天端   : https://${WEB_DOMAIN}/
+  审批与组织中心: https://${WEB_DOMAIN}/oa-web/
   扫码下载中心 : https://${WEB_DOMAIN}/download/
   管理后台     : https://${ADMIN_DOMAIN}/
     ├─ 管理员账号 : superAdmin

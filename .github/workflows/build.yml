@@ -9,12 +9,13 @@ on:
         default: 'https://api.im.example.com'
         type: string
       target:
-        description: '构建目标 (all / android / ios / desktop / desktop-win / desktop-mac)'
+        description: '构建目标 (all / oa-web / android / ios / desktop / desktop-win / desktop-mac)'
         required: false
         default: 'all'
         type: choice
         options:
           - all
+          - oa-web
           - android
           - ios
           - desktop
@@ -22,6 +23,47 @@ on:
           - desktop-mac
 
 jobs:
+  build-oa-web:
+    name: Build EnpuIM OA Workspace & Flow Designer Web Dist
+    if: inputs.target == 'all' || inputs.target == 'oa-web' || inputs.target == 'desktop'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout EnpuIM Repo
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Validate Multi-Platform Patch Scripts Syntax
+        run: |
+          python3 -m py_compile \
+            clients/patch_web_desktop.py \
+            clients/patch_android.py \
+            clients/patch_ios.py
+
+      - name: Build clients/oa_web Static Bundle
+        working-directory: clients/oa_web
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund
+          npm run build
+          test -f ../../server/oa/web_dist/index.html
+
+      - name: Package OA Web Dist Tarball
+        run: |
+          set -euo pipefail
+          mkdir -p out-oa
+          tar -czf out-oa/enpu-oa-web-dist.tar.gz -C server/oa/web_dist .
+          ls -lh out-oa/enpu-oa-web-dist.tar.gz
+
+      - name: Upload EnpuIM OA Web Dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: enpu-oa-web-dist
+          path: out-oa/enpu-oa-web-dist.tar.gz
+
   build-android:
     name: Build EnpuIM Android APK
     if: inputs.target == 'all' || inputs.target == 'android'
@@ -222,6 +264,16 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+
+      - name: Build & Verify OA Workspace Static Bundle (clients/oa_web)
+        if: steps.check.outputs.skip != 'true' && matrix.os == 'windows-latest'
+        working-directory: builder/clients/oa_web
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund
+          npm run build
+          test -f ../../server/oa/web_dist/index.html
 
       - name: Apply Enpu Scheme B Branding, Icons, CSS & API Routing
         if: steps.check.outputs.skip != 'true'

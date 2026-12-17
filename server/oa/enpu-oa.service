@@ -1,0 +1,25 @@
+[Unit]
+Description=Enpu Internal IM Organization, RBAC & Approval Workflow Service (enpu-oa)
+After=network.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__INSTALL_DIR__/oa
+EnvironmentFile=__INSTALL_DIR__/.env
+Environment=OA_LISTEN_HOST=127.0.0.1
+Environment=OA_LISTEN_PORT=__OA_LISTEN_PORT__
+Environment=OA_MYSQL_HOST=127.0.0.1
+Environment=OA_MYSQL_PORT=3306
+Environment=TSDD_INTERNAL_API=http://127.0.0.1:8090
+Environment=WUKONGIM_API_URL=http://127.0.0.1:5001
+Environment=TS_WUKONGIM_APIURL=http://127.0.0.1:5001
+Environment=OA_UPLOAD_DIR=__INSTALL_DIR__/oa/uploads
+Environment=OA_STATIC_WEB_DIR=__INSTALL_DIR__/oa/web_dist
+ExecStart=__INSTALL_DIR__/oa/.venv/bin/python __INSTALL_DIR__/oa/main.py
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

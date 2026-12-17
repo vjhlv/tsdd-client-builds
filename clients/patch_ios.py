@@ -410,9 +410,69 @@ def patch_webrtc_integration():
     print(f"[iOS] WebRTC 原生音视频通话与 xcconfig ({xcconfig_patched} 份) 集成完成")
 
 
+def patch_oa_integration():
+    oa_dir = Path(__file__).resolve().parent / "ios_oa"
+    dst_dir = SRC / "TangSengDaoDao"
+    for fname in ("EnpuOaManager.h", "EnpuOaManager.m"):
+        src_file = oa_dir / fname
+        assert src_file.exists(), f"未找到 iOS OA 源文件: {src_file}"
+        content = src_file.read_text(encoding="utf-8").replace("\r\n", "\n")
+        (dst_dir / fname).write_text(content, encoding="utf-8", newline="\n")
+
+    # Unity Build 挂载到 AppDelegate.m（无需变动 .pbxproj 文件引用 UUID）
+    app_delegate = dst_dir / "AppDelegate.m"
+    txt = app_delegate.read_text(encoding="utf-8").replace("\r\n", "\n")
+    if '#import "EnpuOaManager.h"' not in txt:
+        anchor_import = '#import "AppDelegate.h"'
+        assert anchor_import in txt, 'AppDelegate.m 中未找到 #import "AppDelegate.h"'
+        txt = txt.replace(anchor_import, f'{anchor_import}\n#import "EnpuOaManager.h"', 1)
+
+    if "[[EnpuOaManager shared] start];" not in txt:
+        launch_re = re.compile(
+            r"(-\s*\(BOOL\)\s*application:\(UIApplication\s*\*\)\s*application\s+didFinishLaunchingWithOptions:[\s\S]*?)(\n\s*return\s+YES\s*;)"
+        )
+        txt, n_launch = launch_re.subn(r"\1\n    [[EnpuOaManager shared] start];\2", txt, count=1)
+        assert n_launch == 1, "AppDelegate.m 中未找到 didFinishLaunchingWithOptions 的 return YES;"
+
+    if '#import "EnpuOaManager.m"' not in txt:
+        txt = txt.rstrip() + '\n\n#import "EnpuOaManager.m"\n'
+
+    assert '#import "EnpuOaManager.h"' in txt, "AppDelegate.m 缺少 EnpuOaManager.h 引入"
+    assert "[[EnpuOaManager shared] start];" in txt, "AppDelegate.m 缺少 EnpuOaManager 启动调用"
+    assert '#import "EnpuOaManager.m"' in txt, "AppDelegate.m 缺少 Unity Build #import EnpuOaManager.m"
+    app_delegate.write_text(txt, encoding="utf-8", newline="\n")
+
+    # 确保主 App Target 的 CocoaPods xcconfig 显式链接系统 WebKit.framework
+    xcconfig_dir = SRC / "Pods/Target Support Files/Pods-TangSengDaoDaoiOSBase-TangSengDaoDaoiOS"
+    xcconfig_patched = 0
+    for cfg_name in (
+        "Pods-TangSengDaoDaoiOSBase-TangSengDaoDaoiOS.release.xcconfig",
+        "Pods-TangSengDaoDaoiOSBase-TangSengDaoDaoiOS.debug.xcconfig",
+    ):
+        cfg_path = xcconfig_dir / cfg_name
+        if not cfg_path.exists():
+            continue
+        c = cfg_path.read_text(encoding="utf-8").replace("\r\n", "\n")
+        if '-framework "WebKit"' not in c:
+            c, n_wk = re.subn(
+                r"^(OTHER_LDFLAGS\s*=.*)$",
+                r'\1 -framework "WebKit"',
+                c,
+                count=1,
+                flags=re.MULTILINE,
+            )
+            assert n_wk == 1, f"{cfg_name} 未找到 OTHER_LDFLAGS"
+            cfg_path.write_text(c, encoding="utf-8", newline="\n")
+        xcconfig_patched += 1
+
+    assert xcconfig_patched >= 1, f"未找到主 App Target 的 CocoaPods xcconfig 目录: {xcconfig_dir}"
+    print(f"[iOS] WKWebView 免登审批工作台/组织架构与 WebKit.framework ({xcconfig_patched} 份) 集成完成")
+
+
 if __name__ == "__main__":
     patch_xcode_compat()
     patch_api_and_branding()
     patch_webrtc_integration()
+    patch_oa_integration()
     patch_icons_and_launch()
-    print("[iOS] 方案B 全部定制补丁应用成功！")
+    print("[iOS] 方案B + WebRTC 1v1 音视频通话 + 企业审批与组织架构全部定制补丁应用成功！")

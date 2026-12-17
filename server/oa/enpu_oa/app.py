@@ -1,0 +1,99 @@
+"""FastAPI 应用组装、CORS 同域/多端支持、数据库自动建表与种子初始化、前端静态资源托管"""
+
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import APIRouter, FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse
+
+from .config import OaSettings, build_settings
+from .db import Base, get_session_factory, init_db_engine
+from .im_notifier import ensure_approval_bot_in_tsdd
+from .org_service import sync_users_from_tsdd_mysql
+from .routers.auth_router import router as auth_router
+from .routers.org_router import router as org_router
+from .routers.rbac_router import router as rbac_router
+from .routers.workflow_router import router as workflow_router
+from .seed import seed_all_defaults
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [enpu-oa] %(levelname)s %(message)s",
+)
+logger = logging.getLogger("enpu-oa")
+
+
+def bootstrap_database(settings: OaSettings) -> None:
+    engine = init_db_engine(settings.db_url)
+    Base.metadata.create_all(bind=engine)
+    session_factory = get_session_factory()
+    with session_factory() as db:
+        seed_all_defaults(db)
+        if settings.enable_tsdd_sync:
+            ensure_approval_bot_in_tsdd(db, settings)
+            synced = sync_users_from_tsdd_mysql(db, bot_uid=settings.approval_bot_uid)
+            if synced > 0:
+                logger.info("已自动从 TangSengDaoDao 同步 %d 名存量员工至企业组织架构", synced)
+
+
+def create_app(custom_settings: OaSettings | None = None) -> FastAPI:
+    settings = custom_settings or build_settings()
+
+    @asynccontextmanager
+    async def lifespan(app_inst: FastAPI):
+        bootstrap_database(settings)
+        logger.info("enpu-oa 服务已就绪 (DB=%s)", settings.db_url.split("@")[-1])
+        yield
+
+    app = FastAPI(
+        title="恩普内部通信 · 组织权限与审批工作流引擎 (enpu-oa)",
+        version="1.0.0",
+        lifespan=lifespan,
+    )
+    app.state.settings = settings
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    api_bundle = APIRouter()
+    api_bundle.include_router(auth_router)
+    api_bundle.include_router(org_router)
+    api_bundle.include_router(rbac_router)
+    api_bundle.include_router(workflow_router)
+
+    # 双前缀同时挂载，完美兼容 api.<域名>/v1/oa/* 与 <网页域名>/api/v1/oa/*
+    app.include_router(api_bundle, prefix="/v1/oa")
+    app.include_router(api_bundle, prefix="/api/v1/oa")
+
+    @app.get("/oa-web", response_class=HTMLResponse, include_in_schema=False)
+    @app.get("/oa-web/", response_class=HTMLResponse, include_in_schema=False)
+    def serve_oa_spa_index():
+        idx = settings.static_web_dir / "index.html"
+        if idx.is_file():
+            return FileResponse(idx)
+        return HTMLResponse(
+            "<h3>恩普内部通信 OA 工作台前端尚未构建</h3><p>请运行 clients/oa_web 构建静态产物。</p>",
+            status_code=200,
+        )
+
+    @app.get("/oa-web/{subpath:path}", include_in_schema=False)
+    def serve_oa_spa_assets(subpath: str):
+        web_root = settings.static_web_dir.resolve()
+        candidate = (web_root / subpath).resolve()
+        if web_root in candidate.parents and candidate.is_file():
+            return FileResponse(candidate)
+        idx = web_root / "index.html"
+        if idx.is_file():
+            return FileResponse(idx)
+        raise HTTPException(status_code=404, detail="静态资源不存在")
+
+    return app

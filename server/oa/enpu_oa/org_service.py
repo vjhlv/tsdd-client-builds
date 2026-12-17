@@ -1,0 +1,278 @@
+"""组织架构树维护、部门物化路径（ancestors）重算与 TangSengDaoDao 用户同步服务"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+
+from .models import (
+    OrgDept,
+    OrgMember,
+    OrgMemberDept,
+    OrgMemberPost,
+    OrgPost,
+    RbacRole,
+    RbacUserRole,
+)
+
+logger = logging.getLogger("enpu-oa.org")
+
+
+def compute_ancestors(db: Session, parent_id: int) -> str:
+    if parent_id <= 0:
+        return "0"
+    parent = db.get(OrgDept, parent_id)
+    if not parent:
+        return "0"
+    base = (parent.ancestors or "0").strip(",")
+    return f"{base},{parent.id}"
+
+
+def refresh_subtree_ancestors(db: Session, dept: OrgDept) -> None:
+    """当部门移动父节点时，递归更新所有子孙部门的物化路径 ancestors"""
+    children = db.scalars(select(OrgDept).where(OrgDept.parent_id == dept.id)).all()
+    next_anc = f"{(dept.ancestors or '0').strip(',')},{dept.id}"
+    for child in children:
+        child.ancestors = next_anc
+        refresh_subtree_ancestors(db, child)
+
+
+def get_descendant_dept_ids(db: Session, root_dept_ids: set[int]) -> set[int]:
+    """根据给定部门 ID 集合，利用物化路径一次性返回包含自身及所有子孙部门的 ID 集合"""
+    if not root_dept_ids:
+        return set()
+    all_depts = db.scalars(select(OrgDept).where(OrgDept.status == 1)).all()
+    result = set(root_dept_ids)
+    for d in all_depts:
+        if d.id in result:
+            continue
+        anc_parts = {int(x) for x in (d.ancestors or "0").split(",") if x.strip().isdigit()}
+        if anc_parts & root_dept_ids:
+            result.add(d.id)
+    return result
+
+
+def get_root_dept(db: Session) -> OrgDept:
+    dept = db.scalars(
+        select(OrgDept).where(OrgDept.parent_id == 0).order_by(OrgDept.sort_order.asc(), OrgDept.id.asc())
+    ).first()
+    if dept:
+        return dept
+    dept = OrgDept(parent_id=0, ancestors="0", name="恩普科技", code="root", sort_order=1, status=1)
+    db.add(dept)
+    db.flush()
+    return dept
+
+
+def ensure_member_registered(
+    db: Session,
+    uid: str,
+    name: str = "",
+    mobile: str = "",
+    avatar: str = "",
+) -> OrgMember:
+    """确保已通过 IM 鉴权的用户在企业组织架构中建档并拥有基础角色"""
+    member = db.get(OrgMember, uid)
+    if member:
+        changed = False
+        if name and member.real_name in ("", member.uid):
+            member.real_name = name
+            changed = True
+        if mobile and not member.mobile:
+            member.mobile = mobile
+            changed = True
+        if avatar and not member.avatar:
+            member.avatar = avatar
+            changed = True
+        if changed:
+            db.commit()
+        return member
+
+    root_dept = get_root_dept(db)
+    existing_count = db.query(OrgMember).count()
+    member = OrgMember(
+        uid=uid,
+        emp_no=f"EP{10001 + existing_count}",
+        real_name=name or f"员工_{uid[:6]}",
+        mobile=mobile,
+        avatar=avatar,
+        job_title="系统管理员" if existing_count == 0 else "员工",
+        rank_level=18 if existing_count == 0 else 5,
+        employment_status=1,
+    )
+    db.add(member)
+    db.flush()
+
+    db.add(
+        OrgMemberDept(
+            uid=uid,
+            dept_id=root_dept.id,
+            is_primary=1,
+            is_leader=1 if existing_count == 0 else 0,
+        )
+    )
+    if existing_count == 0 and not root_dept.leader_uid:
+        root_dept.leader_uid = uid
+
+    # 分配默认员工角色；若当前系统尚无任何超级管理员成员，则自动将首位真实员工引导为 super_admin
+    emp_role = db.scalars(select(RbacRole).where(RbacRole.code == "employee")).first()
+    if emp_role:
+        db.add(RbacUserRole(uid=uid, role_id=emp_role.id))
+
+    sup_role = db.scalars(select(RbacRole).where(RbacRole.code == "super_admin")).first()
+    if sup_role:
+        has_any_super = db.scalars(
+            select(RbacUserRole).where(RbacUserRole.role_id == sup_role.id)
+        ).first()
+        if not has_any_super:
+            db.add(RbacUserRole(uid=uid, role_id=sup_role.id))
+
+    db.commit()
+    return member
+
+
+def sync_users_from_tsdd_mysql(db: Session, bot_uid: str = "u_enpu_approval") -> int:
+    """若与 TangSengDaoDao 共享同一个 MySQL 库，自动将 user 表中的存量真实员工同步至组织架构"""
+    bind = db.get_bind()
+    if bind.dialect.name != "mysql":
+        return 0
+    try:
+        rows = db.execute(
+            text("SELECT uid, name, phone, status FROM `user` WHERE is_destroy = 0 LIMIT 2000")
+        ).fetchall()
+    except Exception as exc:
+        logger.debug("未检测到同库 TangSengDaoDao user 表，跳过自动同步: %s", exc)
+        return 0
+
+    synced = 0
+    for row in rows:
+        uid = str(row[0] or "").strip()
+        if not uid or uid in ("system", "fileHelper", bot_uid) or uid.startswith("u_"):
+            continue
+        if db.get(OrgMember, uid):
+            continue
+        name = str(row[1] or uid).strip()
+        phone = str(row[2] or "").strip()
+        ensure_member_registered(db, uid=uid, name=name, mobile=phone)
+        synced += 1
+    return synced
+
+
+def build_dept_tree(db: Session, include_disabled: bool = False) -> list[dict[str, Any]]:
+    stmt = select(OrgDept).order_by(OrgDept.sort_order.asc(), OrgDept.id.asc())
+    if not include_disabled:
+        stmt = stmt.where(OrgDept.status == 1)
+    depts = db.scalars(stmt).all()
+
+    # 统计各部门在职人数与主管姓名
+    member_links = db.scalars(select(OrgMemberDept)).all()
+    active_members = {
+        m.uid: m
+        for m in db.scalars(select(OrgMember).where(OrgMember.employment_status != 3)).all()
+    }
+    dept_counts: dict[int, int] = {}
+    for link in member_links:
+        if link.uid in active_members:
+            dept_counts[link.dept_id] = dept_counts.get(link.dept_id, 0) + 1
+
+    nodes: dict[int, dict[str, Any]] = {}
+    for d in depts:
+        leader = active_members.get(d.leader_uid)
+        nodes[d.id] = {
+            "id": d.id,
+            "parent_id": d.parent_id,
+            "ancestors": d.ancestors,
+            "name": d.name,
+            "code": d.code,
+            "leader_uid": d.leader_uid,
+            "leader_name": leader.real_name if leader else "",
+            "im_group_no": d.im_group_no,
+            "sort_order": d.sort_order,
+            "status": d.status,
+            "remark": d.remark,
+            "member_count": dept_counts.get(d.id, 0),
+            "children": [],
+        }
+
+    roots: list[dict[str, Any]] = []
+    for d in depts:
+        node = nodes[d.id]
+        if d.parent_id and d.parent_id in nodes:
+            nodes[d.parent_id]["children"].append(node)
+        else:
+            roots.append(node)
+    return roots
+
+
+def get_member_detail_dict(db: Session, member: OrgMember, mask_mobile_for_viewer: bool = False) -> dict[str, Any]:
+    dept_links = db.scalars(select(OrgMemberDept).where(OrgMemberDept.uid == member.uid)).all()
+    dept_ids = [x.dept_id for x in dept_links]
+    depts_map = (
+        {d.id: d for d in db.scalars(select(OrgDept).where(OrgDept.id.in_(dept_ids))).all()}
+        if dept_ids
+        else {}
+    )
+    primary_dept_id = 0
+    primary_dept_name = ""
+    dept_items = []
+    for lk in dept_links:
+        d = depts_map.get(lk.dept_id)
+        if not d:
+            continue
+        if lk.is_primary == 1 or primary_dept_id == 0:
+            primary_dept_id = d.id
+            primary_dept_name = d.name
+        dept_items.append(
+            {
+                "dept_id": d.id,
+                "dept_name": d.name,
+                "is_primary": lk.is_primary,
+                "is_leader": lk.is_leader,
+            }
+        )
+
+    post_links = db.scalars(select(OrgMemberPost).where(OrgMemberPost.uid == member.uid)).all()
+    post_ids = [x.post_id for x in post_links]
+    posts = (
+        db.scalars(select(OrgPost).where(OrgPost.id.in_(post_ids))).all()
+        if post_ids
+        else []
+    )
+
+    role_links = db.scalars(select(RbacUserRole).where(RbacUserRole.uid == member.uid)).all()
+    role_ids = [x.role_id for x in role_links]
+    roles = (
+        db.scalars(select(RbacRole).where(RbacRole.id.in_(role_ids), RbacRole.status == 1)).all()
+        if role_ids
+        else []
+    )
+
+    mobile_val = member.mobile
+    if mask_mobile_for_viewer and member.hide_mobile == 1 and len(mobile_val) >= 7:
+        mobile_val = f"{mobile_val[:3]}****{mobile_val[-4:]}"
+
+    direct_leader = db.get(OrgMember, member.direct_leader_uid) if member.direct_leader_uid else None
+
+    return {
+        "uid": member.uid,
+        "emp_no": member.emp_no,
+        "real_name": member.real_name,
+        "mobile": mobile_val,
+        "email": member.email,
+        "avatar": member.avatar,
+        "job_title": member.job_title,
+        "rank_level": member.rank_level,
+        "direct_leader_uid": member.direct_leader_uid,
+        "direct_leader_name": direct_leader.real_name if direct_leader else "",
+        "employment_status": member.employment_status,
+        "joined_date": member.joined_date,
+        "hide_mobile": member.hide_mobile,
+        "primary_dept_id": primary_dept_id,
+        "primary_dept_name": primary_dept_name,
+        "depts": dept_items,
+        "posts": [{"id": p.id, "code": p.code, "name": p.name} for p in posts],
+        "roles": [{"id": r.id, "code": r.code, "name": r.name, "data_scope": r.data_scope} for r in roles],
+    }

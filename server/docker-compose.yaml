@@ -22,6 +22,9 @@ services:
       - TZ=Asia/Shanghai
       - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
       - MYSQL_DATABASE=${MYSQL_DATABASE}
+    ports:
+      # 仅绑定宿主机回环地址，供宿主机 enpu-oa 组织审批服务直连同库
+      - "127.0.0.1:3306:3306"
     volumes:
       - ./mysqldata:/var/lib/mysql
     healthcheck:
@@ -68,6 +71,8 @@ services:
     container_name: tsdd-wukongim
     restart: always
     ports:
+      # 5001 仅绑定宿主机回环地址，供宿主机 enpu-oa 推送实时审批通知卡片
+      - "127.0.0.1:5001:5001"
       # 5100 对公网开放，供 Android / iOS 原生客户端 TCP 长连接使用
       - "0.0.0.0:5100:5100"
       # 5200 仅监听本机，通过 Caddy 反向代理暴露为 WSS (https://<WEB_DOMAIN>/ws)

@@ -30,3 +30,10 @@ __pycache__/
 Thumbs.db
 dist-local/
 out/
+
+# OA 前端依赖、测试缓存与本地运行时数据（保留 server/oa/web_dist/ 预编译产物随库分发）
+node_modules/
+.pytest_cache/
+server/oa/oa_uploads/
+server/oa/oa_data/
+!server/oa/web_dist/

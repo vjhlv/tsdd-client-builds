@@ -19,14 +19,23 @@ if [[ "${CONFIRM}" != "YES" ]]; then
 fi
 
 if [[ -f "${INSTALL_DIR}/docker-compose.yaml" ]]; then
-  echo "[1/3] 停止并移除 Docker 容器..."
+  echo "[1/4] 停止并移除 Docker 容器..."
   (cd "${INSTALL_DIR}" && docker compose down --remove-orphans || true)
 fi
 
-echo "[2/3] 清理目录 ${INSTALL_DIR} 与 ${DOWNLOAD_DIR}..."
+echo "[2/4] 停止并移除 enpu-oa / enpu-rtc 系统服务..."
+for svc in enpu-oa enpu-rtc; do
+  if systemctl list-unit-files "${svc}.service" >/dev/null 2>&1 || [[ -f "/etc/systemd/system/${svc}.service" ]]; then
+    systemctl disable --now "${svc}" 2>/dev/null || true
+    rm -f "/etc/systemd/system/${svc}.service"
+  fi
+done
+systemctl daemon-reload 2>/dev/null || true
+
+echo "[3/4] 清理目录 ${INSTALL_DIR} 与 ${DOWNLOAD_DIR}..."
 rm -rf "${INSTALL_DIR}" "${DOWNLOAD_DIR}"
 
-echo "[3/3] 清理 Caddy 配置提示..."
+echo "[4/4] 清理 Caddy 配置提示..."
 if [[ -f /etc/caddy/Caddyfile ]] && grep -q "Managed by enpu-im" /etc/caddy/Caddyfile; then
   mv /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.removed.$(date +%Y%m%d%H%M%S)"
   systemctl stop caddy 2>/dev/null || true

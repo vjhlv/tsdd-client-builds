@@ -16,6 +16,19 @@ __WEB_DOMAIN__ {
 		reverse_proxy 127.0.0.1:8095
 	}
 
+	handle /v1/oa/* {
+		reverse_proxy 127.0.0.1:8096
+	}
+
+	handle /api/v1/oa/* {
+		reverse_proxy 127.0.0.1:8096
+	}
+
+	redir /oa-web /oa-web/ 308
+	handle /oa-web* {
+		reverse_proxy 127.0.0.1:8096
+	}
+
 	handle_path /ws* {
 		reverse_proxy 127.0.0.1:5200
 	}
@@ -27,7 +40,23 @@ __WEB_DOMAIN__ {
 
 __ADMIN_DOMAIN__ {
 	encode zstd gzip
-	reverse_proxy 127.0.0.1:18083
+
+	handle /v1/oa/* {
+		reverse_proxy 127.0.0.1:8096
+	}
+
+	handle /api/v1/oa/* {
+		reverse_proxy 127.0.0.1:8096
+	}
+
+	redir /oa-web /oa-web/ 308
+	handle /oa-web* {
+		reverse_proxy 127.0.0.1:8096
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:18083
+	}
 }
 
 __API_DOMAIN__ {
@@ -41,6 +70,19 @@ __API_DOMAIN__ {
 
 	handle /v1/rtc/* {
 		reverse_proxy 127.0.0.1:8095
+	}
+
+	handle /v1/oa/* {
+		reverse_proxy 127.0.0.1:8096
+	}
+
+	handle /api/v1/oa/* {
+		reverse_proxy 127.0.0.1:8096
+	}
+
+	redir /oa-web /oa-web/ 308
+	handle /oa-web* {
+		reverse_proxy 127.0.0.1:8096
 	}
 
 	handle {

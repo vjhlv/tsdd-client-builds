@@ -355,6 +355,43 @@ def patch_enpu_rtc():
     print("[Web/Desktop] 恩普 1v1 音视频通话组件与 Electron 媒体权限补丁完成")
 
 
+def patch_enpu_oa():
+    # 1. 复制 EnpuOa 企业审批工作台与组织架构原生桥接组件到 packages/tsdaodaobase/src/EnpuOa/
+    oa_src_dir = Path(__file__).resolve().parent / "web_oa"
+    assert (oa_src_dir / "EnpuOaBridge.tsx").exists(), f"未找到 OA 桥接源码: {oa_src_dir / 'EnpuOaBridge.tsx'}"
+    assert (oa_src_dir / "EnpuOaBridge.css").exists(), f"未找到 OA 桥接样式: {oa_src_dir / 'EnpuOaBridge.css'}"
+    oa_dst_dir = SRC / "packages/tsdaodaobase/src/EnpuOa"
+    oa_dst_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(oa_src_dir / "EnpuOaBridge.tsx", oa_dst_dir / "index.tsx")
+    shutil.copy2(oa_src_dir / "EnpuOaBridge.css", oa_dst_dir / "index.css")
+
+    # 2. 在 packages/tsdaodaobase/src/module.tsx 中启动 EnpuOaBridge.shared.boot()
+    mod_file = SRC / "packages/tsdaodaobase/src/module.tsx"
+    mt = mod_file.read_text(encoding="utf-8").replace("\r\n", "\n")
+
+    import_anchor = 'import { notificationUtil } from "./Utils/NotificationUtil";'
+    assert import_anchor in mt, "module.tsx 未找到 notificationUtil 导入"
+    if "EnpuOaBridge" not in mt:
+        mt = mt.replace(
+            import_anchor,
+            import_anchor + '\nimport { EnpuOaBridge } from "./EnpuOa";',
+            1,
+        )
+
+    boot_anchor = "this.registerChatToolbars(); // 注册聊天工具栏"
+    assert boot_anchor in mt, "module.tsx 未找到 registerChatToolbars() 调用"
+    if "EnpuOaBridge.shared.boot()" not in mt:
+        mt = mt.replace(
+            boot_anchor,
+            boot_anchor + "\n    EnpuOaBridge.shared.boot(); // 启动恩普审批工作台与组织架构菜单桥接",
+            1,
+        )
+
+    assert "EnpuOaBridge" in mt and "EnpuOaBridge.shared.boot()" in mt, "module.tsx OA 启动桥接注入校验失败"
+    mod_file.write_text(mt, encoding="utf-8")
+    print("[Web/Desktop] 恩普审批工作台与企业组织架构原生菜单/路由桥接补丁完成")
+
+
 def patch_html_strings_and_css():
     html_file = SRC / "apps/web/public/index.html"
     h = html_file.read_text(encoding="utf-8")
@@ -472,6 +509,7 @@ def patch_icons():
 if __name__ == "__main__":
     patch_api_and_electron_config()
     patch_enpu_rtc()
+    patch_enpu_oa()
     patch_html_strings_and_css()
     patch_icons()
-    print("[Web/Desktop] 方案B + WebRTC 1v1 音视频通话补丁应用成功！")
+    print("[Web/Desktop] 方案B + WebRTC 1v1 音视频通话 + 企业审批与组织架构补丁应用成功！")

@@ -1,0 +1,25 @@
+stages:
+  - test
+  - build
+
+test-backend-and-patches:
+  stage: test
+  image: python:3.11-slim
+  script:
+    - python3 -m py_compile clients/patch_web_desktop.py clients/patch_android.py clients/patch_ios.py
+    - pip install --no-cache-dir -r server/oa/requirements.txt
+    - pytest server/oa/tests -v
+
+build-oa-web:
+  stage: build
+  image: node:20-slim
+  script:
+    - cd clients/oa_web
+    - npm install --no-audit --no-fund
+    - npm run build
+    - test -f ../../server/oa/web_dist/index.html
+  artifacts:
+    name: "enpu-oa-web-dist-$CI_COMMIT_SHORT_SHA"
+    paths:
+      - server/oa/web_dist/
+    expire_in: 30 days
