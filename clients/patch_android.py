@@ -367,6 +367,19 @@ def patch_background_push_and_keepalive():
         )
         assert "</application>" in mf, "AndroidManifest.xml 未找到 </application>"
         mf = mf.replace("</application>", call_activity_decl, 1)
+    if "EnpuGroupCallActivity" not in mf:
+        group_call_activity_decl = (
+            '        <activity\n'
+            '            android:name="com.test.demo2.EnpuGroupCallActivity"\n'
+            '            android:exported="false"\n'
+            '            android:launchMode="singleTop"\n'
+            '            android:configChanges="orientation|screenSize|keyboardHidden"\n'
+            '            android:showOnLockScreen="true"\n'
+            '            android:turnScreenOn="true" />\n'
+            '    </application>'
+        )
+        assert "</application>" in mf, "AndroidManifest.xml 未找到 </application>"
+        mf = mf.replace("</application>", group_call_activity_decl, 1)
     if "EnpuOaWebActivity" not in mf:
         oa_activity_decl = (
             '        <activity\n'
@@ -379,6 +392,7 @@ def patch_background_push_and_keepalive():
         assert "</application>" in mf, "AndroidManifest.xml 未找到 </application>"
         mf = mf.replace("</application>", oa_activity_decl, 1)
     assert "com.test.demo2.EnpuCallActivity" in mf, "AndroidManifest.xml 未注册 EnpuCallActivity"
+    assert "com.test.demo2.EnpuGroupCallActivity" in mf, "AndroidManifest.xml 未注册 EnpuGroupCallActivity"
     assert "com.test.demo2.EnpuOaWebActivity" in mf, "AndroidManifest.xml 未注册 EnpuOaWebActivity"
     write_lf(manifest, mf)
 
@@ -748,7 +762,7 @@ def patch_webrtc_rtc():
     """复制 Android 原生 WebRTC 通话源码并生成方案B 功能面板图标"""
     target_dir = SRC / "app/src/main/java/com/test/demo2"
     target_dir.mkdir(parents=True, exist_ok=True)
-    for filename in ("EnpuRtcManager.kt", "EnpuCallActivity.kt"):
+    for filename in ("EnpuRtcManager.kt", "EnpuCallActivity.kt", "EnpuGroupCallActivity.kt"):
         src_file = RTC_SRC_DIR / filename
         assert src_file.exists(), f"未找到 WebRTC 源码文件: {src_file}"
         dst_file = target_dir / filename

@@ -9,6 +9,70 @@ import "./index.css";
 export type EnpuCallType = "audio" | "video";
 export type EnpuCallStatus = "idle" | "calling" | "incoming" | "connecting" | "connected";
 
+export interface EnpuGroupMember {
+  uid: string;
+  name: string;
+  role: number;
+  online: boolean;
+  inRoom: boolean;
+}
+
+export interface EnpuGroupRoomInfo {
+  roomId: string;
+  channelId: string;
+  groupName: string;
+  callType: EnpuCallType;
+  hostUid: string;
+  hostName: string;
+  participantCount: number;
+  maxParticipants: number;
+  participants: Array<{ uid: string; name: string; isHost?: boolean }>;
+}
+
+export interface EnpuGroupIncomingInvite {
+  roomId: string;
+  channelId: string;
+  groupName: string;
+  callType: EnpuCallType;
+  fromUid: string;
+  fromName: string;
+  participantCount: number;
+}
+
+export interface EnpuGroupUiState {
+  pickerOpen: boolean;
+  pickerChannelId: string;
+  pickerGroupName: string;
+  pickerCallType: EnpuCallType;
+  pickerLoading: boolean;
+  pickerMembers: EnpuGroupMember[];
+  incomingInvite: EnpuGroupIncomingInvite | null;
+  activeRoom: {
+    roomId: string;
+    channelId: string;
+    groupName: string;
+    callType: EnpuCallType;
+    iframeUrl: string;
+    minimized: boolean;
+    participantCount: number;
+  } | null;
+  watchedChannelId: string;
+  activeBannerRoom: EnpuGroupRoomInfo | null;
+}
+
+const INITIAL_GROUP_STATE: EnpuGroupUiState = {
+  pickerOpen: false,
+  pickerChannelId: "",
+  pickerGroupName: "",
+  pickerCallType: "audio",
+  pickerLoading: false,
+  pickerMembers: [],
+  incomingInvite: null,
+  activeRoom: null,
+  watchedChannelId: "",
+  activeBannerRoom: null,
+};
+
 interface EnpuCallState {
   status: EnpuCallStatus;
   callId: string;
@@ -113,6 +177,10 @@ export class EnpuRtcManager {
   private booted = false;
   private state: EnpuCallState = { ...INITIAL_STATE };
   private listeners = new Set<(s: EnpuCallState) => void>();
+  private groupState: EnpuGroupUiState = { ...INITIAL_GROUP_STATE };
+  private groupListeners = new Set<(s: EnpuGroupUiState) => void>();
+  private groupBannerTimer: number | null = null;
+  private lastWatchedGroupId = "";
 
   private ws: WebSocket | null = null;
   private wsUid = "";
@@ -136,10 +204,300 @@ export class EnpuRtcManager {
     if (this.booted) return;
     this.booted = true;
     this.mountOverlay();
+    this.bindIframeBridge();
     this.ensureConnected();
     this.watchTimer = window.setInterval(() => {
       this.ensureConnected();
     }, 3000);
+    this.groupBannerTimer = window.setInterval(() => {
+      if (this.groupState.watchedChannelId) {
+        this.refreshGroupActiveBanner(this.groupState.watchedChannelId);
+      }
+    }, 10000);
+  }
+
+  public getGroupState(): EnpuGroupUiState {
+    return this.groupState;
+  }
+
+  public subscribeGroup(fn: (s: EnpuGroupUiState) => void): () => void {
+    this.groupListeners.add(fn);
+    fn(this.groupState);
+    return () => {
+      this.groupListeners.delete(fn);
+    };
+  }
+
+  private setGroupState(patch: Partial<EnpuGroupUiState>) {
+    this.groupState = { ...this.groupState, ...patch };
+    this.groupListeners.forEach((fn) => {
+      try {
+        fn(this.groupState);
+      } catch (_e) {}
+    });
+  }
+
+  private bindIframeBridge() {
+    if (typeof window === "undefined") return;
+    window.addEventListener("message", (ev) => {
+      const data = ev?.data;
+      if (!data || typeof data !== "object") return;
+      if (data.type === "ENPU_RTC_MINIMIZE") {
+        if (this.groupState.activeRoom) {
+          this.setGroupState({
+            activeRoom: {
+              ...this.groupState.activeRoom,
+              minimized: true,
+              participantCount: Number(data.participantCount) || this.groupState.activeRoom.participantCount,
+            },
+          });
+        }
+      } else if (data.type === "ENPU_RTC_LEFT") {
+        const chId = this.groupState.activeRoom?.channelId || this.groupState.watchedChannelId;
+        this.setGroupState({ activeRoom: null });
+        if (chId) {
+          this.refreshGroupActiveBanner(chId);
+        }
+      }
+    });
+  }
+
+  private getRtcWebOrigin(): { rtcWebOrigin: string; apiOrigin: string } {
+    const { httpBase } = this.getRtcEndpoints();
+    const apiOrigin = httpBase.replace(/\/(?:api\/)?v1\/rtc$/i, "");
+    const isElectron = Boolean((window as any).__POWERED_ELECTRON__ || (window as any).__TAURI_IPC__);
+    const rtcWebOrigin =
+      !isElectron && typeof window !== "undefined" && /^https?:\/\//i.test(window.location.origin)
+        ? window.location.origin.replace(/\/+$/, "")
+        : apiOrigin;
+    return { rtcWebOrigin, apiOrigin };
+  }
+
+  private buildGroupRoomIframeUrl(roomId: string, channelId: string, callType: EnpuCallType): string {
+    const uid = (WKApp.loginInfo?.uid || "").trim();
+    const token = (WKApp.loginInfo?.token || "").trim();
+    const name = (WKApp.loginInfo?.name || uid).trim();
+    const { rtcWebOrigin, apiOrigin } = this.getRtcWebOrigin();
+    const isElectron = Boolean((window as any).__POWERED_ELECTRON__ || (window as any).__TAURI_IPC__);
+    const qs = new URLSearchParams({
+      room_id: roomId,
+      channel_id: channelId,
+      call_type: callType,
+      uid,
+      token,
+      name,
+      api: apiOrigin,
+      platform: isElectron ? "desktop" : "web",
+      embedded: "1",
+    });
+    return `${rtcWebOrigin}/rtc-web/?${qs.toString()}`;
+  }
+
+  public watchGroupChannel(channelId: string) {
+    if (!channelId) return;
+    if (this.lastWatchedGroupId !== channelId) {
+      this.lastWatchedGroupId = channelId;
+      this.setGroupState({ watchedChannelId: channelId, activeBannerRoom: null });
+      this.sendSignal({ type: "room.subscribe_channel", channelId });
+      this.refreshGroupActiveBanner(channelId);
+    }
+  }
+
+  public async refreshGroupActiveBanner(channelId: string) {
+    const uid = (WKApp.loginInfo?.uid || "").trim();
+    const token = (WKApp.loginInfo?.token || "").trim();
+    if (!uid || !token || !channelId) return;
+    const { httpBase } = this.getRtcEndpoints();
+    try {
+      const resp = await fetch(
+        `${httpBase}/rooms/active?channel_id=${encodeURIComponent(channelId)}&uid=${encodeURIComponent(uid)}`,
+        { headers: { token, "X-RTC-UID": uid } }
+      );
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (this.groupState.watchedChannelId !== channelId) return;
+      if (data?.hasActive && data?.room) {
+        this.setGroupState({ activeBannerRoom: data.room as EnpuGroupRoomInfo });
+      } else {
+        this.setGroupState({ activeBannerRoom: null });
+      }
+    } catch (_e) {}
+  }
+
+  public closeGroupPicker() {
+    this.setGroupState({ pickerOpen: false, pickerLoading: false });
+  }
+
+  public restoreGroupRoom() {
+    if (this.groupState.activeRoom) {
+      this.setGroupState({
+        activeRoom: { ...this.groupState.activeRoom, minimized: false },
+      });
+    }
+  }
+
+  public openGroupRoom(roomId: string, channelId: string, groupName: string, callType: EnpuCallType, participantCount = 1) {
+    this.ringtone.stop();
+    const iframeUrl = this.buildGroupRoomIframeUrl(roomId, channelId, callType);
+    this.setGroupState({
+      pickerOpen: false,
+      incomingInvite: null,
+      activeRoom: {
+        roomId,
+        channelId,
+        groupName,
+        callType,
+        iframeUrl,
+        minimized: false,
+        participantCount,
+      },
+    });
+  }
+
+  public async acceptGroupInvite() {
+    const inv = this.groupState.incomingInvite;
+    if (!inv) return;
+    this.ringtone.stop();
+    this.openGroupRoom(inv.roomId, inv.channelId, inv.groupName, inv.callType, Math.max(2, inv.participantCount + 1));
+  }
+
+  public async rejectGroupInvite() {
+    const inv = this.groupState.incomingInvite;
+    if (!inv) return;
+    this.ringtone.stop();
+    const uid = (WKApp.loginInfo?.uid || "").trim();
+    const token = (WKApp.loginInfo?.token || "").trim();
+    const { httpBase } = this.getRtcEndpoints();
+    this.setGroupState({ incomingInvite: null });
+    try {
+      await fetch(`${httpBase}/rooms/${encodeURIComponent(inv.roomId)}/reject`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", token, "X-RTC-UID": uid },
+        body: JSON.stringify({ uid, reason: "rejected" }),
+      });
+    } catch (_e) {}
+  }
+
+  public async confirmCreateGroupRoom(selectedUids: string[]) {
+    const { pickerChannelId, pickerGroupName, pickerCallType } = this.groupState;
+    if (!pickerChannelId) return;
+    const uid = (WKApp.loginInfo?.uid || "").trim();
+    const token = (WKApp.loginInfo?.token || "").trim();
+    const { httpBase } = this.getRtcEndpoints();
+    try {
+      const resp = await fetch(`${httpBase}/rooms`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", token, "X-RTC-UID": uid },
+        body: JSON.stringify({
+          uid,
+          channelId: pickerChannelId,
+          groupName: pickerGroupName,
+          callType: pickerCallType,
+          inviteUids: selectedUids,
+          callerName: WKApp.loginInfo?.name || uid,
+        }),
+      });
+      if (!resp.ok) {
+        const errObj = await resp.json().catch(() => ({}));
+        Toast.error(errObj?.msg || "发起群通话失败");
+        return;
+      }
+      const data = await resp.json();
+      const room: EnpuGroupRoomInfo = data.room;
+      this.openGroupRoom(room.roomId, room.channelId, room.groupName, room.callType, room.participantCount);
+    } catch (_e) {
+      Toast.error("网络异常，发起群通话失败");
+    }
+  }
+
+  public async startGroupCall(ctx: ConversationContext, callType: EnpuCallType) {
+    this.ensureConnected();
+    if (this.state.status !== "idle" || this.groupState.activeRoom) {
+      if (this.groupState.activeRoom?.minimized) {
+        this.restoreGroupRoom();
+        return;
+      }
+      Toast.warning("当前正在通话中");
+      return;
+    }
+    const ch = ctx.channel();
+    if (!ch || ch.channelType !== 2) return;
+    const uid = (WKApp.loginInfo?.uid || "").trim();
+    const token = (WKApp.loginInfo?.token || "").trim();
+    const chInfo = WKSDK.shared().channelManager.getChannelInfo(ch);
+    const groupName = chInfo?.title || `群聊 ${ch.channelID.slice(0, 8)}`;
+    const { httpBase } = this.getRtcEndpoints();
+
+    // 1. 先检查该群是否已有进行中的通话，有则直接一键加入
+    try {
+      const activeResp = await fetch(
+        `${httpBase}/rooms/active?channel_id=${encodeURIComponent(ch.channelID)}&uid=${encodeURIComponent(uid)}`,
+        { headers: { token, "X-RTC-UID": uid } }
+      );
+      if (activeResp.ok) {
+        const activeData = await activeResp.json();
+        if (activeData?.hasActive && activeData?.room?.roomId) {
+          const r: EnpuGroupRoomInfo = activeData.room;
+          this.openGroupRoom(r.roomId, r.channelId, r.groupName || groupName, r.callType || callType, r.participantCount);
+          return;
+        }
+      }
+    } catch (_e) {}
+
+    // 2. 打开群成员选择器，合并本地 WKSDK 群成员与服务端在线状态
+    this.setGroupState({
+      pickerOpen: true,
+      pickerChannelId: ch.channelID,
+      pickerGroupName: groupName,
+      pickerCallType: callType,
+      pickerLoading: true,
+      pickerMembers: [],
+    });
+
+    const mergedMap = new Map<string, EnpuGroupMember>();
+    try {
+      const localSubs: any[] = (WKSDK.shared().channelManager as any).getSubscribes?.(ch) || [];
+      for (const s of localSubs) {
+        const mUid = String(s?.uid || "").trim();
+        if (!mUid || mUid === uid || s?.isDeleted) continue;
+        mergedMap.set(mUid, {
+          uid: mUid,
+          name: String(s?.remark || s?.name || mUid),
+          role: Number(s?.role || 0),
+          online: false,
+          inRoom: false,
+        });
+      }
+    } catch (_e) {}
+
+    try {
+      const resp = await fetch(
+        `${httpBase}/groups/${encodeURIComponent(ch.channelID)}/members?uid=${encodeURIComponent(uid)}`,
+        { headers: { token, "X-RTC-UID": uid } }
+      );
+      if (resp.ok) {
+        const data = await resp.json();
+        const serverMembers: any[] = Array.isArray(data?.members) ? data.members : [];
+        for (const m of serverMembers) {
+          const mUid = String(m?.uid || "").trim();
+          if (!mUid || mUid === uid) continue;
+          const prev = mergedMap.get(mUid);
+          mergedMap.set(mUid, {
+            uid: mUid,
+            name: String(m?.name || prev?.name || mUid),
+            role: Number(m?.role ?? prev?.role ?? 0),
+            online: Boolean(m?.online),
+            inRoom: Boolean(m?.inRoom),
+          });
+        }
+      }
+    } catch (_e) {}
+
+    const list = Array.from(mergedMap.values()).sort((a, b) => {
+      if (a.online !== b.online) return a.online ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    this.setGroupState({ pickerMembers: list, pickerLoading: false });
   }
 
   public getState(): EnpuCallState {
@@ -358,8 +716,15 @@ export class EnpuRtcManager {
       return;
     }
     const ch = ctx.channel();
-    if (!ch || ch.channelType !== ChannelTypePerson) {
-      Toast.info("当前仅支持单聊语音/视频通话");
+    if (!ch) {
+      return;
+    }
+    if (ch.channelType === 2) {
+      await this.startGroupCall(ctx, callType);
+      return;
+    }
+    if (ch.channelType !== ChannelTypePerson) {
+      Toast.info("当前会话暂不支持音视频通话");
       return;
     }
     if (ch.channelID === WKApp.loginInfo?.uid) {
@@ -607,8 +972,75 @@ export class EnpuRtcManager {
       return;
     }
 
+    // 处理多人房间信令事件
+    if (type === "room.invite") {
+      const roomId = String(msg.roomId || "");
+      const channelId = String(msg.channelId || "");
+      if (!roomId) return;
+      if (this.state.status !== "idle" || this.groupState.activeRoom) {
+        return;
+      }
+      const callType: EnpuCallType = msg.callType === "video" ? "video" : "audio";
+      const groupName = String(msg.groupName || "群聊通话");
+      const fromName = String(msg.fromName || msg.from || "同事");
+      this.setGroupState({
+        incomingInvite: {
+          roomId,
+          channelId,
+          groupName,
+          callType,
+          fromUid: String(msg.from || ""),
+          fromName,
+          participantCount: Number(msg.participantCount || 1),
+        },
+      });
+      this.ringtone.start(true);
+      this.notifyIncoming(`${fromName} (${groupName})`, callType);
+      return;
+    }
+
+    if (type === "room.handled" || type === "room.cancel" || type === "room.timeout") {
+      const roomId = String(msg.roomId || "");
+      if (this.groupState.incomingInvite && (!roomId || this.groupState.incomingInvite.roomId === roomId)) {
+        this.ringtone.stop();
+        this.setGroupState({ incomingInvite: null });
+      }
+      return;
+    }
+
+    if (type === "room.state") {
+      const channelId = String(msg.channelId || "");
+      if (channelId && channelId === this.groupState.watchedChannelId) {
+        this.setGroupState({
+          activeBannerRoom: msg.active && msg.room ? (msg.room as EnpuGroupRoomInfo) : null,
+        });
+      }
+      if (this.groupState.activeRoom && msg.roomId === this.groupState.activeRoom.roomId && msg.room) {
+        this.setGroupState({
+          activeRoom: {
+            ...this.groupState.activeRoom,
+            participantCount: Number(msg.room.participantCount || this.groupState.activeRoom.participantCount),
+          },
+        });
+      }
+      return;
+    }
+
+    if (type === "room.ended") {
+      const roomId = String(msg.roomId || "");
+      const channelId = String(msg.channelId || "");
+      if (this.groupState.incomingInvite?.roomId === roomId) {
+        this.ringtone.stop();
+        this.setGroupState({ incomingInvite: null });
+      }
+      if (channelId && channelId === this.groupState.watchedChannelId) {
+        this.setGroupState({ activeBannerRoom: null });
+      }
+      return;
+    }
+
     if (type === "call.invite") {
-      if (this.state.status !== "idle") {
+      if (this.state.status !== "idle" || this.groupState.activeRoom) {
         this.sendSignal({ type: "call.reject", callId, to: msg.from, reason: "busy" });
         return;
       }
@@ -863,10 +1295,17 @@ export class EnpuRtcManager {
 }
 
 export const EnpuVoiceToolbarButton: React.FC<{ ctx: ConversationContext }> = ({ ctx }) => {
+  const ch = ctx.channel();
+  const isGroup = ch?.channelType === 2;
+  useEffect(() => {
+    if (isGroup && ch?.channelID) {
+      EnpuRtcManager.shared.watchGroupChannel(ch.channelID);
+    }
+  }, [isGroup, ch?.channelID]);
   return (
     <div
       className="enpu-rtc-toolbar-btn"
-      title="语音通话"
+      title={isGroup ? "发起群语音通话" : "语音通话"}
       onClick={() => EnpuRtcManager.shared.startCall(ctx, "audio")}
     >
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
@@ -877,10 +1316,12 @@ export const EnpuVoiceToolbarButton: React.FC<{ ctx: ConversationContext }> = ({
 };
 
 export const EnpuVideoToolbarButton: React.FC<{ ctx: ConversationContext }> = ({ ctx }) => {
+  const ch = ctx.channel();
+  const isGroup = ch?.channelType === 2;
   return (
     <div
       className="enpu-rtc-toolbar-btn"
-      title="视频通话"
+      title={isGroup ? "发起群视频通话" : "视频通话"}
       onClick={() => EnpuRtcManager.shared.startCall(ctx, "video")}
     >
       <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
@@ -888,6 +1329,228 @@ export const EnpuVideoToolbarButton: React.FC<{ ctx: ConversationContext }> = ({
         <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
       </svg>
     </div>
+  );
+};
+
+const EnpuGroupOverlay: React.FC = () => {
+  const [gState, setGState] = useState<EnpuGroupUiState>(() => EnpuRtcManager.shared.getGroupState());
+  const [keyword, setKeyword] = useState("");
+  const [selectedUids, setSelectedUids] = useState<string[]>([]);
+
+  useEffect(() => {
+    return EnpuRtcManager.shared.subscribeGroup(setGState);
+  }, []);
+
+  useEffect(() => {
+    if (gState.pickerOpen) {
+      setKeyword("");
+      const onlineUids = gState.pickerMembers.filter((m) => m.online && !m.inRoom).map((m) => m.uid);
+      setSelectedUids(onlineUids.slice(0, 12));
+    }
+  }, [gState.pickerOpen, gState.pickerMembers]);
+
+  const filteredMembers = gState.pickerMembers.filter((m) => {
+    if (!keyword.trim()) return true;
+    const kw = keyword.trim().toLowerCase();
+    return m.name.toLowerCase().includes(kw) || m.uid.toLowerCase().includes(kw);
+  });
+
+  const toggleSelect = (uid: string) => {
+    setSelectedUids((prev) => (prev.includes(uid) ? prev.filter((x) => x !== uid) : [...prev, uid]));
+  };
+
+  const toggleSelectAll = () => {
+    const selectable = filteredMembers.filter((m) => !m.inRoom).map((m) => m.uid);
+    if (selectedUids.length >= selectable.length && selectable.length > 0) {
+      setSelectedUids([]);
+    } else {
+      setSelectedUids(selectable.slice(0, 24));
+    }
+  };
+
+  return (
+    <>
+      {/* 1. 群聊顶部「正在通话中 · 点击加入」横幅 */}
+      {gState.activeBannerRoom && !gState.activeRoom && (
+        <div className="enpu-group-active-banner">
+          <span>
+            🔊 {gState.activeBannerRoom.groupName} · 群
+            {gState.activeBannerRoom.callType === "video" ? "视频" : "语音"}通话进行中（
+            {gState.activeBannerRoom.participantCount}人）
+          </span>
+          <button
+            className="enpu-group-banner-join"
+            onClick={() =>
+              EnpuRtcManager.shared.openGroupRoom(
+                gState.activeBannerRoom!.roomId,
+                gState.activeBannerRoom!.channelId,
+                gState.activeBannerRoom!.groupName,
+                gState.activeBannerRoom!.callType,
+                gState.activeBannerRoom!.participantCount
+              )
+            }
+          >
+            立即加入
+          </button>
+        </div>
+      )}
+
+      {/* 2. 发起群通话选人弹窗 */}
+      {gState.pickerOpen && (
+        <div className="enpu-rtc-backdrop" onClick={() => EnpuRtcManager.shared.closeGroupPicker()}>
+          <div className="enpu-group-picker-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="enpu-group-picker-header">
+              <div>
+                <div className="enpu-group-picker-title">
+                  发起群{gState.pickerCallType === "video" ? "视频" : "语音"}通话
+                </div>
+                <div className="enpu-group-picker-sub">
+                  {gState.pickerGroupName} · 已选 {selectedUids.length} 位同事
+                </div>
+              </div>
+              <button className="enpu-group-btn-cancel" onClick={() => EnpuRtcManager.shared.closeGroupPicker()}>
+                关闭
+              </button>
+            </div>
+
+            <div className="enpu-group-picker-search-bar">
+              <input
+                className="enpu-group-picker-input"
+                placeholder="搜索群成员姓名..."
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+              />
+              <button className="enpu-group-picker-all-btn" onClick={toggleSelectAll}>
+                全选/取消
+              </button>
+            </div>
+
+            <div className="enpu-group-picker-list">
+              {gState.pickerLoading ? (
+                <div style={{ padding: 28, textAlign: "center", color: "#64748B", fontSize: 13 }}>
+                  正在加载群成员...
+                </div>
+              ) : filteredMembers.length === 0 ? (
+                <div style={{ padding: 28, textAlign: "center", color: "#64748B", fontSize: 13 }}>
+                  暂无其他群成员（可直接点击下方开启房间等待同事加入）
+                </div>
+              ) : (
+                filteredMembers.map((m) => {
+                  const checked = selectedUids.includes(m.uid);
+                  return (
+                    <div
+                      key={m.uid}
+                      className={`enpu-group-member-item ${checked ? "selected" : ""}`}
+                      onClick={() => !m.inRoom && toggleSelect(m.uid)}
+                    >
+                      <div className="enpu-group-member-left">
+                        <div className="enpu-group-member-avatar">{(m.name || "同").slice(0, 1)}</div>
+                        <div>
+                          <div className="enpu-group-member-name">{m.name}</div>
+                          <div className="enpu-group-member-status">
+                            <span className={m.online ? "enpu-group-online-dot" : "enpu-group-offline-dot"} />
+                            <span>{m.inRoom ? "已在通话中" : m.online ? "在线" : "离线"}</span>
+                          </div>
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={checked || m.inRoom}
+                        disabled={m.inRoom}
+                        readOnly
+                        style={{ width: 17, height: 17, accentColor: "#4A90E2" }}
+                      />
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="enpu-group-picker-footer">
+              <button className="enpu-group-btn-cancel" onClick={() => EnpuRtcManager.shared.closeGroupPicker()}>
+                取消
+              </button>
+              <button
+                className="enpu-group-btn-confirm"
+                onClick={() => EnpuRtcManager.shared.confirmCreateGroupRoom(selectedUids)}
+              >
+                发起{gState.pickerCallType === "video" ? "群视频" : "群语音"} ({selectedUids.length})
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3. 收到多人通话邀请振铃弹窗 */}
+      {gState.incomingInvite && (
+        <div className="enpu-rtc-backdrop">
+          <div className="enpu-rtc-modal">
+            <div className="enpu-rtc-header">
+              <div className="enpu-rtc-badge">
+                <span className="enpu-rtc-dot" />
+                <span>恩普群{gState.incomingInvite.callType === "video" ? "视频" : "语音"}通话邀请</span>
+              </div>
+            </div>
+            <div className="enpu-rtc-center">
+              <div className="enpu-rtc-avatar-wrap">
+                <div className="enpu-rtc-avatar">{(gState.incomingInvite.groupName || "群").slice(0, 1)}</div>
+              </div>
+              <div className="enpu-rtc-name">{gState.incomingInvite.groupName}</div>
+              <div className="enpu-rtc-status">
+                {gState.incomingInvite.fromName} 邀请您加入多人
+                {gState.incomingInvite.callType === "video" ? "视频" : "语音"}通话（当前{" "}
+                {gState.incomingInvite.participantCount} 人）
+              </div>
+            </div>
+            <div className="enpu-rtc-controls">
+              <div className="enpu-rtc-btn-group">
+                <button className="enpu-rtc-btn hangup" onClick={() => EnpuRtcManager.shared.rejectGroupInvite()}>
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                    <path d="M18 6L6 18M6 6l12 12" />
+                  </svg>
+                </button>
+                <span className="enpu-rtc-btn-label">暂不加入</span>
+              </div>
+              <div className="enpu-rtc-btn-group">
+                <button className="enpu-rtc-btn accept" onClick={() => EnpuRtcManager.shared.acceptGroupInvite()}>
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+                  </svg>
+                </button>
+                <span className="enpu-rtc-btn-label">接听加入</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 4. 多人会议室嵌入式 iframe 容器（支持最小化为胶囊且不断流） */}
+      {gState.activeRoom && (
+        <div className={`enpu-group-room-backdrop ${gState.activeRoom.minimized ? "minimized" : ""}`}>
+          <div className="enpu-group-room-shell">
+            <iframe
+              className="enpu-group-room-iframe"
+              src={gState.activeRoom.iframeUrl}
+              allow="camera *; microphone *; display-capture *; autoplay *; fullscreen *"
+              allowFullScreen
+              title="恩普多人音视频会议室"
+            />
+          </div>
+          {gState.activeRoom.minimized && (
+            <div
+              className="enpu-group-mini-pill"
+              onClick={() => EnpuRtcManager.shared.restoreGroupRoom()}
+              title="点击展开多人会议窗口"
+            >
+              <span className="enpu-rtc-dot" />
+              <span>
+                {gState.activeRoom.groupName} · {gState.activeRoom.participantCount}人通话中（点击展开）
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+    </>
   );
 };
 
@@ -943,7 +1606,7 @@ const EnpuRtcOverlay: React.FC = () => {
   }, [call.remoteStream, call.remoteTrackVersion, call.status, call.callType]);
 
   if (call.status === "idle") {
-    return null;
+    return <EnpuGroupOverlay />;
   }
 
   const isVideo = call.callType === "video";

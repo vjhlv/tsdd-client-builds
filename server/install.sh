@@ -173,9 +173,35 @@ WK_JWT_SECRET=""
 TURN_SECRET=""
 TURN_PORT="3478"
 RTC_LISTEN_PORT="8095"
+LIVEKIT_PORT="7880"
+LIVEKIT_TCP_PORT="7881"
+LIVEKIT_UDP_START="50000"
+LIVEKIT_UDP_END="50200"
+LIVEKIT_API_KEY=""
+LIVEKIT_API_SECRET=""
+RTC_MAX_PARTICIPANTS="25"
 OA_LISTEN_PORT="8096"
 OA_BOT_UID="u_enpu_approval"
 OA_BOT_NAME="审批通知"
+
+# 按宿主机物理内存自动计算容器资源配额（兼容 2C2G 与 4G/8G+ 高配服务器）
+HOST_MEM_MB="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 2048)"
+if [[ "${HOST_MEM_MB}" -gt 6000 ]]; then
+  MYSQL_INNODB_POOL="1024M"
+  REDIS_MAXMEM="512mb"
+  WK_GOMEMLIMIT="1024MiB"
+  TS_GOMEMLIMIT="1024MiB"
+elif [[ "${HOST_MEM_MB}" -gt 2600 ]]; then
+  MYSQL_INNODB_POOL="512M"
+  REDIS_MAXMEM="256mb"
+  WK_GOMEMLIMIT="512MiB"
+  TS_GOMEMLIMIT="512MiB"
+else
+  MYSQL_INNODB_POOL="128M"
+  REDIS_MAXMEM="128mb"
+  WK_GOMEMLIMIT="256MiB"
+  TS_GOMEMLIMIT="256MiB"
+fi
 
 if [[ -f "${ENV_FILE}" && "${FORCE_REINIT_ENV}" -eq 0 ]]; then
   log "检测到已有 ${ENV_FILE}，保留现有数据库、MinIO、JWT 与管理员凭据并更新域名配置..."
@@ -194,6 +220,13 @@ ADMIN_PWD="${ADMIN_PWD:-$(rand_alnum 14)}"
 TURN_SECRET="${TURN_SECRET:-$(rand_alnum 32)}"
 TURN_PORT="${TURN_PORT:-3478}"
 RTC_LISTEN_PORT="${RTC_LISTEN_PORT:-8095}"
+LIVEKIT_PORT="${LIVEKIT_PORT:-7880}"
+LIVEKIT_TCP_PORT="${LIVEKIT_TCP_PORT:-7881}"
+LIVEKIT_UDP_START="${LIVEKIT_UDP_START:-50000}"
+LIVEKIT_UDP_END="${LIVEKIT_UDP_END:-50200}"
+LIVEKIT_API_KEY="${LIVEKIT_API_KEY:-ALK$(rand_alnum 12)}"
+LIVEKIT_API_SECRET="${LIVEKIT_API_SECRET:-$(rand_alnum 36)}"
+RTC_MAX_PARTICIPANTS="${RTC_MAX_PARTICIPANTS:-25}"
 OA_LISTEN_PORT="${OA_LISTEN_PORT:-8096}"
 OA_BOT_UID="${OA_BOT_UID:-u_enpu_approval}"
 OA_BOT_NAME="${OA_BOT_NAME:-审批通知}"
@@ -234,11 +267,26 @@ TS_EXTERNAL_WEBLOGINURL=https://${WEB_DOMAIN}
 TS_AVATAR_DEFAULTBASEURL=https://${API_DOMAIN}/_dicebear/8.x/avataaars/png?seed={avatar}&size=180
 TS_ADMINPWD=${ADMIN_PWD}
 
-# WebRTC 音视频通话配置（coturn + enpu-rtc）
+# WebRTC 音视频通话与多人会议（coturn + LiveKit SFU + enpu-rtc）
 TURN_HOST=${PUBLIC_IP}
 TURN_PORT=${TURN_PORT}
 TURN_SECRET=${TURN_SECRET}
 RTC_LISTEN_PORT=${RTC_LISTEN_PORT}
+WUKONGIM_API_URL=http://127.0.0.1:5001
+LIVEKIT_PORT=${LIVEKIT_PORT}
+LIVEKIT_TCP_PORT=${LIVEKIT_TCP_PORT}
+LIVEKIT_UDP_START=${LIVEKIT_UDP_START}
+LIVEKIT_UDP_END=${LIVEKIT_UDP_END}
+LIVEKIT_API_KEY=${LIVEKIT_API_KEY}
+LIVEKIT_API_SECRET=${LIVEKIT_API_SECRET}
+LIVEKIT_WS_URL=wss://${API_DOMAIN}/livekit
+RTC_MAX_PARTICIPANTS=${RTC_MAX_PARTICIPANTS}
+
+# 容器内存按服务器规格自适应（本机 ${HOST_MEM_MB}MB）
+MYSQL_INNODB_POOL=${MYSQL_INNODB_POOL}
+REDIS_MAXMEM=${REDIS_MAXMEM}
+WK_GOMEMLIMIT=${WK_GOMEMLIMIT}
+TS_GOMEMLIMIT=${TS_GOMEMLIMIT}
 
 # 组织架构、RBAC 权限与自定义审批工作流配置（enpu-oa）
 OA_LISTEN_HOST=127.0.0.1
@@ -302,12 +350,86 @@ if [[ -f "${SCRIPT_DIR}/scripts/render-download-page.py" ]]; then
     --logo "${REPO_ROOT}/brand/enpu-logo-rounded.svg" || warn "下载页生成警告，可后续手动运行 render-download-page.py"
 fi
 
-# 6. 配置并启动自建 WebRTC coturn + enpu-rtc 信令微服务
+# 6. 配置并启动自建 WebRTC coturn + LiveKit SFU + enpu-rtc 信令微服务
 if [[ -f "${SCRIPT_DIR}/rtc/enpu_rtc_server.py" ]]; then
-  log "配置自建 coturn STUN/TURN 媒体中继与 enpu-rtc 信令微服务..."
-  mkdir -p "${INSTALL_DIR}/rtc"
+  log "配置自建 coturn STUN/TURN、LiveKit SFU 媒体网关与 enpu-rtc 信令微服务..."
+  mkdir -p "${INSTALL_DIR}/rtc" "${INSTALL_DIR}/rtc/web_dist"
   cp "${SCRIPT_DIR}/rtc/enpu_rtc_server.py" "${INSTALL_DIR}/rtc/enpu_rtc_server.py"
   chmod 755 "${INSTALL_DIR}/rtc/enpu_rtc_server.py"
+
+  # 6a. 部署多人会议室统一前端静态包 -> ${INSTALL_DIR}/rtc/web_dist
+  if [[ -f "${SCRIPT_DIR}/rtc/web_dist/index.html" ]]; then
+    log "复制预编译多人会议室前端 -> ${INSTALL_DIR}/rtc/web_dist ..."
+    rm -rf "${INSTALL_DIR}/rtc/web_dist/"*
+    cp -R "${SCRIPT_DIR}/rtc/web_dist/"* "${INSTALL_DIR}/rtc/web_dist/"
+    chmod -R a+rX "${INSTALL_DIR}/rtc/web_dist"
+    ok "多人会议室前端静态产物已就绪"
+  elif [[ -f "${SCRIPT_DIR}/dist/enpu-rtc-web-dist.tar.gz" ]]; then
+    log "解压预编译多人会议室前端归档 -> ${INSTALL_DIR}/rtc/web_dist ..."
+    rm -rf "${INSTALL_DIR}/rtc/web_dist/"*
+    tar -xzf "${SCRIPT_DIR}/dist/enpu-rtc-web-dist.tar.gz" -C "${INSTALL_DIR}/rtc/web_dist/"
+    chmod -R a+rX "${INSTALL_DIR}/rtc/web_dist"
+    ok "多人会议室前端静态产物已就绪"
+  else
+    warn "未检测到预编译多人会议室前端产物 (${SCRIPT_DIR}/rtc/web_dist/index.html)"
+  fi
+
+  # 6b. 安装并启动开源 LiveKit SFU 服务器 (Go 单二进制，Apache 2.0)
+  LIVEKIT_VERSION="1.8.4"
+  if [[ ! -x /usr/local/bin/livekit-server ]]; then
+    ARCH_RAW="$(uname -m)"
+    case "${ARCH_RAW}" in
+      x86_64|amd64) LK_ARCH="amd64" ;;
+      aarch64|arm64) LK_ARCH="arm64" ;;
+      *) warn "未知 CPU 架构 ${ARCH_RAW}，默认尝试 amd64 下载 livekit-server"; LK_ARCH="amd64" ;;
+    esac
+    LK_URL="https://github.com/livekit/livekit/releases/download/v${LIVEKIT_VERSION}/livekit_${LIVEKIT_VERSION}_linux_${LK_ARCH}.tar.gz"
+    log "下载并安装 LiveKit SFU v${LIVEKIT_VERSION} (${LK_ARCH})..."
+    LK_TMP="/var/tmp/livekit_${LIVEKIT_VERSION}.tar.gz"
+    if curl -fsSL --max-time 90 -o "${LK_TMP}" "${LK_URL}"; then
+      tar -xzf "${LK_TMP}" -C /usr/local/bin livekit-server
+      chmod 755 /usr/local/bin/livekit-server
+      rm -f "${LK_TMP}"
+      ok "LiveKit SFU 二进制已安装至 /usr/local/bin/livekit-server"
+    else
+      rm -f "${LK_TMP}"
+      warn "自动下载 LiveKit SFU 失败，可手动上传 livekit-server 至 /usr/local/bin/livekit-server 后重启 enpu-livekit"
+    fi
+  fi
+
+  if [[ -f "${SCRIPT_DIR}/rtc/livekit.yaml.template" ]]; then
+    sed \
+      -e "s|__LIVEKIT_PORT__|${LIVEKIT_PORT}|g" \
+      -e "s|__LIVEKIT_TCP_PORT__|${LIVEKIT_TCP_PORT}|g" \
+      -e "s|__LIVEKIT_UDP_START__|${LIVEKIT_UDP_START}|g" \
+      -e "s|__LIVEKIT_UDP_END__|${LIVEKIT_UDP_END}|g" \
+      -e "s|__EXTERNAL_IP__|${PUBLIC_IP}|g" \
+      -e "s|__RTC_MAX_PARTICIPANTS__|${RTC_MAX_PARTICIPANTS}|g" \
+      -e "s|__LIVEKIT_API_KEY__|${LIVEKIT_API_KEY}|g" \
+      -e "s|__LIVEKIT_API_SECRET__|${LIVEKIT_API_SECRET}|g" \
+      "${SCRIPT_DIR}/rtc/livekit.yaml.template" > "${INSTALL_DIR}/rtc/livekit.yaml"
+    chmod 600 "${INSTALL_DIR}/rtc/livekit.yaml"
+  fi
+
+  if [[ -x /usr/local/bin/livekit-server && -f "${SCRIPT_DIR}/rtc/enpu-livekit.service" ]]; then
+    sed "s|/opt/tsdd|${INSTALL_DIR}|g" "${SCRIPT_DIR}/rtc/enpu-livekit.service" > /etc/systemd/system/enpu-livekit.service
+    systemctl daemon-reload
+    systemctl enable enpu-livekit >/dev/null 2>&1 || true
+    systemctl restart enpu-livekit
+    LK_READY=0
+    for _ in $(seq 1 15); do
+      if curl -fsS --max-time 2 "http://127.0.0.1:${LIVEKIT_PORT}/" >/dev/null 2>&1; then
+        LK_READY=1
+        break
+      fi
+      sleep 1
+    done
+    if [[ "${LK_READY}" -eq 1 ]]; then
+      ok "LiveKit SFU (:${LIVEKIT_PORT}, TCP:${LIVEKIT_TCP_PORT}, UDP:${LIVEKIT_UDP_START}-${LIVEKIT_UDP_END}) 运行就绪"
+    else
+      warn "enpu-livekit 未在 15 秒内响应，请检查 journalctl -u enpu-livekit -n 50"
+    fi
+  fi
 
   if [[ -f /etc/default/coturn ]]; then
     sed -i 's/^#\?TURNSERVER_ENABLED=.*/TURNSERVER_ENABLED=1/' /etc/default/coturn
@@ -441,6 +563,7 @@ cat <<EOF
 ================================================================================
   网页聊天端   : https://${WEB_DOMAIN}/
   审批与组织中心: https://${WEB_DOMAIN}/oa-web/
+  多人会议引擎 : https://${WEB_DOMAIN}/rtc-web/
   扫码下载中心 : https://${WEB_DOMAIN}/download/
   管理后台     : https://${ADMIN_DOMAIN}/
     ├─ 管理员账号 : superAdmin
@@ -448,16 +571,19 @@ cat <<EOF
   业务 API     : https://${API_DOMAIN}/v1/
   对象存储     : https://${MINIO_DOMAIN}/
   原生 TCP通道 : ${PUBLIC_IP}:5100
+  LiveKit SFU  : wss://${API_DOMAIN}/livekit (TCP ${LIVEKIT_TCP_PORT} / UDP ${LIVEKIT_UDP_START}-${LIVEKIT_UDP_END})
   注册测试码   : ${SMS_CODE}
   配置文件位置 : ${ENV_FILE}（权限 600，请妥善保管）
 --------------------------------------------------------------------------------
   请在云厂商安全组 / 防火墙放行以下入站端口：
-    - 80/tcp          (HTTPS 证书自动签发与 HTTP 跳转)
-    - 443/tcp         (HTTPS 网页端 / API / WSS / RTC信令 / 管理后台 / 下载站)
-    - 443/udp         (HTTP/3 QUIC，可选推荐)
-    - 5100/tcp        (Android / iOS 原生客户端长连接消息通道)
-    - 3478/tcp+udp    (WebRTC STUN/TURN 语音与视频通话打洞与中继)
-    - 49160-49200/udp (WebRTC TURN 媒体中继端口段)
+    - 80/tcp                (HTTPS 证书自动签发与 HTTP 跳转)
+    - 443/tcp               (HTTPS 网页端 / API / WSS / RTC信令 / LiveKit WSS / 下载站)
+    - 443/udp               (HTTP/3 QUIC，可选推荐)
+    - 5100/tcp              (Android / iOS 原生客户端长连接消息通道)
+    - 3478/tcp+udp          (WebRTC STUN/TURN 语音与视频通话打洞与中继)
+    - 7881/tcp              (LiveKit SFU RTC over TCP 弱网穿透媒体端口)
+    - 49160-49600/udp       (WebRTC TURN 媒体中继端口段)
+    - 50000-50200/udp       (LiveKit SFU 多人音视频与屏幕共享 UDP 媒体端口段)
 --------------------------------------------------------------------------------
   推荐后续操作：
     1. 全链路巡检 : sudo bash ${SCRIPT_DIR}/healthcheck.sh

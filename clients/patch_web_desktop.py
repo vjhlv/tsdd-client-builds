@@ -327,7 +327,7 @@ def patch_enpu_rtc():
     assert toolbar_anchor in mt, "module.tsx 未找到 chattoolbar.emoji 注册点"
     rtc_toolbars = '''WKApp.endpoints.registerChatToolbar("chattoolbar.enpu_voice_call", (ctx) => {
       const channel = ctx.channel();
-      if (!channel || channel.channelType !== ChannelTypePerson) {
+      if (!channel || (channel.channelType !== ChannelTypePerson && channel.channelType !== 2)) {
         return undefined;
       }
       return <EnpuVoiceToolbarButton ctx={ctx} />;
@@ -335,7 +335,7 @@ def patch_enpu_rtc():
 
     WKApp.endpoints.registerChatToolbar("chattoolbar.enpu_video_call", (ctx) => {
       const channel = ctx.channel();
-      if (!channel || channel.channelType !== ChannelTypePerson) {
+      if (!channel || (channel.channelType !== ChannelTypePerson && channel.channelType !== 2)) {
         return undefined;
       }
       return <EnpuVideoToolbarButton ctx={ctx} />;
@@ -357,13 +357,28 @@ def patch_enpu_rtc():
     assert ready_anchor in em, "Electron main/index.ts 未找到 app.on(ready)"
     perm_snippet = '''app.on("ready", () => {
   try {
-    const enpuAllowedPerms = ["media", "audioCapture", "videoCapture", "notifications", "mediaKeySystem"];
+    const enpuAllowedPerms = ["media", "audioCapture", "videoCapture", "display-capture", "desktopCapture", "fullscreen", "notifications", "mediaKeySystem"];
     session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
       callback(enpuAllowedPerms.includes(permission));
     });
     session.defaultSession.setPermissionCheckHandler((_wc, permission) => {
       return enpuAllowedPerms.includes(permission);
     });
+    try {
+      const { desktopCapturer } = require("electron");
+      if (desktopCapturer && typeof (session.defaultSession as any).setDisplayMediaRequestHandler === "function") {
+        (session.defaultSession as any).setDisplayMediaRequestHandler((_request: any, callback: any) => {
+          desktopCapturer.getSources({ types: ["screen", "window"] }).then((sources: any[]) => {
+            const primary = sources.find((s: any) => String(s.id || "").startsWith("screen:")) || sources[0];
+            if (primary) {
+              callback({ video: primary });
+            } else {
+              callback({});
+            }
+          }).catch(() => callback({}));
+        });
+      }
+    } catch (_e) {}
     if (isOsx) {
       systemPreferences.askForMediaAccess("microphone").catch(() => {});
       systemPreferences.askForMediaAccess("camera").catch(() => {});
@@ -407,7 +422,7 @@ def patch_enpu_rtc():
         em = em.replace(old_shot_new, safe_shot_new, 1)
 
     elec_main.write_text(em, encoding="utf-8")
-    print("[Web/Desktop] 恩普 1v1 音视频通话组件、截图降级保护与 Electron 媒体权限补丁完成")
+    print("[Web/Desktop] 恩普 1v1 + 多人音视频会议组件、桌面屏幕共享与 Electron 媒体权限补丁完成")
 
 
 def patch_win7_compat():

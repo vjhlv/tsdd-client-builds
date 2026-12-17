@@ -22,14 +22,17 @@ typedef NS_ENUM(NSInteger, EnpuRtcCallState) {
 
 + (instancetype)shared;
 
-/// 在 AppDelegate didFinishLaunchingWithOptions 中调用，注册单聊通话入口并启动信令监听
+/// 在 AppDelegate didFinishLaunchingWithOptions 中调用，注册单聊与群聊通话入口并启动信令监听
 - (void)start;
 
-/// 从单聊会话上下文发起语音或视频通话
+/// 从单聊或群聊会话上下文发起语音或视频通话
 - (void)startCallWithContext:(id<WKConversationContext>)context isVideo:(BOOL)isVideo;
 
-/// 当前通话状态
+/// 当前通话状态（含 1v1）
 @property (nonatomic, assign, readonly) EnpuRtcCallState callState;
+
+/// 当前是否处于多人会议房间中
+@property (nonatomic, assign, readonly) BOOL isInGroupRoom;
 
 @end
 

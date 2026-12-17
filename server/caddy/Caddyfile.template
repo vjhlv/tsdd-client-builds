@@ -12,8 +12,21 @@ __WEB_DOMAIN__ {
 		file_server
 	}
 
+	handle /v1/rtc/* {
+		reverse_proxy 127.0.0.1:8095
+	}
+
 	handle /api/v1/rtc/* {
 		reverse_proxy 127.0.0.1:8095
+	}
+
+	redir /rtc-web /rtc-web/ 308
+	handle /rtc-web* {
+		reverse_proxy 127.0.0.1:8095
+	}
+
+	handle_path /livekit* {
+		reverse_proxy 127.0.0.1:7880
 	}
 
 	handle /v1/oa/* {
@@ -70,6 +83,19 @@ __API_DOMAIN__ {
 
 	handle /v1/rtc/* {
 		reverse_proxy 127.0.0.1:8095
+	}
+
+	handle /api/v1/rtc/* {
+		reverse_proxy 127.0.0.1:8095
+	}
+
+	redir /rtc-web /rtc-web/ 308
+	handle /rtc-web* {
+		reverse_proxy 127.0.0.1:8095
+	}
+
+	handle_path /livekit* {
+		reverse_proxy 127.0.0.1:7880
 	}
 
 	handle /v1/oa/* {

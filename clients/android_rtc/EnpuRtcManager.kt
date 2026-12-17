@@ -1,5 +1,7 @@
 package com.test.demo2
 
+import android.app.Activity
+import android.app.AlertDialog
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
@@ -8,12 +10,27 @@ import android.app.PendingIntent
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.util.Log
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import com.chat.base.config.WKApiConfig
 import com.chat.base.config.WKConfig
@@ -22,7 +39,9 @@ import com.chat.base.endpoint.EndpointCategory
 import com.chat.base.endpoint.EndpointManager
 import com.chat.base.endpoint.entity.ChatFunctionMenu
 import com.chat.base.msg.IConversationContext
+import com.chat.base.utils.ActManagerUtils
 import com.chat.base.utils.WKToastUtils
+import com.chat.uikit.WKUIKitApplication
 import com.test.ts.R
 import com.xinbida.wukongim.WKIM
 import com.xinbida.wukongim.entity.WKChannel
@@ -30,8 +49,10 @@ import com.xinbida.wukongim.entity.WKChannelType
 import com.xinbida.wukongim.msgmodel.WKTextContent
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -42,6 +63,7 @@ import org.webrtc.PeerConnection
 import org.webrtc.SessionDescription
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -55,10 +77,28 @@ object EnpuRtcManager {
 
     private const val TAG = "EnpuRtcManager"
     private const val INCOMING_NOTIFY_ID = 9201
+    private const val INCOMING_GROUP_NOTIFY_ID = 9202
+    private const val GROUP_BANNER_TAG = "enpu_group_rtc_banner"
     private const val PING_INTERVAL_MS = 25_000L
     private const val WATCH_INTERVAL_MS = 8_000L
     private const val RECONNECT_MIN_MS = 2_000L
     private const val RECONNECT_MAX_MS = 15_000L
+    private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+    data class GroupRoomSnapshot(
+        val roomId: String,
+        val channelId: String,
+        val groupName: String,
+        val callType: String,
+        val participantCount: Int
+    )
+
+    data class GroupMemberOption(
+        val uid: String,
+        val name: String,
+        val online: Boolean,
+        val inRoom: Boolean
+    )
 
     enum class CallState {
         IDLE,
@@ -115,6 +155,11 @@ object EnpuRtcManager {
     @Volatile
     private var activeCall: ActiveCall? = null
     @Volatile
+    private var activeGroupRoomId: String = ""
+    @Volatile
+    private var activeGroupChannelId: String = ""
+    private val activeRoomsByChannel = ConcurrentHashMap<String, GroupRoomSnapshot>()
+    @Volatile
     private var callListener: CallEventListener? = null
     private var summarySentForCallId: String = ""
 
@@ -141,6 +186,7 @@ object EnpuRtcManager {
         override fun run() {
             try {
                 ensureConnected()
+                syncCurrentGroupChatBanner()
             } catch (_: Throwable) {
             }
             mainHandler.postDelayed(this, WATCH_INTERVAL_MS)
@@ -167,7 +213,7 @@ object EnpuRtcManager {
     private fun registerEndpoints() {
         val em = EndpointManager.getInstance()
 
-        // 注册单聊「语音通话」入口（sort 98），非单聊返回 null 自动隐藏
+        // 注册单聊「语音通话」与群聊「群语音」入口（sort 98）
         em.setMethod(
             EndpointCategory.chatFunction + "_enpuVoiceCall",
             EndpointCategory.chatFunction,
@@ -175,20 +221,21 @@ object EnpuRtcManager {
         ) { obj ->
             val ctx = obj as? IConversationContext ?: return@setMethod null
             val channel = ctx.chatChannelInfo ?: return@setMethod null
-            if (channel.channelType != WKChannelType.PERSONAL) {
+            if (channel.channelType != WKChannelType.PERSONAL && channel.channelType != WKChannelType.GROUP) {
                 return@setMethod null
             }
+            val title = if (channel.channelType == WKChannelType.GROUP) "群语音" else "语音通话"
             ChatFunctionMenu(
                 "enpuVoiceCall",
                 R.drawable.ic_enpu_voice_call,
-                "语音通话",
+                title,
                 ChatFunctionMenu.IChatFunctionCLick { conversationContext ->
                     startOutgoingCall(conversationContext, "audio")
                 }
             )
         }
 
-        // 注册单聊「视频通话」入口（sort 97），非单聊返回 null 自动隐藏
+        // 注册单聊「视频通话」与群聊「群视频」入口（sort 97）
         em.setMethod(
             EndpointCategory.chatFunction + "_enpuVideoCall",
             EndpointCategory.chatFunction,
@@ -196,13 +243,14 @@ object EnpuRtcManager {
         ) { obj ->
             val ctx = obj as? IConversationContext ?: return@setMethod null
             val channel = ctx.chatChannelInfo ?: return@setMethod null
-            if (channel.channelType != WKChannelType.PERSONAL) {
+            if (channel.channelType != WKChannelType.PERSONAL && channel.channelType != WKChannelType.GROUP) {
                 return@setMethod null
             }
+            val title = if (channel.channelType == WKChannelType.GROUP) "群视频" else "视频通话"
             ChatFunctionMenu(
                 "enpuVideoCall",
                 R.drawable.ic_enpu_video_call,
-                "视频通话",
+                title,
                 ChatFunctionMenu.IChatFunctionCLick { conversationContext ->
                     startOutgoingCall(conversationContext, "video")
                 }
@@ -215,7 +263,23 @@ object EnpuRtcManager {
         }
     }
 
-    fun isInCall(): Boolean = activeCall != null
+    fun isInCall(): Boolean = activeCall != null || activeGroupRoomId.isNotEmpty()
+
+    fun markEnteredGroupRoom(roomId: String, channelId: String) {
+        activeGroupRoomId = roomId
+        activeGroupChannelId = channelId
+        removeGroupBannerFromCurrentActivity()
+    }
+
+    fun markLeftGroupRoom(roomId: String) {
+        if (activeGroupRoomId == roomId) {
+            activeGroupRoomId = ""
+            activeGroupChannelId = ""
+        }
+        mainHandler.postDelayed({ syncCurrentGroupChatBanner() }, 400L)
+    }
+
+    fun getDisplayNameForBridge(): String = getMyDisplayName()
 
     fun getActiveCall(callId: String? = null): ActiveCall? {
         val current = activeCall ?: return null
@@ -494,8 +558,15 @@ object EnpuRtcManager {
             return
         }
         val channel = ctx.chatChannelInfo
-        if (channel == null || channel.channelType != WKChannelType.PERSONAL) {
-            showToast("当前仅支持单聊语音/视频通话")
+        if (channel == null) {
+            return
+        }
+        if (channel.channelType == WKChannelType.GROUP) {
+            startGroupOutgoingCall(ctx, callType)
+            return
+        }
+        if (channel.channelType != WKChannelType.PERSONAL) {
+            showToast("当前会话暂不支持音视频通话")
             return
         }
         val myUid = WKConfig.getInstance().uid?.trim().orEmpty()
@@ -758,6 +829,74 @@ object EnpuRtcManager {
         val callId = msg.optString("callId", "")
 
         if (type == "hello" || type == "pong") {
+            return
+        }
+
+        // 多人群通话信令处理
+        if (type == "room.invite") {
+            val roomId = msg.optString("roomId", "").trim()
+            val channelId = msg.optString("channelId", "").trim()
+            if (roomId.isEmpty() || isInCall()) return
+            val groupName = msg.optString("groupName", "群聊通话").ifBlank { "群聊通话" }
+            val callType = if (msg.optString("callType") == "video") "video" else "audio"
+            val fromName = msg.optString("fromName", msg.optString("from", "同事")).ifBlank { "同事" }
+            val participantCount = msg.optInt("participantCount", 1)
+            activeRoomsByChannel[channelId] = GroupRoomSnapshot(roomId, channelId, groupName, callType, participantCount)
+            mainHandler.post {
+                showGroupIncomingNotification(roomId, channelId, groupName, fromName, callType, participantCount)
+                appContext?.let { ctx ->
+                    EnpuGroupCallActivity.start(
+                        ctx,
+                        roomId = roomId,
+                        channelId = channelId,
+                        groupName = groupName,
+                        callType = callType,
+                        isIncoming = true,
+                        callerName = fromName,
+                        participantCount = participantCount
+                    )
+                }
+            }
+            return
+        }
+
+        if (type == "room.handled" || type == "room.cancel" || type == "room.timeout") {
+            val roomId = msg.optString("roomId", "").trim()
+            cancelGroupIncomingNotification()
+            EnpuGroupCallActivity.activeInstance?.dismissIfRinging(roomId)
+            return
+        }
+
+        if (type == "room.state") {
+            val channelId = msg.optString("channelId", "").trim()
+            val active = msg.optBoolean("active", false)
+            val roomObj = msg.optJSONObject("room")
+            if (channelId.isNotEmpty()) {
+                if (active && roomObj != null) {
+                    activeRoomsByChannel[channelId] = GroupRoomSnapshot(
+                        roomId = roomObj.optString("roomId", ""),
+                        channelId = channelId,
+                        groupName = roomObj.optString("groupName", "群聊通话"),
+                        callType = if (roomObj.optString("callType") == "video") "video" else "audio",
+                        participantCount = roomObj.optInt("participantCount", 1)
+                    )
+                } else {
+                    activeRoomsByChannel.remove(channelId)
+                }
+                mainHandler.post { renderGroupBannerIfApplicable(channelId) }
+            }
+            return
+        }
+
+        if (type == "room.ended") {
+            val roomId = msg.optString("roomId", "").trim()
+            val channelId = msg.optString("channelId", "").trim()
+            cancelGroupIncomingNotification()
+            EnpuGroupCallActivity.activeInstance?.dismissIfRinging(roomId)
+            if (channelId.isNotEmpty()) {
+                activeRoomsByChannel.remove(channelId)
+                mainHandler.post { removeGroupBannerFromCurrentActivity() }
+            }
             return
         }
 
@@ -1047,6 +1186,594 @@ object EnpuRtcManager {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             nm?.cancel(INCOMING_NOTIFY_ID)
         } catch (_: Throwable) {
+        }
+    }
+
+    fun cancelGroupIncomingNotification() {
+        val ctx = appContext ?: return
+        try {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(INCOMING_GROUP_NOTIFY_ID)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun showGroupIncomingNotification(
+        roomId: String,
+        channelId: String,
+        groupName: String,
+        fromName: String,
+        callType: String,
+        participantCount: Int
+    ) {
+        val ctx = appContext ?: return
+        try {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val intent = EnpuGroupCallActivity.buildIntent(
+                ctx,
+                roomId = roomId,
+                channelId = channelId,
+                groupName = groupName,
+                callType = callType,
+                isIncoming = true,
+                callerName = fromName,
+                participantCount = participantCount
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            val pi = PendingIntent.getActivity(
+                ctx,
+                INCOMING_GROUP_NOTIFY_ID,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val title = if (callType == "video") "群视频通话来电" else "群语音通话来电"
+            val body = "$fromName 邀请您加入「$groupName」通话"
+            val notification = NotificationCompat.Builder(ctx, WKConstants.newRTCChannelID)
+                .setSmallIcon(R.mipmap.ic_logo)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOngoing(true)
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .setFullScreenIntent(pi, true)
+                .build()
+            nm.notify(INCOMING_GROUP_NOTIFY_ID, notification)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun rejectGroupInvite(roomId: String) {
+        val origin = getApiOrigin()
+        val uid = WKConfig.getInstance().uid?.trim().orEmpty()
+        val token = WKConfig.getInstance().token?.trim().orEmpty()
+        if (origin.isEmpty() || uid.isEmpty() || token.isEmpty() || roomId.isEmpty()) return
+        val body = JSONObject().put("uid", uid).put("reason", "rejected").toString().toRequestBody(JSON_MEDIA_TYPE)
+        val req = Request.Builder()
+            .url("$origin/v1/rtc/rooms/${Uri.encode(roomId)}/reject")
+            .header("token", token)
+            .header("X-RTC-UID", uid)
+            .post(body)
+            .build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {}
+            override fun onResponse(call: Call, response: Response) {
+                response.close()
+            }
+        })
+    }
+
+    /**
+     * 群聊发起多人语音/视频通话：先查是否已有进行中房间，否则打开原生多选群成员对话框
+     */
+    private fun startGroupOutgoingCall(ctx: IConversationContext, callType: String) {
+        val channel = ctx.chatChannelInfo ?: return
+        val groupNo = channel.channelID?.trim().orEmpty()
+        if (groupNo.isEmpty()) return
+        val groupName = when {
+            !TextUtils.isEmpty(channel.channelRemark) -> channel.channelRemark
+            !TextUtils.isEmpty(channel.channelName) -> channel.channelName
+            else -> "群聊 ${groupNo.take(8)}"
+        }
+        val normalizedType = if (callType == "video") "video" else "audio"
+        val origin = getApiOrigin()
+        val uid = WKConfig.getInstance().uid?.trim().orEmpty()
+        val token = WKConfig.getInstance().token?.trim().orEmpty()
+        if (origin.isEmpty() || uid.isEmpty() || token.isEmpty()) {
+            showToast("请先登录恩普账号")
+            return
+        }
+
+        val activeReq = Request.Builder()
+            .url("$origin/v1/rtc/rooms/active?channel_id=${Uri.encode(groupNo)}&uid=${Uri.encode(uid)}")
+            .header("token", token)
+            .header("X-RTC-UID", uid)
+            .get()
+            .build()
+
+        httpClient.newCall(activeReq).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                mainHandler.post { openNativeGroupMemberPicker(groupNo, groupName, normalizedType) }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                var existing: GroupRoomSnapshot? = null
+                try {
+                    response.use { resp ->
+                        if (resp.isSuccessful) {
+                            val obj = JSONObject(resp.body?.string().orEmpty())
+                            if (obj.optBoolean("hasActive", false)) {
+                                val r = obj.optJSONObject("room")
+                                if (r != null && r.optString("roomId").isNotEmpty()) {
+                                    existing = GroupRoomSnapshot(
+                                        roomId = r.optString("roomId"),
+                                        channelId = groupNo,
+                                        groupName = r.optString("groupName", groupName),
+                                        callType = if (r.optString("callType") == "video") "video" else "audio",
+                                        participantCount = r.optInt("participantCount", 1)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {
+                }
+
+                mainHandler.post {
+                    val activeSnap = existing
+                    if (activeSnap != null) {
+                        val act = ActManagerUtils.getInstance().currentActivity as? Activity ?: return@post
+                        AlertDialog.Builder(act)
+                            .setTitle("群通话进行中")
+                            .setMessage("当前群聊正在进行${if (activeSnap.callType == "video") "视频" else "语音"}通话（${activeSnap.participantCount}人），是否立即加入？")
+                            .setPositiveButton("立即加入") { _, _ ->
+                                EnpuGroupCallActivity.start(
+                                    act,
+                                    roomId = activeSnap.roomId,
+                                    channelId = activeSnap.channelId,
+                                    groupName = activeSnap.groupName,
+                                    callType = activeSnap.callType,
+                                    isIncoming = false,
+                                    participantCount = activeSnap.participantCount
+                                )
+                            }
+                            .setNegativeButton("取消", null)
+                            .show()
+                    } else {
+                        openNativeGroupMemberPicker(groupNo, groupName, normalizedType)
+                    }
+                }
+            }
+        })
+    }
+
+    private fun openNativeGroupMemberPicker(groupNo: String, groupName: String, callType: String) {
+        val act = ActManagerUtils.getInstance().currentActivity as? Activity
+        if (act == null || act.isFinishing) {
+            showToast("请在群聊界面发起通话")
+            return
+        }
+        val myUid = WKConfig.getInstance().uid?.trim().orEmpty()
+        val token = WKConfig.getInstance().token?.trim().orEmpty()
+        val origin = getApiOrigin()
+
+        // 1. 先加载本地缓存群成员
+        val merged = LinkedHashMap<String, GroupMemberOption>()
+        try {
+            val localMembers = WKIM.getInstance().channelMembersManager.getMembers(groupNo, WKChannelType.GROUP)
+            if (localMembers != null) {
+                for (m in localMembers) {
+                    val mUid = m.memberUID?.trim().orEmpty()
+                    if (mUid.isEmpty() || mUid == myUid || m.isDeleted == 1) continue
+                    val mName = when {
+                        !TextUtils.isEmpty(m.memberRemark) -> m.memberRemark
+                        !TextUtils.isEmpty(m.memberName) -> m.memberName
+                        else -> mUid
+                    }
+                    merged[mUid] = GroupMemberOption(mUid, mName, online = false, inRoom = false)
+                }
+            }
+        } catch (_: Throwable) {
+        }
+
+        // 2. 向服务端拉取在线状态后渲染原生多选框
+        val req = Request.Builder()
+            .url("$origin/v1/rtc/groups/${Uri.encode(groupNo)}/members?uid=${Uri.encode(myUid)}")
+            .header("token", token)
+            .header("X-RTC-UID", myUid)
+            .get()
+            .build()
+
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                mainHandler.post { showGroupPickerDialog(act, groupNo, groupName, callType, merged.values.toList()) }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    response.use { resp ->
+                        if (resp.isSuccessful) {
+                            val root = JSONObject(resp.body?.string().orEmpty())
+                            val arr = root.optJSONArray("members") ?: JSONArray()
+                            for (i in 0 until arr.length()) {
+                                val item = arr.optJSONObject(i) ?: continue
+                                val mUid = item.optString("uid", "").trim()
+                                if (mUid.isEmpty() || mUid == myUid) continue
+                                val prev = merged[mUid]
+                                merged[mUid] = GroupMemberOption(
+                                    uid = mUid,
+                                    name = item.optString("name", prev?.name ?: mUid),
+                                    online = item.optBoolean("online", false),
+                                    inRoom = item.optBoolean("inRoom", false)
+                                )
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {
+                }
+                val sorted = merged.values.sortedWith(compareByDescending<GroupMemberOption> { it.online }.thenBy { it.name })
+                mainHandler.post { showGroupPickerDialog(act, groupNo, groupName, callType, sorted) }
+            }
+        })
+    }
+
+    private fun showGroupPickerDialog(
+        act: Activity,
+        groupNo: String,
+        groupName: String,
+        callType: String,
+        members: List<GroupMemberOption>
+    ) {
+        if (act.isFinishing) return
+        val selected = LinkedHashSet<String>()
+        members.filter { it.online && !it.inRoom }.take(12).forEach { selected.add(it.uid) }
+
+        val density = act.resources.displayMetrics.density
+        fun dp(v: Int) = (v * density).toInt()
+
+        val root = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(8))
+        }
+
+        val searchRow = LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val searchInput = EditText(act).apply {
+            hint = "搜索群成员姓名..."
+            setSingleLine(true)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val selectAllBtn = TextView(act).apply {
+            text = "全选"
+            setTextColor(Color.parseColor("#4A90E2"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(12), dp(8), dp(4), dp(8))
+        }
+        searchRow.addView(searchInput)
+        searchRow.addView(selectAllBtn)
+        root.addView(searchRow)
+
+        val scroll = ScrollView(act).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(300)
+            )
+        }
+        val listBox = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        scroll.addView(listBox)
+        root.addView(scroll)
+
+        fun renderList(filterKw: String) {
+            listBox.removeAllViews()
+            val kw = filterKw.trim().lowercase()
+            val filtered = members.filter {
+                kw.isEmpty() || it.name.lowercase().contains(kw) || it.uid.lowercase().contains(kw)
+            }
+            if (filtered.isEmpty()) {
+                val emptyTv = TextView(act).apply {
+                    text = "暂无其他群成员（点击发起可直接创建房间）"
+                    setTextColor(Color.parseColor("#64748B"))
+                    setPadding(dp(8), dp(24), dp(8), dp(24))
+                    gravity = Gravity.CENTER
+                }
+                listBox.addView(emptyTv)
+                return
+            }
+            for (m in filtered) {
+                val cb = CheckBox(act).apply {
+                    val statusTag = when {
+                        m.inRoom -> " [通话中]"
+                        m.online -> " · 在线"
+                        else -> " · 离线"
+                    }
+                    text = "${m.name}$statusTag"
+                    isChecked = selected.contains(m.uid) || m.inRoom
+                    isEnabled = !m.inRoom
+                    setPadding(dp(6), dp(10), dp(6), dp(10))
+                    setOnCheckedChangeListener { _, isChecked ->
+                        if (isChecked) selected.add(m.uid) else selected.remove(m.uid)
+                    }
+                }
+                listBox.addView(cb)
+            }
+        }
+
+        selectAllBtn.setOnClickListener {
+            val selectable = members.filter { !it.inRoom }
+            if (selected.size >= selectable.size && selectable.isNotEmpty()) {
+                selected.clear()
+                selectAllBtn.text = "全选"
+            } else {
+                selected.clear()
+                selectable.take(24).forEach { selected.add(it.uid) }
+                selectAllBtn.text = "清空"
+            }
+            renderList(searchInput.text?.toString().orEmpty())
+        }
+
+        searchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                renderList(s?.toString().orEmpty())
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        renderList("")
+
+        val typeLabel = if (callType == "video") "群视频" else "群语音"
+        AlertDialog.Builder(act)
+            .setTitle("发起$typeLabel · $groupName")
+            .setView(root)
+            .setPositiveButton("发起通话") { _, _ ->
+                createAndOpenGroupRoom(act, groupNo, groupName, callType, selected.toList())
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun createAndOpenGroupRoom(
+        context: Context,
+        groupNo: String,
+        groupName: String,
+        callType: String,
+        inviteUids: List<String>
+    ) {
+        val origin = getApiOrigin()
+        val uid = WKConfig.getInstance().uid?.trim().orEmpty()
+        val token = WKConfig.getInstance().token?.trim().orEmpty()
+        if (origin.isEmpty() || uid.isEmpty() || token.isEmpty()) return
+
+        val invitesArr = JSONArray()
+        inviteUids.forEach { invitesArr.put(it) }
+        val payload = JSONObject()
+            .put("uid", uid)
+            .put("channelId", groupNo)
+            .put("groupName", groupName)
+            .put("callType", callType)
+            .put("callerName", getMyDisplayName())
+            .put("inviteUids", invitesArr)
+
+        val req = Request.Builder()
+            .url("$origin/v1/rtc/rooms")
+            .header("token", token)
+            .header("X-RTC-UID", uid)
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                showToast("发起群通话失败，请检查网络")
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    response.use { resp ->
+                        val bodyStr = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) {
+                            val errMsg = try {
+                                JSONObject(bodyStr).optString("msg", "发起群通话失败")
+                            } catch (_: Throwable) {
+                                "发起群通话失败"
+                            }
+                            showToast(errMsg)
+                            return
+                        }
+                        val root = JSONObject(bodyStr)
+                        val room = root.optJSONObject("room") ?: return
+                        val rid = room.optString("roomId", "")
+                        val count = room.optInt("participantCount", 1)
+                        if (rid.isEmpty()) return
+                        activeRoomsByChannel[groupNo] = GroupRoomSnapshot(rid, groupNo, groupName, callType, count)
+                        mainHandler.post {
+                            EnpuGroupCallActivity.start(
+                                context,
+                                roomId = rid,
+                                channelId = groupNo,
+                                groupName = groupName,
+                                callType = callType,
+                                isIncoming = false,
+                                participantCount = count
+                            )
+                        }
+                    }
+                } catch (_: Throwable) {
+                    showToast("创建群通话房间异常")
+                }
+            }
+        })
+    }
+
+    /**
+     * 检测前台是否在群聊会话中，实时拉取并展示顶部「正在通话中 · 点击加入」横幅
+     */
+    private fun syncCurrentGroupChatBanner() {
+        val chattingId = try {
+            WKUIKitApplication.getInstance().chattingChannelID?.trim().orEmpty()
+        } catch (_: Throwable) {
+            ""
+        }
+        if (chattingId.isEmpty() || activeGroupRoomId.isNotEmpty()) {
+            mainHandler.post { removeGroupBannerFromCurrentActivity() }
+            return
+        }
+        val groupChannel = try {
+            WKIM.getInstance().channelManager.getChannel(chattingId, WKChannelType.GROUP)
+        } catch (_: Throwable) {
+            null
+        }
+        if (groupChannel == null) {
+            mainHandler.post { removeGroupBannerFromCurrentActivity() }
+            return
+        }
+
+        val origin = getApiOrigin()
+        val uid = WKConfig.getInstance().uid?.trim().orEmpty()
+        val token = WKConfig.getInstance().token?.trim().orEmpty()
+        if (origin.isEmpty() || uid.isEmpty() || token.isEmpty()) return
+
+        val req = Request.Builder()
+            .url("$origin/v1/rtc/rooms/active?channel_id=${Uri.encode(chattingId)}&uid=${Uri.encode(uid)}")
+            .header("token", token)
+            .header("X-RTC-UID", uid)
+            .get()
+            .build()
+
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {}
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    response.use { resp ->
+                        if (!resp.isSuccessful) return
+                        val obj = JSONObject(resp.body?.string().orEmpty())
+                        if (obj.optBoolean("hasActive", false)) {
+                            val r = obj.optJSONObject("room")
+                            if (r != null && r.optString("roomId").isNotEmpty()) {
+                                activeRoomsByChannel[chattingId] = GroupRoomSnapshot(
+                                    roomId = r.optString("roomId"),
+                                    channelId = chattingId,
+                                    groupName = r.optString("groupName", groupChannel.channelName ?: "群聊通话"),
+                                    callType = if (r.optString("callType") == "video") "video" else "audio",
+                                    participantCount = r.optInt("participantCount", 1)
+                                )
+                            }
+                        } else {
+                            activeRoomsByChannel.remove(chattingId)
+                        }
+                        mainHandler.post { renderGroupBannerIfApplicable(chattingId) }
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+        })
+    }
+
+    private fun renderGroupBannerIfApplicable(channelId: String) {
+        val act = try {
+            ActManagerUtils.getInstance().currentActivity as? Activity
+        } catch (_: Throwable) {
+            null
+        } ?: return
+        if (act.isFinishing || act is EnpuGroupCallActivity || act is EnpuCallActivity) return
+        val chattingId = try {
+            WKUIKitApplication.getInstance().chattingChannelID?.trim().orEmpty()
+        } catch (_: Throwable) {
+            ""
+        }
+        val snap = activeRoomsByChannel[channelId]
+        if (chattingId != channelId || snap == null || activeGroupRoomId.isNotEmpty()) {
+            removeGroupBannerFromCurrentActivity()
+            return
+        }
+
+        val contentRoot = act.findViewById<ViewGroup>(android.R.id.content) ?: return
+        val existing = contentRoot.findViewWithTag<View>(GROUP_BANNER_TAG)
+        if (existing != null) {
+            contentRoot.removeView(existing)
+        }
+
+        val density = act.resources.displayMetrics.density
+        fun dp(v: Int) = (v * density).toInt()
+
+        val bar = LinearLayout(act).apply {
+            tag = GROUP_BANNER_TAG
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(9), dp(12), dp(9))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#4A90E2"))
+                cornerRadius = dp(22).toFloat()
+            }
+            elevation = dp(6).toFloat()
+            val lp = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                topMargin = dp(84)
+            }
+            layoutParams = lp
+
+            val label = TextView(act).apply {
+                val typeTxt = if (snap.callType == "video") "视频" else "语音"
+                text = "🔊 群${typeTxt}通话进行中（${snap.participantCount}人）"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            val joinBtn = TextView(act).apply {
+                text = "加入"
+                setTextColor(Color.parseColor("#2B6CB0"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                background = GradientDrawable().apply {
+                    setColor(Color.WHITE)
+                    cornerRadius = dp(14).toFloat()
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    leftMargin = dp(10)
+                }
+            }
+            addView(label)
+            addView(joinBtn)
+            setOnClickListener {
+                EnpuGroupCallActivity.start(
+                    act,
+                    roomId = snap.roomId,
+                    channelId = snap.channelId,
+                    groupName = snap.groupName,
+                    callType = snap.callType,
+                    isIncoming = false,
+                    participantCount = snap.participantCount
+                )
+            }
+        }
+        contentRoot.addView(bar)
+    }
+
+    private fun removeGroupBannerFromCurrentActivity() {
+        val act = try {
+            ActManagerUtils.getInstance().currentActivity as? Activity
+        } catch (_: Throwable) {
+            null
+        } ?: return
+        val contentRoot = act.findViewById<ViewGroup>(android.R.id.content) ?: return
+        val existing = contentRoot.findViewWithTag<View>(GROUP_BANNER_TAG)
+        if (existing != null) {
+            contentRoot.removeView(existing)
         }
     }
 

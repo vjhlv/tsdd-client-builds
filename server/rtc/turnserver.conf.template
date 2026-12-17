@@ -4,7 +4,7 @@ listening-port=__TURN_PORT__
 listening-ip=0.0.0.0
 external-ip=__EXTERNAL_IP__
 min-port=49160
-max-port=49200
+max-port=49600
 
 fingerprint
 lt-cred-mech
@@ -13,9 +13,9 @@ static-auth-secret=__TURN_SECRET__
 realm=__TURN_REALM__
 
 stale-nonce=600
-max-bps=2000000
-total-quota=100
-user-quota=12
+max-bps=8000000
+total-quota=400
+user-quota=36
 
 # 防 SSRF / 内网穿透安全限制
 no-cli

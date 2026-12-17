@@ -52,18 +52,33 @@ jobs:
           npm run build
           test -f ../../server/oa/web_dist/index.html
 
-      - name: Package OA Web Dist Tarball
+      - name: Build clients/rtc_web Multi-Party Room Static Bundle
+        working-directory: clients/rtc_web
         run: |
           set -euo pipefail
-          mkdir -p out-oa
+          npm install --no-audit --no-fund
+          npm run build
+          test -f ../../server/rtc/web_dist/index.html
+
+      - name: Package OA & RTC Web Dist Tarballs
+        run: |
+          set -euo pipefail
+          mkdir -p out-oa out-rtc
           tar -czf out-oa/enpu-oa-web-dist.tar.gz -C server/oa/web_dist .
-          ls -lh out-oa/enpu-oa-web-dist.tar.gz
+          tar -czf out-rtc/enpu-rtc-web-dist.tar.gz -C server/rtc/web_dist .
+          ls -lh out-oa/enpu-oa-web-dist.tar.gz out-rtc/enpu-rtc-web-dist.tar.gz
 
       - name: Upload EnpuIM OA Web Dist
         uses: actions/upload-artifact@v4
         with:
           name: enpu-oa-web-dist
           path: out-oa/enpu-oa-web-dist.tar.gz
+
+      - name: Upload EnpuIM RTC Multi-Party Room Web Dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: enpu-rtc-web-dist
+          path: out-rtc/enpu-rtc-web-dist.tar.gz
 
   build-android:
     name: Build EnpuIM Android APK
@@ -275,6 +290,16 @@ jobs:
           npm install --no-audit --no-fund
           npm run build
           test -f ../../server/oa/web_dist/index.html
+
+      - name: Build & Verify RTC Multi-Party Room Bundle (clients/rtc_web)
+        if: steps.check.outputs.skip != 'true' && matrix.os == 'windows-latest'
+        working-directory: builder/clients/rtc_web
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund
+          npm run build
+          test -f ../../server/rtc/web_dist/index.html
 
       - name: Apply Enpu Scheme B Branding, Icons, CSS & API Routing
         if: steps.check.outputs.skip != 'true'

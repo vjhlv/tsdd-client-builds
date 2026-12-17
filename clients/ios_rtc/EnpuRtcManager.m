@@ -7,10 +7,13 @@
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <CoreMedia/CoreMedia.h>
+#import <WebKit/WebKit.h>
 #import <WuKongBase/WuKongBase.h>
 #import <WebRTC/WebRTC.h>
 
 NS_ASSUME_NONNULL_BEGIN
+
+static NSString * const kEnpuRtcGroupScriptHandlerName = @"enpuRtcBridge";
 
 #pragma mark - 工具函数（加前缀避免与 AppDelegate.m 符号冲突）
 
@@ -184,7 +187,10 @@ static void enpuRtcShowToast(NSString *text) {
 }
 
 - (BOOL)support:(id<WKConversationContext>)context {
-    return context.channel.channelType == WK_PERSON;
+    if (!context || !context.channel) {
+        return NO;
+    }
+    return context.channel.channelType == WK_PERSON || context.channel.channelType == WK_GROUP;
 }
 
 - (void)onPressed:(UIButton *)btn {
@@ -619,6 +625,523 @@ static void enpuRtcShowToast(NSString *text) {
 
 @end
 
+#pragma mark - 多人会议室弱引用脚本桥接、选人控制器与 WKWebView 容器（EnpuRtcGroup 前缀避免 Unity Build 符号冲突）
+
+@interface EnpuRtcGroupWeakScriptProxy : NSObject <WKScriptMessageHandler>
+@property (nonatomic, weak, nullable) id<WKScriptMessageHandler> target;
+- (instancetype)initWithTarget:(id<WKScriptMessageHandler>)target;
+@end
+
+@implementation EnpuRtcGroupWeakScriptProxy
+
+- (instancetype)initWithTarget:(id<WKScriptMessageHandler>)target {
+    self = [super init];
+    if (self) {
+        _target = target;
+    }
+    return self;
+}
+
+- (void)userContentController:(WKUserContentController *)userContentController
+      didReceiveScriptMessage:(WKScriptMessage *)message {
+    [self.target userContentController:userContentController didReceiveScriptMessage:message];
+}
+
+@end
+
+@interface EnpuRtcGroupMemberPickerVC : UIViewController <UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate>
+
+@property (nonatomic, copy) NSString *groupNo;
+@property (nonatomic, copy) NSString *groupName;
+@property (nonatomic, assign) BOOL isVideo;
+@property (nonatomic, copy) NSArray<NSDictionary *> *allMembers;
+@property (nonatomic, copy) NSArray<NSDictionary *> *filteredMembers;
+@property (nonatomic, strong) NSMutableSet<NSString *> *selectedUids;
+@property (nonatomic, copy, nullable) void (^onConfirm)(NSArray<NSString *> *selectedUids);
+
+@property (nonatomic, strong) UIView *headerBar;
+@property (nonatomic, strong) UISearchBar *searchBar;
+@property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, strong) UIButton *confirmButton;
+
+- (instancetype)initWithGroupNo:(NSString *)groupNo
+                      groupName:(NSString *)groupName
+                        isVideo:(BOOL)isVideo
+                        members:(NSArray<NSDictionary *> *)members;
+
+@end
+
+@implementation EnpuRtcGroupMemberPickerVC
+
+- (instancetype)initWithGroupNo:(NSString *)groupNo
+                      groupName:(NSString *)groupName
+                        isVideo:(BOOL)isVideo
+                        members:(NSArray<NSDictionary *> *)members {
+    self = [super init];
+    if (self) {
+        _groupNo = [groupNo copy];
+        _groupName = [groupName copy];
+        _isVideo = isVideo;
+        _allMembers = [members copy] ?: @[];
+        _filteredMembers = _allMembers;
+        _selectedUids = [NSMutableSet set];
+        for (NSDictionary *m in _allMembers) {
+            BOOL online = [m[@"online"] boolValue];
+            BOOL inRoom = [m[@"inRoom"] boolValue];
+            NSString *u = [m[@"uid"] isKindOfClass:[NSString class]] ? m[@"uid"] : @"";
+            if (online && !inRoom && u.length > 0 && _selectedUids.count < 12) {
+                [_selectedUids addObject:u];
+            }
+        }
+    }
+    return self;
+}
+
+- (UIStatusBarStyle)preferredStatusBarStyle {
+    return UIStatusBarStyleLightContent;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = enpuRtcColorHex(0xEFF3F8, 1.0);
+
+    self.headerBar = [[UIView alloc] init];
+    self.headerBar.backgroundColor = enpuRtcColorHex(0x4A90E2, 1.0);
+    [self.view addSubview:self.headerBar];
+
+    UIButton *cancelBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [cancelBtn setTitle:@"取消" forState:UIControlStateNormal];
+    [cancelBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    cancelBtn.titleLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightMedium];
+    cancelBtn.tag = 2101;
+    [cancelBtn addTarget:self action:@selector(handleCancelTap) forControlEvents:UIControlEventTouchUpInside];
+    [self.headerBar addSubview:cancelBtn];
+
+    UILabel *titleLbl = [[UILabel alloc] init];
+    titleLbl.text = self.isVideo ? @"发起群视频" : @"发起群语音";
+    titleLbl.textColor = [UIColor whiteColor];
+    titleLbl.font = [UIFont systemFontOfSize:17.0 weight:UIFontWeightSemibold];
+    titleLbl.textAlignment = NSTextAlignmentCenter;
+    titleLbl.tag = 2102;
+    [self.headerBar addSubview:titleLbl];
+
+    UIButton *selectAllBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [selectAllBtn setTitle:@"全选" forState:UIControlStateNormal];
+    [selectAllBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    selectAllBtn.titleLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightMedium];
+    selectAllBtn.tag = 2103;
+    [selectAllBtn addTarget:self action:@selector(handleSelectAllTap) forControlEvents:UIControlEventTouchUpInside];
+    [self.headerBar addSubview:selectAllBtn];
+
+    self.searchBar = [[UISearchBar alloc] init];
+    self.searchBar.placeholder = @"搜索群成员姓名...";
+    self.searchBar.delegate = self;
+    self.searchBar.searchBarStyle = UISearchBarStyleMinimal;
+    [self.view addSubview:self.searchBar];
+
+    self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
+    self.tableView.dataSource = self;
+    self.tableView.delegate = self;
+    self.tableView.backgroundColor = [UIColor whiteColor];
+    self.tableView.rowHeight = 54.0;
+    [self.view addSubview:self.tableView];
+
+    self.confirmButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.confirmButton.backgroundColor = enpuRtcColorHex(0x4A90E2, 1.0);
+    [self.confirmButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    self.confirmButton.titleLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
+    self.confirmButton.layer.cornerRadius = 11.0;
+    [self.confirmButton addTarget:self action:@selector(handleConfirmTap) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:self.confirmButton];
+
+    [self refreshConfirmTitle];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGFloat w = self.view.bounds.size.width;
+    CGFloat h = self.view.bounds.size.height;
+    UIEdgeInsets safe = self.view.safeAreaInsets;
+    CGFloat barH = safe.top + 48.0;
+
+    self.headerBar.frame = CGRectMake(0.0, 0.0, w, barH);
+    [self.headerBar viewWithTag:2101].frame = CGRectMake(12.0, safe.top + 6.0, 56.0, 36.0);
+    [self.headerBar viewWithTag:2102].frame = CGRectMake(76.0, safe.top + 6.0, w - 152.0, 36.0);
+    [self.headerBar viewWithTag:2103].frame = CGRectMake(w - 68.0, safe.top + 6.0, 56.0, 36.0);
+
+    self.searchBar.frame = CGRectMake(8.0, barH + 4.0, w - 16.0, 44.0);
+    CGFloat footerH = safe.bottom + 68.0;
+    CGFloat tableTop = CGRectGetMaxY(self.searchBar.frame) + 4.0;
+    self.tableView.frame = CGRectMake(0.0, tableTop, w, MAX(0.0, h - tableTop - footerH));
+    self.confirmButton.frame = CGRectMake(16.0, h - safe.bottom - 56.0, w - 32.0, 44.0);
+}
+
+- (void)refreshConfirmTitle {
+    NSString *lbl = self.isVideo ? @"发起群视频" : @"发起群语音";
+    [self.confirmButton setTitle:[NSString stringWithFormat:@"%@（已选 %lu 人）", lbl, (unsigned long)self.selectedUids.count]
+                        forState:UIControlStateNormal];
+}
+
+- (void)handleCancelTap {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)handleSelectAllTap {
+    NSMutableArray<NSString *> *selectable = [NSMutableArray array];
+    for (NSDictionary *m in self.filteredMembers) {
+        if ([m[@"inRoom"] boolValue]) continue;
+        NSString *u = [m[@"uid"] isKindOfClass:[NSString class]] ? m[@"uid"] : @"";
+        if (u.length > 0) [selectable addObject:u];
+    }
+    if (self.selectedUids.count >= selectable.count && selectable.count > 0) {
+        [self.selectedUids removeAllObjects];
+    } else {
+        [self.selectedUids removeAllObjects];
+        for (NSString *u in selectable) {
+            if (self.selectedUids.count >= 24) break;
+            [self.selectedUids addObject:u];
+        }
+    }
+    [self.tableView reloadData];
+    [self refreshConfirmTitle];
+}
+
+- (void)handleConfirmTap {
+    NSArray<NSString *> *picked = [self.selectedUids allObjects];
+    void (^cb)(NSArray<NSString *> *) = self.onConfirm;
+    [self dismissViewControllerAnimated:YES completion:^{
+        if (cb) {
+            cb(picked);
+        }
+    }];
+}
+
+- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
+    NSString *kw = [searchText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].lowercaseString;
+    if (kw.length == 0) {
+        self.filteredMembers = self.allMembers;
+    } else {
+        NSMutableArray *arr = [NSMutableArray array];
+        for (NSDictionary *m in self.allMembers) {
+            NSString *name = [m[@"name"] isKindOfClass:[NSString class]] ? [m[@"name"] lowercaseString] : @"";
+            NSString *uid = [m[@"uid"] isKindOfClass:[NSString class]] ? [m[@"uid"] lowercaseString] : @"";
+            if ([name containsString:kw] || [uid containsString:kw]) {
+                [arr addObject:m];
+            }
+        }
+        self.filteredMembers = arr;
+    }
+    [self.tableView reloadData];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return (NSInteger)self.filteredMembers.count;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    static NSString *cellId = @"enpuRtcGroupMemberCell";
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:cellId];
+    if (!cell) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:cellId];
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    }
+    NSDictionary *m = self.filteredMembers[(NSUInteger)indexPath.row];
+    NSString *u = [m[@"uid"] isKindOfClass:[NSString class]] ? m[@"uid"] : @"";
+    NSString *name = [m[@"name"] isKindOfClass:[NSString class]] ? m[@"name"] : u;
+    BOOL online = [m[@"online"] boolValue];
+    BOOL inRoom = [m[@"inRoom"] boolValue];
+    cell.textLabel.text = name;
+    cell.detailTextLabel.text = inRoom ? @"已在通话中" : (online ? @"● 在线" : @"离线");
+    cell.detailTextLabel.textColor = online ? enpuRtcColorHex(0x16A34A, 1.0) : enpuRtcColorHex(0x64748B, 1.0);
+    cell.accessoryType = (inRoom || [self.selectedUids containsObject:u])
+        ? UITableViewCellAccessoryCheckmark
+        : UITableViewCellAccessoryNone;
+    cell.tintColor = enpuRtcColorHex(0x4A90E2, 1.0);
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    NSDictionary *m = self.filteredMembers[(NSUInteger)indexPath.row];
+    if ([m[@"inRoom"] boolValue]) return;
+    NSString *u = [m[@"uid"] isKindOfClass:[NSString class]] ? m[@"uid"] : @"";
+    if (u.length == 0) return;
+    if ([self.selectedUids containsObject:u]) {
+        [self.selectedUids removeObject:u];
+    } else if (self.selectedUids.count < 24) {
+        [self.selectedUids addObject:u];
+    }
+    [tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
+    [self refreshConfirmTitle];
+}
+
+@end
+
+@interface EnpuRtcGroupCallVC : UIViewController <WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate>
+
+@property (nonatomic, copy) NSString *roomId;
+@property (nonatomic, copy) NSString *channelId;
+@property (nonatomic, copy) NSString *groupName;
+@property (nonatomic, copy) NSString *callerName;
+@property (nonatomic, assign) BOOL isVideo;
+@property (nonatomic, assign) BOOL isIncoming;
+@property (nonatomic, assign) NSInteger participantCount;
+@property (nonatomic, assign) BOOL inRoomMode;
+
+@property (nonatomic, strong, nullable) UIView *ringingLayer;
+@property (nonatomic, strong, nullable) WKWebView *webView;
+@property (nonatomic, copy, nullable) void (^onReject)(NSString *roomId);
+@property (nonatomic, copy, nullable) void (^onAccept)(EnpuRtcGroupCallVC *vc);
+@property (nonatomic, copy, nullable) void (^onLeft)(NSString *roomId);
+
+- (instancetype)initWithRoomId:(NSString *)roomId
+                     channelId:(NSString *)channelId
+                     groupName:(NSString *)groupName
+                    callerName:(NSString *)callerName
+                       isVideo:(BOOL)isVideo
+                    isIncoming:(BOOL)isIncoming
+              participantCount:(NSInteger)participantCount;
+- (void)enterWebRtcRoomWithUrl:(NSString *)urlStr;
+- (void)dismissIfRingingForRoomId:(NSString *)targetRoomId;
+
+@end
+
+@implementation EnpuRtcGroupCallVC
+
+- (instancetype)initWithRoomId:(NSString *)roomId
+                     channelId:(NSString *)channelId
+                     groupName:(NSString *)groupName
+                    callerName:(NSString *)callerName
+                       isVideo:(BOOL)isVideo
+                    isIncoming:(BOOL)isIncoming
+              participantCount:(NSInteger)participantCount {
+    self = [super init];
+    if (self) {
+        _roomId = [roomId copy];
+        _channelId = [channelId copy];
+        _groupName = [groupName copy];
+        _callerName = [callerName copy];
+        _isVideo = isVideo;
+        _isIncoming = isIncoming;
+        _participantCount = MAX(1, participantCount);
+    }
+    return self;
+}
+
+- (UIStatusBarStyle)preferredStatusBarStyle {
+    return UIStatusBarStyleLightContent;
+}
+
+- (void)dealloc {
+    if (_webView) {
+        [_webView.configuration.userContentController removeScriptMessageHandlerForName:kEnpuRtcGroupScriptHandlerName];
+        _webView.UIDelegate = nil;
+        _webView.navigationDelegate = nil;
+    }
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = enpuRtcColorHex(0x0D1520, 1.0);
+    [UIApplication sharedApplication].idleTimerDisabled = YES;
+
+    if (self.isIncoming) {
+        [self buildRingingOverlay];
+    }
+}
+
+- (void)buildRingingOverlay {
+    UIView *layer = [[UIView alloc] initWithFrame:self.view.bounds];
+    layer.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    layer.backgroundColor = enpuRtcColorHex(0x111D2E, 1.0);
+    [self.view addSubview:layer];
+    self.ringingLayer = layer;
+
+    UILabel *badge = [[UILabel alloc] init];
+    badge.text = self.isVideo ? @"恩普群视频通话邀请" : @"恩普群语音通话邀请";
+    badge.textColor = enpuRtcColorHex(0x93C5FD, 1.0);
+    badge.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightMedium];
+    badge.textAlignment = NSTextAlignmentCenter;
+    badge.backgroundColor = enpuRtcColorHex(0x223855, 1.0);
+    badge.layer.cornerRadius = 15.0;
+    badge.layer.masksToBounds = YES;
+    badge.tag = 2201;
+    [layer addSubview:badge];
+
+    UILabel *avatar = [[UILabel alloc] init];
+    avatar.text = self.groupName.length > 0 ? [self.groupName substringToIndex:1] : @"群";
+    avatar.textColor = [UIColor whiteColor];
+    avatar.font = [UIFont systemFontOfSize:36.0 weight:UIFontWeightBold];
+    avatar.textAlignment = NSTextAlignmentCenter;
+    avatar.backgroundColor = enpuRtcColorHex(0x4A90E2, 1.0);
+    avatar.layer.cornerRadius = 48.0;
+    avatar.layer.masksToBounds = YES;
+    avatar.tag = 2202;
+    [layer addSubview:avatar];
+
+    UILabel *titleLbl = [[UILabel alloc] init];
+    titleLbl.text = self.groupName ?: @"群聊通话";
+    titleLbl.textColor = [UIColor whiteColor];
+    titleLbl.font = [UIFont systemFontOfSize:22.0 weight:UIFontWeightSemibold];
+    titleLbl.textAlignment = NSTextAlignmentCenter;
+    titleLbl.tag = 2203;
+    [layer addSubview:titleLbl];
+
+    UILabel *subLbl = [[UILabel alloc] init];
+    subLbl.text = [NSString stringWithFormat:@"%@ 邀请您加入群%@通话（当前 %ld 人）",
+                   self.callerName.length > 0 ? self.callerName : @"同事",
+                   self.isVideo ? @"视频" : @"语音",
+                   (long)self.participantCount];
+    subLbl.textColor = enpuRtcColorHex(0xCBD5E1, 1.0);
+    subLbl.font = [UIFont systemFontOfSize:14.0];
+    subLbl.textAlignment = NSTextAlignmentCenter;
+    subLbl.numberOfLines = 2;
+    subLbl.tag = 2204;
+    [layer addSubview:subLbl];
+
+    UIButton *rejectBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [rejectBtn setTitle:@"拒绝" forState:UIControlStateNormal];
+    [rejectBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    rejectBtn.titleLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
+    rejectBtn.backgroundColor = enpuRtcColorHex(0xEF4444, 1.0);
+    rejectBtn.layer.cornerRadius = 34.0;
+    rejectBtn.tag = 2205;
+    [rejectBtn addTarget:self action:@selector(handleRejectTap) forControlEvents:UIControlEventTouchUpInside];
+    [layer addSubview:rejectBtn];
+
+    UIButton *acceptBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [acceptBtn setTitle:@"接听" forState:UIControlStateNormal];
+    [acceptBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    acceptBtn.titleLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
+    acceptBtn.backgroundColor = enpuRtcColorHex(0x22C55E, 1.0);
+    acceptBtn.layer.cornerRadius = 34.0;
+    acceptBtn.tag = 2206;
+    [acceptBtn addTarget:self action:@selector(handleAcceptTap) forControlEvents:UIControlEventTouchUpInside];
+    [layer addSubview:acceptBtn];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGFloat w = self.view.bounds.size.width;
+    CGFloat h = self.view.bounds.size.height;
+    UIEdgeInsets safe = self.view.safeAreaInsets;
+
+    if (self.ringingLayer) {
+        self.ringingLayer.frame = self.view.bounds;
+        [self.ringingLayer viewWithTag:2201].frame = CGRectMake((w - 170.0) * 0.5, safe.top + 38.0, 170.0, 30.0);
+        [self.ringingLayer viewWithTag:2202].frame = CGRectMake((w - 96.0) * 0.5, safe.top + 116.0, 96.0, 96.0);
+        [self.ringingLayer viewWithTag:2203].frame = CGRectMake(24.0, safe.top + 232.0, w - 48.0, 30.0);
+        [self.ringingLayer viewWithTag:2204].frame = CGRectMake(24.0, safe.top + 270.0, w - 48.0, 44.0);
+        CGFloat btnY = h - safe.bottom - 124.0;
+        [self.ringingLayer viewWithTag:2205].frame = CGRectMake(w * 0.5 - 108.0, btnY, 68.0, 68.0);
+        [self.ringingLayer viewWithTag:2206].frame = CGRectMake(w * 0.5 + 40.0, btnY, 68.0, 68.0);
+    }
+    if (self.webView) {
+        self.webView.frame = self.view.bounds;
+    }
+}
+
+- (void)handleRejectTap {
+    void (^cb)(NSString *) = self.onReject;
+    NSString *rid = self.roomId;
+    [UIApplication sharedApplication].idleTimerDisabled = NO;
+    [self dismissViewControllerAnimated:YES completion:^{
+        if (cb) cb(rid);
+    }];
+}
+
+- (void)handleAcceptTap {
+    if (self.onAccept) {
+        self.onAccept(self);
+    }
+}
+
+- (void)dismissIfRingingForRoomId:(NSString *)targetRoomId {
+    if (self.inRoomMode) return;
+    if (targetRoomId.length > 0 && ![targetRoomId isEqualToString:self.roomId]) return;
+    [UIApplication sharedApplication].idleTimerDisabled = NO;
+    if (self.presentingViewController) {
+        [self dismissViewControllerAnimated:YES completion:nil];
+    }
+}
+
+- (void)enterWebRtcRoomWithUrl:(NSString *)urlStr {
+    if (self.inRoomMode) return;
+    self.inRoomMode = YES;
+    [self.ringingLayer removeFromSuperview];
+    self.ringingLayer = nil;
+
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    [session setCategory:AVAudioSessionCategoryPlayAndRecord
+             withOptions:(AVAudioSessionCategoryOptionAllowBluetooth |
+                          AVAudioSessionCategoryOptionAllowBluetoothA2DP |
+                          AVAudioSessionCategoryOptionDefaultToSpeaker)
+                   error:nil];
+    [session setMode:AVAudioSessionModeVideoChat error:nil];
+    [session setActive:YES error:nil];
+
+    WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
+    cfg.allowsInlineMediaPlayback = YES;
+    cfg.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
+    WKUserContentController *ucc = [[WKUserContentController alloc] init];
+    [ucc addScriptMessageHandler:[[EnpuRtcGroupWeakScriptProxy alloc] initWithTarget:self]
+                            name:kEnpuRtcGroupScriptHandlerName];
+    cfg.userContentController = ucc;
+
+    WKWebView *wv = [[WKWebView alloc] initWithFrame:self.view.bounds configuration:cfg];
+    wv.UIDelegate = self;
+    wv.navigationDelegate = self;
+    wv.backgroundColor = enpuRtcColorHex(0x0D1520, 1.0);
+    wv.opaque = NO;
+    self.webView = wv;
+    [self.view addSubview:wv];
+
+    NSURL *url = [NSURL URLWithString:urlStr];
+    if (url) {
+        [wv loadRequest:[NSURLRequest requestWithURL:url]];
+    }
+}
+
+#if defined(__IPHONE_15_0) && __IPHONE_OS_VERSION_MAX_ALLOWED >= 150000
+- (void)webView:(WKWebView *)webView
+requestMediaCapturePermissionForOrigin:(WKSecurityOrigin *)origin
+initiatedByFrame:(WKFrameInfo *)frame
+           type:(WKMediaCaptureType)type
+decisionHandler:(void (^)(WKPermissionDecision decision))decisionHandler API_AVAILABLE(ios(15.0)) {
+    decisionHandler(WKPermissionDecisionGrant);
+}
+#endif
+
+- (void)userContentController:(WKUserContentController *)userContentController
+      didReceiveScriptMessage:(WKScriptMessage *)message {
+    if (![message.name isEqualToString:kEnpuRtcGroupScriptHandlerName]) return;
+    NSDictionary *body = [message.body isKindOfClass:[NSDictionary class]] ? (NSDictionary *)message.body : nil;
+    if (!body) return;
+    NSString *type = [body[@"type"] isKindOfClass:[NSString class]] ? body[@"type"] : @"";
+    if ([type isEqualToString:@"ENPU_RTC_SPEAKER"]) {
+        BOOL on = [body[@"on"] boolValue];
+        AVAudioSessionPortOverride port = on ? AVAudioSessionPortOverrideSpeaker : AVAudioSessionPortOverrideNone;
+        [[AVAudioSession sharedInstance] overrideOutputAudioPort:port error:nil];
+    } else if ([type isEqualToString:@"ENPU_RTC_LEFT"]) {
+        [self cleanupAndDismiss];
+    }
+}
+
+- (void)cleanupAndDismiss {
+    [UIApplication sharedApplication].idleTimerDisabled = NO;
+    [[AVAudioSession sharedInstance] setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
+    void (^cb)(NSString *) = self.onLeft;
+    NSString *rid = self.roomId;
+    if (self.presentingViewController) {
+        [self dismissViewControllerAnimated:YES completion:^{
+            if (cb) cb(rid);
+        }];
+    } else if (cb) {
+        cb(rid);
+    }
+}
+
+@end
+
 #pragma mark - EnpuRtcManager 实现
 
 @interface EnpuRtcManager () <NSURLSessionWebSocketDelegate,
@@ -660,6 +1183,14 @@ static void enpuRtcShowToast(NSString *text) {
 @property (nonatomic, strong, nullable) NSTimer *ringtoneTimer;
 @property (nonatomic, strong, nullable) EnpuCallViewController *callVC;
 
+// 多人群通话状态与界面
+@property (nonatomic, copy) NSString *activeGroupRoomId;
+@property (nonatomic, copy) NSString *activeGroupChannelId;
+@property (nonatomic, strong, nullable) EnpuRtcGroupCallVC *groupCallVC;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSDictionary *> *activeGroupRoomsByChannel;
+@property (nonatomic, strong, nullable) UIButton *groupBannerButton;
+@property (nonatomic, copy) NSString *groupBannerChannelId;
+
 // WebRTC 核心对象
 @property (nonatomic, strong, nullable) RTC_OBJC_TYPE(RTCPeerConnectionFactory) *peerFactory;
 @property (nonatomic, strong, nullable) RTC_OBJC_TYPE(RTCPeerConnection) *peerConnection;
@@ -700,8 +1231,16 @@ static void enpuRtcShowToast(NSString *text) {
         _reconnectDelay = 2.0;
         _usingFrontCamera = YES;
         _pendingCandidates = [NSMutableArray array];
+        _activeGroupRoomId = @"";
+        _activeGroupChannelId = @"";
+        _activeGroupRoomsByChannel = [NSMutableDictionary dictionary];
+        _groupBannerChannelId = @"";
     }
     return self;
+}
+
+- (BOOL)isInGroupRoom {
+    return self.activeGroupRoomId.length > 0 || self.groupCallVC != nil;
 }
 
 - (void)start {
@@ -725,9 +1264,14 @@ static void enpuRtcShowToast(NSString *text) {
     [self ensureConnected];
     self.watchTimer = [NSTimer scheduledTimerWithTimeInterval:3.0
                                                        target:self
-                                                     selector:@selector(ensureConnected)
+                                                     selector:@selector(handleWatchTick)
                                                      userInfo:nil
                                                       repeats:YES];
+}
+
+- (void)handleWatchTick {
+    [self ensureConnected];
+    [self syncTopGroupConversationBanner];
 }
 
 #pragma mark - 注册单聊「语音通话」「视频通话」入口
@@ -735,33 +1279,35 @@ static void enpuRtcShowToast(NSString *text) {
 - (void)registerConversationEntries {
     __weak typeof(self) weakSelf = self;
 
-    // 1. 注册到单聊「+」更多面板（WKPOINT_CATEGORY_PANELMORE_ITEMS）
+    // 1. 注册到单聊与群聊「+」更多面板（WKPOINT_CATEGORY_PANELMORE_ITEMS）
     [[WKApp shared] setMethod:@"panelmore.enpu.voicecall" handler:^id _Nullable(id _Nonnull param) {
         id<WKConversationContext> ctx = [param isKindOfClass:[NSDictionary class]] ? param[@"context"] : nil;
-        if (!ctx || ctx.channel.channelType != WK_PERSON) {
+        if (!ctx || (ctx.channel.channelType != WK_PERSON && ctx.channel.channelType != WK_GROUP)) {
             return nil;
         }
+        BOOL isGroup = (ctx.channel.channelType == WK_GROUP);
         UIImage *icon = enpuRtcRenderPanelIcon(@"phone.fill", 48.0, 12.0, 22.0);
-        return [WKMoreItemModel initWithImage:icon title:@"语音通话" onClick:^(id<WKConversationContext> _Nonnull conversationContext) {
+        return [WKMoreItemModel initWithImage:icon title:(isGroup ? @"群语音" : @"语音通话") onClick:^(id<WKConversationContext> _Nonnull conversationContext) {
             [weakSelf startCallWithContext:conversationContext isVideo:NO];
         }];
     } category:WKPOINT_CATEGORY_PANELMORE_ITEMS sort:8900];
 
     [[WKApp shared] setMethod:@"panelmore.enpu.videocall" handler:^id _Nullable(id _Nonnull param) {
         id<WKConversationContext> ctx = [param isKindOfClass:[NSDictionary class]] ? param[@"context"] : nil;
-        if (!ctx || ctx.channel.channelType != WK_PERSON) {
+        if (!ctx || (ctx.channel.channelType != WK_PERSON && ctx.channel.channelType != WK_GROUP)) {
             return nil;
         }
+        BOOL isGroup = (ctx.channel.channelType == WK_GROUP);
         UIImage *icon = enpuRtcRenderPanelIcon(@"video.fill", 48.0, 12.0, 22.0);
-        return [WKMoreItemModel initWithImage:icon title:@"视频通话" onClick:^(id<WKConversationContext> _Nonnull conversationContext) {
+        return [WKMoreItemModel initWithImage:icon title:(isGroup ? @"群视频" : @"视频通话") onClick:^(id<WKConversationContext> _Nonnull conversationContext) {
             [weakSelf startCallWithContext:conversationContext isVideo:YES];
         }];
     } category:WKPOINT_CATEGORY_PANELMORE_ITEMS sort:8890];
 
-    // 2. 同步注册到 TangSengDaoDaoiOS 输入栏功能组（WKPOINT_CATEGORY_PANELFUNCITEM），确保在单聊底部工具栏与更多菜单均可见
+    // 2. 同步注册到 TangSengDaoDaoiOS 输入栏功能组（WKPOINT_CATEGORY_PANELFUNCITEM），单聊与群聊均可见
     [[WKApp shared] setMethod:@"panelfunc.enpu.voicecall" handler:^id _Nullable(id _Nonnull param) {
         id<WKConversationContext> ctx = [param isKindOfClass:[NSDictionary class]] ? param[@"context"] : nil;
-        if (!ctx || ctx.channel.channelType != WK_PERSON) {
+        if (!ctx || (ctx.channel.channelType != WK_PERSON && ctx.channel.channelType != WK_GROUP)) {
             return nil;
         }
         return [[EnpuRtcFuncItem alloc] initWithVideo:NO sort:5100];
@@ -769,7 +1315,7 @@ static void enpuRtcShowToast(NSString *text) {
 
     [[WKApp shared] setMethod:@"panelfunc.enpu.videocall" handler:^id _Nullable(id _Nonnull param) {
         id<WKConversationContext> ctx = [param isKindOfClass:[NSDictionary class]] ? param[@"context"] : nil;
-        if (!ctx || ctx.channel.channelType != WK_PERSON) {
+        if (!ctx || (ctx.channel.channelType != WK_PERSON && ctx.channel.channelType != WK_GROUP)) {
             return nil;
         }
         return [[EnpuRtcFuncItem alloc] initWithVideo:YES sort:5200];
@@ -1093,13 +1639,23 @@ didCompleteWithError:(nullable NSError *)error {
 - (void)startCallWithContext:(id<WKConversationContext>)context isVideo:(BOOL)isVideo {
     dispatch_async(dispatch_get_main_queue(), ^{
         [self ensureConnected];
-        if (self.callState != EnpuRtcCallStateIdle) {
+        if (self.callState != EnpuRtcCallStateIdle || self.isInGroupRoom) {
             enpuRtcShowToast(@"当前正在通话中");
             return;
         }
         WKChannel *channel = context.channel;
-        if (!channel || channel.channelType != WK_PERSON || channel.channelId.length == 0) {
-            enpuRtcShowToast(@"当前仅支持单聊语音/视频通话");
+        if (!channel || channel.channelId.length == 0) {
+            return;
+        }
+        if (channel.channelType == WK_GROUP) {
+            if ([context respondsToSelector:@selector(endEditing)]) {
+                [context endEditing];
+            }
+            [self startGroupCallWithChannel:channel isVideo:isVideo];
+            return;
+        }
+        if (channel.channelType != WK_PERSON) {
+            enpuRtcShowToast(@"当前会话暂不支持音视频通话");
             return;
         }
         NSString *myUid = [WKApp shared].loginInfo.uid ?: @"";
@@ -1598,9 +2154,81 @@ didCompleteWithError:(nullable NSError *)error {
         return;
     }
 
+    // 多人群通话房间信令处理
+    if ([type isEqualToString:@"room.invite"]) {
+        NSString *roomId = [msg[@"roomId"] isKindOfClass:[NSString class]] ? msg[@"roomId"] : @"";
+        NSString *channelId = [msg[@"channelId"] isKindOfClass:[NSString class]] ? msg[@"channelId"] : @"";
+        if (roomId.length == 0 || self.callState != EnpuRtcCallStateIdle || self.isInGroupRoom) {
+            return;
+        }
+        BOOL isVideo = [msg[@"callType"] isKindOfClass:[NSString class]] && [msg[@"callType"] isEqualToString:@"video"];
+        NSString *groupName = [msg[@"groupName"] isKindOfClass:[NSString class]] && [msg[@"groupName"] length] > 0
+            ? msg[@"groupName"] : @"群聊通话";
+        NSString *fromName = [msg[@"fromName"] isKindOfClass:[NSString class]] && [msg[@"fromName"] length] > 0
+            ? msg[@"fromName"] : @"同事";
+        NSInteger pCount = [msg[@"participantCount"] respondsToSelector:@selector(integerValue)]
+            ? [msg[@"participantCount"] integerValue] : 1;
+        if (channelId.length > 0) {
+            self.activeGroupRoomsByChannel[channelId] = @{
+                @"roomId": roomId,
+                @"channelId": channelId,
+                @"groupName": groupName,
+                @"callType": isVideo ? @"video" : @"audio",
+                @"participantCount": @(pCount),
+            };
+        }
+        [self presentGroupIncomingRoomId:roomId
+                               channelId:channelId
+                               groupName:groupName
+                              callerName:fromName
+                                 isVideo:isVideo
+                        participantCount:pCount];
+        return;
+    }
+
+    if ([type isEqualToString:@"room.handled"] || [type isEqualToString:@"room.cancel"] || [type isEqualToString:@"room.timeout"]) {
+        NSString *roomId = [msg[@"roomId"] isKindOfClass:[NSString class]] ? msg[@"roomId"] : @"";
+        if (self.groupCallVC && !self.groupCallVC.inRoomMode) {
+            [self stopRingtone];
+            [self.groupCallVC dismissIfRingingForRoomId:roomId];
+            self.groupCallVC = nil;
+        }
+        return;
+    }
+
+    if ([type isEqualToString:@"room.state"]) {
+        NSString *channelId = [msg[@"channelId"] isKindOfClass:[NSString class]] ? msg[@"channelId"] : @"";
+        BOOL active = [msg[@"active"] boolValue];
+        NSDictionary *roomDict = [msg[@"room"] isKindOfClass:[NSDictionary class]] ? msg[@"room"] : nil;
+        if (channelId.length > 0) {
+            if (active && roomDict) {
+                self.activeGroupRoomsByChannel[channelId] = roomDict;
+            } else {
+                [self.activeGroupRoomsByChannel removeObjectForKey:channelId];
+            }
+            [self syncTopGroupConversationBanner];
+        }
+        return;
+    }
+
+    if ([type isEqualToString:@"room.ended"]) {
+        NSString *roomId = [msg[@"roomId"] isKindOfClass:[NSString class]] ? msg[@"roomId"] : @"";
+        NSString *channelId = [msg[@"channelId"] isKindOfClass:[NSString class]] ? msg[@"channelId"] : @"";
+        if (self.groupCallVC && !self.groupCallVC.inRoomMode) {
+            [self stopRingtone];
+            [self.groupCallVC dismissIfRingingForRoomId:roomId];
+            self.groupCallVC = nil;
+        }
+        if (channelId.length > 0) {
+            [self.activeGroupRoomsByChannel removeObjectForKey:channelId];
+            [self syncTopGroupConversationBanner];
+        }
+        return;
+    }
+
     if ([type isEqualToString:@"call.invite"]) {
         NSString *fromUid = [msg[@"from"] isKindOfClass:[NSString class]] ? msg[@"from"] : @"";
-        if (self.callState != EnpuRtcCallStateIdle) {
+        if (self.callState != EnpuRtcCallStateIdle || self.isInGroupRoom) {
             if (callId.length > 0 && fromUid.length > 0) {
                 [self sendSignal:@{
                     @"type": @"call.reject",
@@ -2191,6 +2819,413 @@ didStartReceivingOnTransceiver:(RTC_OBJC_TYPE(RTCRtpTransceiver) *)transceiver {
     } else if (toastText.length > 0) {
         enpuRtcShowToast(toastText);
     }
+}
+
+#pragma mark - 多人群通话流程（选人、发起、来电振铃、WKWebView 会议室与群顶状态条）
+
+- (NSString *)enpuRtcGroupMyDisplayName {
+    NSString *uid = [WKApp shared].loginInfo.uid ?: @"";
+    NSString *name = [WKApp shared].loginInfo.extra[@"name"];
+    if ([name isKindOfClass:[NSString class]] && name.length > 0) {
+        return name;
+    }
+    return uid.length > 0 ? uid : @"同事";
+}
+
+- (NSString *)enpuRtcGroupRoomUrlWithRoomId:(NSString *)roomId
+                                  channelId:(NSString *)channelId
+                                    isVideo:(BOOL)isVideo {
+    NSString *origin = [self apiOrigin];
+    NSString *uid = [WKApp shared].loginInfo.uid ?: @"";
+    NSString *token = [WKApp shared].loginInfo.token ?: @"";
+    NSString *name = [self enpuRtcGroupMyDisplayName];
+    return [NSString stringWithFormat:@"%@/rtc-web/?room_id=%@&channel_id=%@&call_type=%@&uid=%@&token=%@&name=%@&api=%@&platform=ios&embedded=1",
+            origin,
+            enpuRtcQueryEncode(roomId),
+            enpuRtcQueryEncode(channelId),
+            isVideo ? @"video" : @"audio",
+            enpuRtcQueryEncode(uid),
+            enpuRtcQueryEncode(token),
+            enpuRtcQueryEncode(name),
+            enpuRtcQueryEncode(origin)];
+}
+
+- (void)startGroupCallWithChannel:(WKChannel *)channel isVideo:(BOOL)isVideo {
+    NSString *groupNo = channel.channelId ?: @"";
+    NSString *origin = [self apiOrigin];
+    NSString *uid = [WKApp shared].loginInfo.uid ?: @"";
+    NSString *token = [WKApp shared].loginInfo.token ?: @"";
+    if (groupNo.length == 0 || origin.length == 0 || uid.length == 0 || token.length == 0) {
+        return;
+    }
+
+    WKChannelInfo *info = [[WKSDK shared].channelManager getChannelInfo:channel];
+    NSString *groupName = info.displayName.length > 0 ? info.displayName : (info.name.length > 0 ? info.name : @"群聊通话");
+
+    NSString *activeUrlStr = [NSString stringWithFormat:@"%@/v1/rtc/rooms/active?channel_id=%@&uid=%@",
+                              origin, enpuRtcQueryEncode(groupNo), enpuRtcQueryEncode(uid)];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:activeUrlStr]];
+    [req setValue:token forHTTPHeaderField:@"token"];
+    [req setValue:uid forHTTPHeaderField:@"X-RTC-UID"];
+
+    __weak typeof(self) weakSelf = self;
+    [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error) {
+        NSDictionary *activeRoom = nil;
+        if (!error && data) {
+            id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            if ([obj isKindOfClass:[NSDictionary class]] && [obj[@"hasActive"] boolValue]) {
+                NSDictionary *r = obj[@"room"];
+                if ([r isKindOfClass:[NSDictionary class]] && [r[@"roomId"] isKindOfClass:[NSString class]]) {
+                    activeRoom = r;
+                }
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            if (activeRoom) {
+                NSString *rid = activeRoom[@"roomId"];
+                BOOL rVideo = [activeRoom[@"callType"] isKindOfClass:[NSString class]] && [activeRoom[@"callType"] isEqualToString:@"video"];
+                NSInteger pCount = [activeRoom[@"participantCount"] integerValue];
+                [strongSelf openGroupRoomDirectlyWithRoomId:rid
+                                                  channelId:groupNo
+                                                  groupName:groupName
+                                                    isVideo:rVideo
+                                           participantCount:pCount];
+            } else {
+                [strongSelf fetchMembersAndPresentGroupPickerForGroupNo:groupNo groupName:groupName isVideo:isVideo];
+            }
+        });
+    }] resume];
+}
+
+- (void)fetchMembersAndPresentGroupPickerForGroupNo:(NSString *)groupNo
+                                          groupName:(NSString *)groupName
+                                            isVideo:(BOOL)isVideo {
+    NSString *origin = [self apiOrigin];
+    NSString *uid = [WKApp shared].loginInfo.uid ?: @"";
+    NSString *token = [WKApp shared].loginInfo.token ?: @"";
+    NSString *urlStr = [NSString stringWithFormat:@"%@/v1/rtc/groups/%@/members?uid=%@",
+                        origin, enpuRtcQueryEncode(groupNo), enpuRtcQueryEncode(uid)];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlStr]];
+    [req setValue:token forHTTPHeaderField:@"token"];
+    [req setValue:uid forHTTPHeaderField:@"X-RTC-UID"];
+
+    __weak typeof(self) weakSelf = self;
+    [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error) {
+        NSMutableArray<NSDictionary *> *members = [NSMutableArray array];
+        if (!error && data) {
+            id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            if ([obj isKindOfClass:[NSDictionary class]] && [obj[@"members"] isKindOfClass:[NSArray class]]) {
+                for (id item in (NSArray *)obj[@"members"]) {
+                    if ([item isKindOfClass:[NSDictionary class]]) {
+                        NSString *mUid = [item[@"uid"] isKindOfClass:[NSString class]] ? item[@"uid"] : @"";
+                        if (mUid.length > 0 && ![mUid isEqualToString:uid]) {
+                            [members addObject:(NSDictionary *)item];
+                        }
+                    }
+                }
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            UIViewController *topVC = enpuRtcTopViewController();
+            if (!topVC) return;
+            EnpuRtcGroupMemberPickerVC *picker = [[EnpuRtcGroupMemberPickerVC alloc] initWithGroupNo:groupNo
+                                                                                           groupName:groupName
+                                                                                             isVideo:isVideo
+                                                                                             members:members];
+            picker.modalPresentationStyle = UIModalPresentationFullScreen;
+            picker.onConfirm = ^(NSArray<NSString *> *selectedUids) {
+                [strongSelf createGroupRoomForGroupNo:groupNo groupName:groupName isVideo:isVideo inviteUids:selectedUids];
+            };
+            [topVC presentViewController:picker animated:YES completion:nil];
+        });
+    }] resume];
+}
+
+- (void)createGroupRoomForGroupNo:(NSString *)groupNo
+                        groupName:(NSString *)groupName
+                          isVideo:(BOOL)isVideo
+                       inviteUids:(NSArray<NSString *> *)inviteUids {
+    NSString *origin = [self apiOrigin];
+    NSString *uid = [WKApp shared].loginInfo.uid ?: @"";
+    NSString *token = [WKApp shared].loginInfo.token ?: @"";
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"%@/v1/rtc/rooms", origin]];
+    if (!url) return;
+
+    NSDictionary *payload = @{
+        @"uid": uid,
+        @"channelId": groupNo,
+        @"groupName": groupName,
+        @"callType": isVideo ? @"video" : @"audio",
+        @"callerName": [self enpuRtcGroupMyDisplayName],
+        @"inviteUids": inviteUids ?: @[],
+    };
+    NSData *bodyData = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    req.HTTPMethod = @"POST";
+    req.HTTPBody = bodyData;
+    [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    [req setValue:token forHTTPHeaderField:@"token"];
+    [req setValue:uid forHTTPHeaderField:@"X-RTC-UID"];
+
+    __weak typeof(self) weakSelf = self;
+    [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error) {
+        if (error || !data) {
+            enpuRtcShowToast(@"发起群通话失败，请检查网络");
+            return;
+        }
+        id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if (![obj isKindOfClass:[NSDictionary class]] || ![obj[@"room"] isKindOfClass:[NSDictionary class]]) {
+            NSString *msg = ([obj isKindOfClass:[NSDictionary class]] && [obj[@"msg"] isKindOfClass:[NSString class]])
+                ? obj[@"msg"] : @"发起群通话失败";
+            enpuRtcShowToast(msg);
+            return;
+        }
+        NSDictionary *room = obj[@"room"];
+        NSString *rid = [room[@"roomId"] isKindOfClass:[NSString class]] ? room[@"roomId"] : @"";
+        NSInteger pCount = [room[@"participantCount"] integerValue];
+        if (rid.length == 0) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            strongSelf.activeGroupRoomsByChannel[groupNo] = room;
+            [strongSelf openGroupRoomDirectlyWithRoomId:rid
+                                              channelId:groupNo
+                                              groupName:groupName
+                                                isVideo:isVideo
+                                       participantCount:pCount];
+        });
+    }] resume];
+}
+
+- (void)openGroupRoomDirectlyWithRoomId:(NSString *)roomId
+                              channelId:(NSString *)channelId
+                              groupName:(NSString *)groupName
+                                isVideo:(BOOL)isVideo
+                       participantCount:(NSInteger)participantCount {
+    __weak typeof(self) weakSelf = self;
+    [self requestMediaPermissionsForVideo:isVideo completion:^(BOOL audioGranted, BOOL videoGranted) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        if (!audioGranted) {
+            enpuRtcShowToast(@"未授权麦克风，将以听讲模式加入群通话");
+        }
+        UIViewController *topVC = enpuRtcTopViewController();
+        if (!topVC) return;
+
+        [strongSelf removeGroupBanner];
+        strongSelf.activeGroupRoomId = roomId;
+        strongSelf.activeGroupChannelId = channelId;
+
+        EnpuRtcGroupCallVC *vc = [[EnpuRtcGroupCallVC alloc] initWithRoomId:roomId
+                                                                  channelId:channelId
+                                                                  groupName:groupName
+                                                                 callerName:@""
+                                                                    isVideo:isVideo
+                                                                 isIncoming:NO
+                                                           participantCount:participantCount];
+        vc.modalPresentationStyle = UIModalPresentationFullScreen;
+        vc.onLeft = ^(NSString *leftRoomId) {
+            if ([strongSelf.activeGroupRoomId isEqualToString:leftRoomId]) {
+                strongSelf.activeGroupRoomId = @"";
+                strongSelf.activeGroupChannelId = @"";
+            }
+            strongSelf.groupCallVC = nil;
+            [strongSelf syncTopGroupConversationBanner];
+        };
+        strongSelf.groupCallVC = vc;
+        NSString *roomUrl = [strongSelf enpuRtcGroupRoomUrlWithRoomId:roomId channelId:channelId isVideo:isVideo];
+        [topVC presentViewController:vc animated:YES completion:^{
+            [vc enterWebRtcRoomWithUrl:roomUrl];
+        }];
+    }];
+}
+
+- (void)presentGroupIncomingRoomId:(NSString *)roomId
+                         channelId:(NSString *)channelId
+                         groupName:(NSString *)groupName
+                        callerName:(NSString *)callerName
+                           isVideo:(BOOL)isVideo
+                  participantCount:(NSInteger)participantCount {
+    UIViewController *topVC = enpuRtcTopViewController();
+    if (!topVC) return;
+
+    __weak typeof(self) weakSelf = self;
+    EnpuRtcGroupCallVC *vc = [[EnpuRtcGroupCallVC alloc] initWithRoomId:roomId
+                                                              channelId:channelId
+                                                              groupName:groupName
+                                                             callerName:callerName
+                                                                isVideo:isVideo
+                                                             isIncoming:YES
+                                                       participantCount:participantCount];
+    vc.modalPresentationStyle = UIModalPresentationFullScreen;
+    vc.onReject = ^(NSString *rejectedRoomId) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [strongSelf stopRingtone];
+        strongSelf.groupCallVC = nil;
+        [strongSelf sendGroupRejectForRoomId:rejectedRoomId];
+    };
+    vc.onAccept = ^(EnpuRtcGroupCallVC *callVC) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [strongSelf stopRingtone];
+        [strongSelf requestMediaPermissionsForVideo:isVideo completion:^(BOOL audioGranted, BOOL videoGranted) {
+            strongSelf.activeGroupRoomId = roomId;
+            strongSelf.activeGroupChannelId = channelId;
+            NSString *roomUrl = [strongSelf enpuRtcGroupRoomUrlWithRoomId:roomId channelId:channelId isVideo:isVideo];
+            [callVC enterWebRtcRoomWithUrl:roomUrl];
+        }];
+    };
+    vc.onLeft = ^(NSString *leftRoomId) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        if ([strongSelf.activeGroupRoomId isEqualToString:leftRoomId]) {
+            strongSelf.activeGroupRoomId = @"";
+            strongSelf.activeGroupChannelId = @"";
+        }
+        strongSelf.groupCallVC = nil;
+        [strongSelf syncTopGroupConversationBanner];
+    };
+    self.groupCallVC = vc;
+    [self startRingtoneIncoming:YES];
+    [topVC presentViewController:vc animated:YES completion:nil];
+}
+
+- (void)sendGroupRejectForRoomId:(NSString *)roomId {
+    NSString *origin = [self apiOrigin];
+    NSString *uid = [WKApp shared].loginInfo.uid ?: @"";
+    NSString *token = [WKApp shared].loginInfo.token ?: @"";
+    if (origin.length == 0 || uid.length == 0 || token.length == 0 || roomId.length == 0) return;
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"%@/v1/rtc/rooms/%@/reject", origin, enpuRtcQueryEncode(roomId)]];
+    if (!url) return;
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    req.HTTPMethod = @"POST";
+    req.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"uid": uid, @"reason": @"rejected"} options:0 error:nil];
+    [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    [req setValue:token forHTTPHeaderField:@"token"];
+    [req setValue:uid forHTTPHeaderField:@"X-RTC-UID"];
+    [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(__unused NSData *d, __unused NSURLResponse *r, __unused NSError *e) {}] resume];
+}
+
+- (void)removeGroupBanner {
+    if (self.groupBannerButton) {
+        [self.groupBannerButton removeFromSuperview];
+        self.groupBannerButton = nil;
+    }
+    self.groupBannerChannelId = @"";
+}
+
+- (void)syncTopGroupConversationBanner {
+    if (self.isInGroupRoom || self.callState != EnpuRtcCallStateIdle) {
+        [self removeGroupBanner];
+        return;
+    }
+    UIViewController *topVC = [WKNavigationManager shared].topViewController;
+    if (!topVC || ![NSStringFromClass([topVC class]) isEqualToString:@"WKConversationVC"]) {
+        [self removeGroupBanner];
+        return;
+    }
+    WKChannel *ch = nil;
+    @try {
+        id val = [topVC valueForKey:@"channel"];
+        if ([val isKindOfClass:[WKChannel class]]) {
+            ch = (WKChannel *)val;
+        }
+    } @catch (__unused NSException *ex) {}
+
+    if (!ch || ch.channelType != WK_GROUP || ch.channelId.length == 0) {
+        [self removeGroupBanner];
+        return;
+    }
+
+    NSString *groupNo = ch.channelId;
+    NSDictionary *cached = self.activeGroupRoomsByChannel[groupNo];
+    if (cached && [cached[@"roomId"] isKindOfClass:[NSString class]] && [cached[@"roomId"] length] > 0) {
+        [self showGroupBannerOnViewController:topVC channelId:groupNo roomDict:cached];
+    } else {
+        [self removeGroupBanner];
+    }
+
+    // 异步刷新服务端实时活跃房间状态
+    NSString *origin = [self apiOrigin];
+    NSString *uid = [WKApp shared].loginInfo.uid ?: @"";
+    NSString *token = [WKApp shared].loginInfo.token ?: @"";
+    if (origin.length == 0 || uid.length == 0 || token.length == 0) return;
+
+    NSString *urlStr = [NSString stringWithFormat:@"%@/v1/rtc/rooms/active?channel_id=%@&uid=%@",
+                        origin, enpuRtcQueryEncode(groupNo), enpuRtcQueryEncode(uid)];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlStr]];
+    [req setValue:token forHTTPHeaderField:@"token"];
+    [req setValue:uid forHTTPHeaderField:@"X-RTC-UID"];
+    __weak typeof(self) weakSelf = self;
+    [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error) {
+        if (error || !data) return;
+        id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if (![obj isKindOfClass:[NSDictionary class]]) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            if ([obj[@"hasActive"] boolValue] && [obj[@"room"] isKindOfClass:[NSDictionary class]]) {
+                strongSelf.activeGroupRoomsByChannel[groupNo] = obj[@"room"];
+                UIViewController *curTop = [WKNavigationManager shared].topViewController;
+                if (curTop == topVC) {
+                    [strongSelf showGroupBannerOnViewController:curTop channelId:groupNo roomDict:obj[@"room"]];
+                }
+            } else {
+                [strongSelf.activeGroupRoomsByChannel removeObjectForKey:groupNo];
+                if ([strongSelf.groupBannerChannelId isEqualToString:groupNo]) {
+                    [strongSelf removeGroupBanner];
+                }
+            }
+        });
+    }] resume];
+}
+
+- (void)showGroupBannerOnViewController:(UIViewController *)vc channelId:(NSString *)channelId roomDict:(NSDictionary *)roomDict {
+    [self removeGroupBanner];
+    BOOL isVideo = [roomDict[@"callType"] isKindOfClass:[NSString class]] && [roomDict[@"callType"] isEqualToString:@"video"];
+    NSInteger count = [roomDict[@"participantCount"] integerValue];
+    NSString *title = [NSString stringWithFormat:@"🔊 群%@通话进行中（%ld人） · 点击加入",
+                       isVideo ? @"视频" : @"语音", (long)MAX(1, count)];
+
+    UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [btn setTitle:title forState:UIControlStateNormal];
+    [btn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    btn.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
+    btn.backgroundColor = enpuRtcColorHex(0x4A90E2, 0.96);
+    btn.layer.cornerRadius = 18.0;
+    btn.layer.shadowColor = [UIColor blackColor].CGColor;
+    btn.layer.shadowOpacity = 0.22;
+    btn.layer.shadowRadius = 8.0;
+    btn.layer.shadowOffset = CGSizeMake(0.0, 4.0);
+    CGFloat w = vc.view.bounds.size.width;
+    CGFloat topY = vc.view.safeAreaInsets.top + 54.0;
+    CGFloat pillW = MIN(w - 32.0, 290.0);
+    btn.frame = CGRectMake((w - pillW) * 0.5, topY, pillW, 36.0);
+    [btn addTarget:self action:@selector(handleGroupBannerTap) forControlEvents:UIControlEventTouchUpInside];
+    [vc.view addSubview:btn];
+    self.groupBannerButton = btn;
+    self.groupBannerChannelId = channelId;
+}
+
+- (void)handleGroupBannerTap {
+    if (self.groupBannerChannelId.length == 0) return;
+    NSDictionary *roomDict = self.activeGroupRoomsByChannel[self.groupBannerChannelId];
+    if (!roomDict) return;
+    NSString *rid = [roomDict[@"roomId"] isKindOfClass:[NSString class]] ? roomDict[@"roomId"] : @"";
+    if (rid.length == 0) return;
+    NSString *groupName = [roomDict[@"groupName"] isKindOfClass:[NSString class]] ? roomDict[@"groupName"] : @"群聊通话";
+    BOOL isVideo = [roomDict[@"callType"] isKindOfClass:[NSString class]] && [roomDict[@"callType"] isEqualToString:@"video"];
+    NSInteger count = [roomDict[@"participantCount"] integerValue];
+    [self openGroupRoomDirectlyWithRoomId:rid
+                                channelId:self.groupBannerChannelId
+                                groupName:groupName
+                                  isVideo:isVideo
+                         participantCount:count];
 }
 
 @end

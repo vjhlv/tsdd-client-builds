@@ -15,6 +15,7 @@ echo "=== 1. 系统服务与资源概览 ==="
 if systemctl is-active --quiet caddy; then ok "caddy 服务运行中"; else fail "caddy 服务未运行"; fi
 if systemctl is-active --quiet coturn; then ok "coturn STUN/TURN 服务运行中"; else fail "coturn 服务未运行"; fi
 if systemctl is-active --quiet enpu-rtc; then ok "enpu-rtc 音视频信令服务运行中"; else fail "enpu-rtc 服务未运行"; fi
+if systemctl is-active --quiet enpu-livekit; then ok "enpu-livekit 多人音视频 SFU 服务运行中"; else fail "enpu-livekit 服务未运行"; fi
 if systemctl is-active --quiet enpu-oa; then ok "enpu-oa 组织权限与审批工作流服务运行中"; else fail "enpu-oa 服务未运行"; fi
 free -h | awk 'NR<=3{print "  " $0}'
 df -h / | awk 'NR==2{print "  根分区磁盘: 已用 " $3 " / 共 " $2 " (" $5 ")"}'
@@ -57,6 +58,20 @@ else
   fail "RTC 信令服务异常 -> ${RTC_HEALTH}"
 fi
 
+RTC_WEB_CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8095/rtc-web/ || echo 000)"
+if [[ "${RTC_WEB_CODE}" == "200" ]]; then
+  ok "多人会议室静态页面 /rtc-web/ -> HTTP ${RTC_WEB_CODE}"
+else
+  fail "多人会议室静态页面异常 /rtc-web/ -> HTTP ${RTC_WEB_CODE}"
+fi
+
+LK_CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:7880/ || echo 000)"
+if [[ "${LK_CODE}" == "200" ]]; then
+  ok "LiveKit SFU 健康接口 :7880 -> HTTP ${LK_CODE}"
+else
+  fail "LiveKit SFU 健康接口异常 :7880 -> HTTP ${LK_CODE}"
+fi
+
 if ss -ulnp 2>/dev/null | grep -q ':3478 '; then
   ok "coturn STUN/TURN UDP 3478 监听正常"
 else
@@ -91,6 +106,8 @@ if [[ -f "${ENV_FILE}" ]]; then
     "${TS_EXTERNAL_WEBLOGINURL}/download/" \
     "${TS_EXTERNAL_BASEURL}/v1/health" \
     "${TS_EXTERNAL_BASEURL}/v1/rtc/health" \
+    "${TS_EXTERNAL_BASEURL}/rtc-web/" \
+    "${TS_EXTERNAL_BASEURL}/livekit" \
     "${TS_EXTERNAL_BASEURL}/v1/oa/health" \
     "${TS_MINIO_DOWNLOADURL}/minio/health/live"; do
     code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 "${url}" || echo 000)"

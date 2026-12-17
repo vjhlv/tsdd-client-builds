@@ -1,6 +1,6 @@
 [Unit]
 Description=Enpu IM WebRTC Signaling & Dynamic TURN Credential Service
-After=network-online.target docker.service coturn.service
+After=network-online.target docker.service coturn.service enpu-livekit.service
 Wants=network-online.target
 
 [Service]
@@ -10,7 +10,7 @@ Environment=PYTHONUNBUFFERED=1
 ExecStart=/usr/bin/python3 /opt/tsdd/rtc/enpu_rtc_server.py
 Restart=always
 RestartSec=3
-MemoryMax=128M
+MemoryMax=256M
 
 [Install]
 WantedBy=multi-user.target

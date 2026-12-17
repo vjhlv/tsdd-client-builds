@@ -37,3 +37,4 @@ node_modules/
 server/oa/oa_uploads/
 server/oa/oa_data/
 !server/oa/web_dist/
+!server/rtc/web_dist/

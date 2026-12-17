@@ -1,0 +1,18 @@
+# Managed by enpu-im server/install.sh
+# 恩普内部通信 自建 LiveKit SFU 多人音视频与屏幕共享媒体网关配置
+port: __LIVEKIT_PORT__
+rtc:
+  tcp_port: __LIVEKIT_TCP_PORT__
+  port_range_start: __LIVEKIT_UDP_START__
+  port_range_end: __LIVEKIT_UDP_END__
+  use_external_ip: false
+  node_ip: __EXTERNAL_IP__
+room:
+  auto_create: true
+  empty_timeout: 300
+  departure_timeout: 20
+  max_participants: __RTC_MAX_PARTICIPANTS__
+keys:
+  __LIVEKIT_API_KEY__: __LIVEKIT_API_SECRET__
+logging:
+  level: info

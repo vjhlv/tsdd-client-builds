@@ -249,3 +249,331 @@ body[theme-mode="dark"] .enpu-rtc-toolbar-btn:hover {
   font-size: 12px;
   color: #E2E8F0;
 }
+
+/* ============================================================================
+ * 恩普内部通信 v1.5.0 多人群通话选人弹窗、顶部横幅与可最小化悬浮会议室
+ * ============================================================================ */
+.enpu-group-picker-modal {
+  width: 440px;
+  max-width: 92vw;
+  max-height: 82vh;
+  border-radius: 16px;
+  background: #FFFFFF;
+  color: #1F2937;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.34);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+body[theme-mode="dark"] .enpu-group-picker-modal {
+  background: #17202E;
+  color: #F1F5F9;
+  border: 1px solid #253244;
+}
+
+.enpu-group-picker-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid #DCE6F0;
+}
+
+body[theme-mode="dark"] .enpu-group-picker-header {
+  border-bottom-color: #253244;
+}
+
+.enpu-group-picker-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.enpu-group-picker-sub {
+  font-size: 12px;
+  color: #64748B;
+  margin-top: 2px;
+}
+
+.enpu-group-picker-search-bar {
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid #EFF3F8;
+}
+
+body[theme-mode="dark"] .enpu-group-picker-search-bar {
+  border-bottom-color: #253244;
+}
+
+.enpu-group-picker-input {
+  flex: 1;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid #DCE6F0;
+  background: #F6F9FC;
+  color: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+body[theme-mode="dark"] .enpu-group-picker-input {
+  background: #111824;
+  border-color: #253244;
+}
+
+.enpu-group-picker-input:focus {
+  border-color: #4A90E2;
+}
+
+.enpu-group-picker-all-btn {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid #DCE6F0;
+  background: #F6F9FC;
+  color: #4A90E2;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+body[theme-mode="dark"] .enpu-group-picker-all-btn {
+  background: #1E2C40;
+  border-color: #2C3E57;
+  color: #93C5FD;
+}
+
+.enpu-group-picker-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 12px;
+  min-height: 220px;
+  max-height: 380px;
+}
+
+.enpu-group-member-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.enpu-group-member-item:hover {
+  background: #EFF5FD;
+}
+
+body[theme-mode="dark"] .enpu-group-member-item:hover {
+  background: #1E2C40;
+}
+
+.enpu-group-member-item.selected {
+  background: #E6F0FB;
+}
+
+body[theme-mode="dark"] .enpu-group-member-item.selected {
+  background: rgba(74, 144, 226, 0.24);
+}
+
+.enpu-group-member-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.enpu-group-member-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #5B9FF0, #3B7CC9);
+  color: #FFFFFF;
+  font-size: 14px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.enpu-group-member-name {
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.enpu-group-member-status {
+  font-size: 12px;
+  color: #64748B;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.enpu-group-online-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22C55E;
+  display: inline-block;
+}
+
+.enpu-group-offline-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #94A3B8;
+  display: inline-block;
+}
+
+.enpu-group-picker-footer {
+  padding: 12px 16px;
+  border-top: 1px solid #DCE6F0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+body[theme-mode="dark"] .enpu-group-picker-footer {
+  border-top-color: #253244;
+}
+
+.enpu-group-btn-cancel {
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 8px;
+  border: 1px solid #DCE6F0;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.enpu-group-btn-confirm {
+  height: 36px;
+  padding: 0 18px;
+  border-radius: 8px;
+  border: none;
+  background: #4A90E2;
+  color: #FFFFFF;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.enpu-group-btn-confirm:hover {
+  background: #3B7CC9;
+}
+
+.enpu-group-btn-confirm:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 群聊顶部实时「正在通话中 · 点击加入」横幅 */
+.enpu-group-active-banner {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 99980;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 14px 9px 16px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #4A90E2 0%, #3575C3 100%);
+  color: #FFFFFF;
+  box-shadow: 0 10px 28px rgba(74, 144, 226, 0.38);
+  font-size: 13px;
+  font-weight: 500;
+  max-width: 90vw;
+}
+
+.enpu-group-banner-join {
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: none;
+  background: #FFFFFF;
+  color: #2B6CB0;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.enpu-group-banner-join:hover {
+  background: #EFF6FF;
+}
+
+/* 多人会议室全屏/大窗容器与最小化悬浮胶囊 */
+.enpu-group-room-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 99998;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 14, 24, 0.72);
+  backdrop-filter: blur(8px);
+}
+
+.enpu-group-room-backdrop.minimized {
+  inset: auto 20px 24px auto;
+  width: auto;
+  height: auto;
+  background: transparent;
+  backdrop-filter: none;
+  pointer-events: auto;
+}
+
+.enpu-group-room-shell {
+  width: min(1160px, 95vw);
+  height: min(760px, 92vh);
+  border-radius: 18px;
+  overflow: hidden;
+  background: #0D1520;
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(148, 179, 214, 0.24);
+  position: relative;
+}
+
+.enpu-group-room-backdrop.minimized .enpu-group-room-shell {
+  width: 0;
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+  position: absolute;
+}
+
+.enpu-group-room-iframe {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
+}
+
+.enpu-group-mini-pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #1E3A5F 0%, #4A90E2 100%);
+  color: #FFFFFF;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.42);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+}
+
+.enpu-group-mini-pill:hover {
+  transform: translateY(-1px);
+}

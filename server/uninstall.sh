@@ -23,8 +23,8 @@ if [[ -f "${INSTALL_DIR}/docker-compose.yaml" ]]; then
   (cd "${INSTALL_DIR}" && docker compose down --remove-orphans || true)
 fi
 
-echo "[2/4] 停止并移除 enpu-oa / enpu-rtc 系统服务..."
-for svc in enpu-oa enpu-rtc; do
+echo "[2/4] 停止并移除 enpu-oa / enpu-rtc / enpu-livekit 系统服务..."
+for svc in enpu-oa enpu-rtc enpu-livekit; do
   if systemctl list-unit-files "${svc}.service" >/dev/null 2>&1 || [[ -f "/etc/systemd/system/${svc}.service" ]]; then
     systemctl disable --now "${svc}" 2>/dev/null || true
     rm -f "/etc/systemd/system/${svc}.service"

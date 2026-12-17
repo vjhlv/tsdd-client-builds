@@ -2,18 +2,31 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 from fastapi.testclient import TestClient
+
+REPO_RELEASE_FILE = Path(__file__).resolve().parents[3] / "RELEASE.json"
+
+
+def _load_repo_release() -> dict:
+    return json.loads(REPO_RELEASE_FILE.read_text(encoding="utf-8"))
 
 
 def test_release_seed_and_public_check_update(client: TestClient):
-    # 1. 免登录查询历史发行清单，默认自动从 RELEASE.json 导入 1.0.0 ~ 1.4.0 共 5 个版本
+    meta = _load_repo_release()
+    cur_ver = str(meta["current_version"])
+    cur_code = int(meta["version_code"])
+
+    # 1. 免登录查询历史发行清单，默认自动从 RELEASE.json 导入全部历史版本
     r_list = client.get("/v1/oa/releases")
     assert r_list.status_code == 200
     body = r_list.json()
-    assert body["current"]["version"] == "1.4.0"
-    assert body["current"]["version_code"] == 5
+    assert body["current"]["version"] == cur_ver
+    assert body["current"]["version_code"] == cur_code
     versions = [item["version"] for item in body["items"]]
-    assert "1.4.0" in versions and "1.3.0" in versions and "1.0.0" in versions
+    assert cur_ver in versions and "1.4.0" in versions and "1.0.0" in versions
     assert len(body["packages"]) >= 5
 
     # 2. 旧版本 1.3.0 检查更新 -> has_update=True
@@ -21,8 +34,8 @@ def test_release_seed_and_public_check_update(client: TestClient):
     assert r_old.status_code == 200
     d_old = r_old.json()
     assert d_old["has_update"] is True
-    assert d_old["latest_version"] == "1.4.0"
-    assert d_old["latest_version_code"] == 5
+    assert d_old["latest_version"] == cur_ver
+    assert d_old["latest_version_code"] == cur_code
     assert d_old["is_force"] is False
     assert len(d_old["notes"]) >= 2
     assert "/download/" in d_old["download_url"]
@@ -32,13 +45,17 @@ def test_release_seed_and_public_check_update(client: TestClient):
     assert r_web_old.status_code == 200
     assert r_web_old.json()["has_update"] is True
 
-    # 4. 最新版本 1.4.0 检查更新 -> has_update=False
-    r_cur = client.get("/v1/oa/releases/check?platform=windows&current_version=1.4.0&version_code=5")
+    # 4. 当前最新版本检查更新 -> has_update=False
+    r_cur = client.get(f"/v1/oa/releases/check?platform=windows&current_version={cur_ver}&version_code={cur_code}")
     assert r_cur.status_code == 200
     assert r_cur.json()["has_update"] is False
 
 
 def test_release_publish_rbac_force_update_and_delete_guard(client: TestClient, admin_headers, make_headers):
+    meta = _load_repo_release()
+    cur_ver = str(meta["current_version"])
+    cur_code = int(meta["version_code"])
+
     # 先确保有一个普通员工
     r_emp = client.post(
         "/v1/oa/org/members",
@@ -52,20 +69,20 @@ def test_release_publish_rbac_force_update_and_delete_guard(client: TestClient, 
         "/v1/oa/releases",
         headers=make_headers("u_rel_emp"),
         json={
-            "version": "1.5.0",
+            "version": "9.9.0",
             "title": "越权版本",
             "notes": ["非法发布"],
         },
     )
     assert r_forbid.status_code == 403
 
-    # 2. 超级管理员发布 1.5.0（强制更新 is_force=True）
+    # 2. 超级管理员发布 9.9.0（强制更新 is_force=True）
     r_pub = client.post(
         "/v1/oa/releases",
         headers=admin_headers,
         json={
-            "version": "1.5.0",
-            "version_code": 6,
+            "version": "9.9.0",
+            "version_code": cur_code + 10,
             "title": "安全加固与强制升级版本",
             "hero_tagline": "企业级安全加固与全端体验升级",
             "notes": ["修复关键安全策略", "优化审批中心移动端手势"],
@@ -74,30 +91,30 @@ def test_release_publish_rbac_force_update_and_delete_guard(client: TestClient, 
         },
     )
     assert r_pub.status_code == 200
-    rel_150 = r_pub.json()["release"]
-    assert rel_150["version"] == "1.5.0"
-    assert rel_150["is_force"] is True
-    assert rel_150["is_current"] is True
+    rel_next = r_pub.json()["release"]
+    assert rel_next["version"] == "9.9.0"
+    assert rel_next["is_force"] is True
+    assert rel_next["is_current"] is True
 
-    # 3. 检查更新接口立刻对 1.4.0 返回 has_update=True 且 is_force=True
-    r_chk = client.get("/v1/oa/releases/check?platform=ios&current_version=1.4.0&version_code=5")
+    # 3. 检查更新接口立刻对当前版本返回 has_update=True 且 is_force=True
+    r_chk = client.get(f"/v1/oa/releases/check?platform=ios&current_version={cur_ver}&version_code={cur_code}")
     assert r_chk.status_code == 200
     chk = r_chk.json()
     assert chk["has_update"] is True
-    assert chk["latest_version"] == "1.5.0"
+    assert chk["latest_version"] == "9.9.0"
     assert chk["is_force"] is True
 
     # 4. 当前生效正式版不可删除
-    r_del_cur = client.delete(f"/v1/oa/releases/{rel_150['id']}", headers=admin_headers)
+    r_del_cur = client.delete(f"/v1/oa/releases/{rel_next['id']}", headers=admin_headers)
     assert r_del_cur.status_code == 400
 
     # 5. 修改为非强制更新，并可删除一条历史非当前版本
     r_edit = client.put(
-        f"/v1/oa/releases/{rel_150['id']}",
+        f"/v1/oa/releases/{rel_next['id']}",
         headers=admin_headers,
         json={
-            "version": "1.5.0",
-            "version_code": 6,
+            "version": "9.9.0",
+            "version_code": cur_code + 10,
             "title": "安全加固版本(已解除强更)",
             "notes": ["修复关键安全策略", "支持非强制平滑升级"],
             "is_force": False,
@@ -112,8 +129,8 @@ def test_release_publish_rbac_force_update_and_delete_guard(client: TestClient, 
         "/v1/oa/releases",
         headers=admin_headers,
         json={
-            "version": "1.4.9",
-            "version_code": 5,
+            "version": "9.8.9",
+            "version_code": cur_code + 9,
             "title": "临时预览草稿",
             "notes": ["草稿记录"],
             "is_force": False,
