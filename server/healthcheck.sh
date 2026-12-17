@@ -79,10 +79,11 @@ if [[ -f "${ENV_FILE}" ]]; then
   done
 
   WSS_HTTP="${TS_EXTERNAL_WEBLOGINURL}/ws"
-  ws_code="$(curl --http1.1 -s -o /dev/null -w '%{http_code}' --max-time 8 \
+  ws_code="$(curl --http1.1 -s -o /dev/null -w '%{http_code}' --max-time 4 \
     -H "Connection: Upgrade" -H "Upgrade: websocket" \
     -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" -H "Sec-WebSocket-Version: 13" \
-    "${WSS_HTTP}" || echo 000)"
+    "${WSS_HTTP}" || true)"
+  ws_code="${ws_code:-000}"
   if [[ "${ws_code}" == "101" ]]; then
     ok "WSS 握手成功 (HTTP 101 Switching Protocols) -> ${WSS_HTTP}"
   else
