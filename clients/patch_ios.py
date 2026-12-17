@@ -39,14 +39,14 @@ def patch_xcode_compat():
                         in6_count += 1
                         print(f"[iOS] 已修复私有头文件引用: {f}")
 
-    dep_re = re.compile(r"IPHONEOS_DEPLOYMENT_TARGET\s*=\s*(?:8|9|10|11)\.[0-9]+;")
+    dep_re = re.compile(r"IPHONEOS_DEPLOYMENT_TARGET\s*=\s*(?:8|9|10|11|12)\.[0-9]+(;?)")
     dep_count = 0
     for pattern in ["Pods/**/*.pbxproj", "Pods/**/*.xcconfig", "TangSengDaoDaoiOS.xcodeproj/**/*.pbxproj"]:
         for f in SRC.glob(pattern):
             c = f.read_text(encoding="utf-8", errors="ignore")
-            c2, n = dep_re.subn("IPHONEOS_DEPLOYMENT_TARGET = 12.0;", c)
+            c2, n = dep_re.subn(r"IPHONEOS_DEPLOYMENT_TARGET = 13.0\1", c)
             if n > 0:
-                f.write_text(c2, encoding="utf-8")
+                f.write_text(c2, encoding="utf-8", newline="\n")
                 dep_count += n
 
     tc_count = 0
@@ -71,9 +71,32 @@ def patch_api_and_branding():
     app_delegate.write_text(txt, encoding="utf-8")
 
     plist = SRC / "TangSengDaoDao/Info.plist"
-    ptxt = plist.read_text(encoding="utf-8")
+    ptxt = plist.read_text(encoding="utf-8").replace("\r\n", "\n")
     assert "唐僧叨叨" in ptxt, "Info.plist 中未找到唐僧叨叨"
-    plist.write_text(ptxt.replace("唐僧叨叨", "恩普内部通信"), encoding="utf-8")
+    ptxt = ptxt.replace("唐僧叨叨", "恩普内部通信")
+
+    cam_desc = "“恩普内部通信”需要您的同意，才能访问相机，用于拍照聊天、扫一扫及视频通话"
+    mic_desc = "“恩普内部通信”需要您的同意，才能访问麦克风，用于语音消息、语音通话及视频通话"
+    ptxt, cam_n = re.subn(
+        r"(<key>NSCameraUsageDescription</key>\s*<string>)[^<]*(</string>)",
+        rf"\g<1>{cam_desc}\g<2>",
+        ptxt,
+        count=1,
+    )
+    ptxt, mic_n = re.subn(
+        r"(<key>NSMicrophoneUsageDescription</key>\s*<string>)[^<]*(</string>)",
+        rf"\g<1>{mic_desc}\g<2>",
+        ptxt,
+        count=1,
+    )
+    ptxt, _ = re.subn(
+        r"(<key>NSMicrophoneUsageDescriptionApp</key>\s*<string>)[^<]*(</string>)",
+        rf"\g<1>{mic_desc}\g<2>",
+        ptxt,
+        count=1,
+    )
+    assert cam_n == 1 and mic_n == 1, f"Info.plist 相机/麦克风权限描述更新失败: cam={cam_n}, mic={mic_n}"
+    plist.write_text(ptxt, encoding="utf-8", newline="\n")
 
     cfg = SRC / "Modules/WuKongBase/WuKongBase/Classes/WKAppConfig.m"
     c = cfg.read_text(encoding="utf-8").replace("\r\n", "\n")
@@ -309,8 +332,87 @@ def patch_icons_and_launch():
         Image.new("RGBA", (16, 16), (0, 0, 0, 0)).save(lanch_font, format="PNG")
 
 
+def patch_webrtc_integration():
+    rtc_dir = Path(__file__).resolve().parent / "ios_rtc"
+    dst_dir = SRC / "TangSengDaoDao"
+    for fname in ("EnpuRtcManager.h", "EnpuRtcManager.m"):
+        src_file = rtc_dir / fname
+        assert src_file.exists(), f"未找到 iOS WebRTC 源文件: {src_file}"
+        content = src_file.read_text(encoding="utf-8").replace("\r\n", "\n")
+        (dst_dir / fname).write_text(content, encoding="utf-8", newline="\n")
+
+    # Unity Build 接入 AppDelegate.m（避免修改 .pbxproj UUID）
+    app_delegate = dst_dir / "AppDelegate.m"
+    txt = app_delegate.read_text(encoding="utf-8").replace("\r\n", "\n")
+    if '#import "EnpuRtcManager.h"' not in txt:
+        anchor_import = '#import "AppDelegate.h"'
+        assert anchor_import in txt, 'AppDelegate.m 中未找到 #import "AppDelegate.h"'
+        txt = txt.replace(anchor_import, f'{anchor_import}\n#import "EnpuRtcManager.h"', 1)
+
+    if "[[EnpuRtcManager shared] start];" not in txt:
+        launch_re = re.compile(
+            r"(-\s*\(BOOL\)\s*application:\(UIApplication\s*\*\)\s*application\s+didFinishLaunchingWithOptions:[\s\S]*?)(\n\s*return\s+YES\s*;)"
+        )
+        txt, n_launch = launch_re.subn(r"\1\n    [[EnpuRtcManager shared] start];\2", txt, count=1)
+        assert n_launch == 1, "AppDelegate.m 中未找到 didFinishLaunchingWithOptions 的 return YES;"
+
+    if '#import "EnpuRtcManager.m"' not in txt:
+        txt = txt.rstrip() + '\n\n#import "EnpuRtcManager.m"\n'
+
+    assert '#import "EnpuRtcManager.h"' in txt, "AppDelegate.m 缺少 EnpuRtcManager.h 引入"
+    assert "[[EnpuRtcManager shared] start];" in txt, "AppDelegate.m 缺少 EnpuRtcManager 启动调用"
+    assert '#import "EnpuRtcManager.m"' in txt, "AppDelegate.m 缺少 Unity Build #import EnpuRtcManager.m"
+    app_delegate.write_text(txt, encoding="utf-8", newline="\n")
+
+    # 仅为主 App Target 的 CocoaPods xcconfig 注入 WebRTC 检索路径与链接参数
+    # （避免在 xcodebuild CLI 全局传入 OTHER_LDFLAGS 时因 Pods.xcodeproj 的 SRCROOT=src/Pods 导致 Pod 动态库链接失败）
+    xcconfig_dir = SRC / "Pods/Target Support Files/Pods-TangSengDaoDaoiOSBase-TangSengDaoDaoiOS"
+    xcconfig_patched = 0
+    for cfg_name in (
+        "Pods-TangSengDaoDaoiOSBase-TangSengDaoDaoiOS.release.xcconfig",
+        "Pods-TangSengDaoDaoiOSBase-TangSengDaoDaoiOS.debug.xcconfig",
+    ):
+        cfg_path = xcconfig_dir / cfg_name
+        if not cfg_path.exists():
+            continue
+        c = cfg_path.read_text(encoding="utf-8").replace("\r\n", "\n")
+        if '"${SRCROOT}/Vendor"' not in c:
+            c, n1 = re.subn(
+                r"^(FRAMEWORK_SEARCH_PATHS\s*=.*)$",
+                r'\1 "${SRCROOT}/Vendor"',
+                c,
+                count=1,
+                flags=re.MULTILINE,
+            )
+            assert n1 == 1, f"{cfg_name} 未找到 FRAMEWORK_SEARCH_PATHS"
+        if '"${SRCROOT}/Vendor/WebRTC.framework/Headers"' not in c:
+            c, n2 = re.subn(
+                r"^(HEADER_SEARCH_PATHS\s*=.*)$",
+                r'\1 "${SRCROOT}/Vendor/WebRTC.framework/Headers"',
+                c,
+                count=1,
+                flags=re.MULTILINE,
+            )
+            assert n2 == 1, f"{cfg_name} 未找到 HEADER_SEARCH_PATHS"
+        if '-framework "WebRTC"' not in c:
+            c, n3 = re.subn(
+                r"^(OTHER_LDFLAGS\s*=.*)$",
+                r'\1 "-F${SRCROOT}/Vendor" -framework "WebRTC" -framework "AudioToolbox" -Wl,-rpath,@executable_path/Frameworks',
+                c,
+                count=1,
+                flags=re.MULTILINE,
+            )
+            assert n3 == 1, f"{cfg_name} 未找到 OTHER_LDFLAGS"
+        cfg_path.write_text(c, encoding="utf-8", newline="\n")
+        xcconfig_patched += 1
+
+    assert xcconfig_patched >= 1, f"未找到主 App Target 的 CocoaPods xcconfig 目录: {xcconfig_dir}"
+    print(f"[iOS] WebRTC 原生音视频通话与 xcconfig ({xcconfig_patched} 份) 集成完成")
+
+
 if __name__ == "__main__":
     patch_xcode_compat()
     patch_api_and_branding()
+    patch_webrtc_integration()
     patch_icons_and_launch()
     print("[iOS] 方案B 全部定制补丁应用成功！")

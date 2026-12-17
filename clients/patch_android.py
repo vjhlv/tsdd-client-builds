@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""恩普内部通信（方案B · 雾光淡蓝）Android 客户端定制补丁脚本（含后台保活与高优先级通知修复）"""
+"""恩普内部通信（方案B · 雾光淡蓝）Android 客户端定制补丁脚本（含后台保活、高优先级通知与原生 1v1 WebRTC 音视频通话）"""
 import os
 import re
 import sys
@@ -10,6 +10,8 @@ from svg_utils import render_svg_rgba
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+RTC_SRC_DIR = SCRIPT_DIR / "android_rtc"
 SRC = Path(os.environ.get("ENPU_SRC_DIR", "src"))
 ASSETS = Path(os.environ.get("ENPU_ASSETS_DIR", "builder/brand"))
 API_URL = os.environ.get("ENPU_API_URL", "").strip().rstrip("/")
@@ -17,6 +19,13 @@ if not API_URL:
     raise SystemExit("错误：请通过环境变量 ENPU_API_URL 指定服务端 API 地址（如 https://api.im.enpu.com）")
 if API_URL.endswith("/v1"):
     API_URL = API_URL[:-3]
+
+
+def write_lf(path: Path, text: str) -> None:
+    """以 UTF-8 与 LF 换行符写入文本文件"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="\n") as f:
+        f.write(text.replace("\r\n", "\n"))
 
 KEEPALIVE_SERVICE_KT = """package com.test.demo2
 
@@ -157,6 +166,10 @@ class EnpuKeepAliveService : Service() {
                                 WKUIKitApplication.getInstance().startChat()
                             } catch (_: Throwable) {
                             }
+                            try {
+                                EnpuRtcManager.ensureConnected()
+                            } catch (_: Throwable) {
+                            }
                         }
                     }, 800L)
                 }
@@ -246,9 +259,21 @@ def patch_api_and_gradle():
     assert "android {" in g, "未找到 app/build.gradle 中的 android {"
     g = g.replace("android {", signing_block, 1)
 
-    # 升级版本号到 v1.1.0 (versionCode 2)
-    g = re.sub(r"\bversionCode\s+1\b", "versionCode 2", g, count=1)
-    g = re.sub(r'\bversionName\s+"1\.0"', 'versionName "1.1.0"', g, count=1)
+    # 升级版本号到 v1.2.0 (versionCode 3)
+    g, vc_cnt = re.subn(r"\bversionCode\s+1\b", "versionCode 3", g, count=1)
+    assert vc_cnt == 1, "未匹配到 app/build.gradle 中的 versionCode 1"
+    g, vn_cnt = re.subn(r'\bversionName\s+"1\.0"', 'versionName "1.2.0"', g, count=1)
+    assert vn_cnt == 1, '未匹配到 app/build.gradle 中的 versionName "1.0"'
+
+    # 注入 WebRTC 与 OkHttp 依赖
+    rtc_deps = (
+        "dependencies {\n"
+        "    implementation 'io.github.webrtc-sdk:android:125.6422.07'\n"
+        "    implementation 'com.squareup.okhttp3:okhttp:4.12.0'\n"
+    )
+    assert "dependencies {\n" in g, "未找到 app/build.gradle 中的 dependencies {"
+    if "io.github.webrtc-sdk:android:125.6422.07" not in g:
+        g = g.replace("dependencies {\n", rtc_deps, 1)
 
     release_pattern = re.compile(
         r"(release\s*\{[\s\S]*?)minifyEnabled\s+true([\s\S]*?)shrinkResources\s+true([\s\S]*?)//\s*signingConfig\s+signingConfigs\.release",
@@ -261,8 +286,10 @@ def patch_api_and_gradle():
     )
     assert count == 1, "未匹配到 app/build.gradle 中的 release buildType"
     g_new = g_new.replace("proguard-android.txt", "proguard-android-optimize.txt")
-    gradle_file.write_text(g_new, encoding="utf-8")
-    print(f"[Android] API ({API_URL})、v1.1.0 版本号与签名配置完成")
+    assert "io.github.webrtc-sdk:android:125.6422.07" in g_new, "WebRTC 依赖注入校验失败"
+    assert "com.squareup.okhttp3:okhttp:4.12.0" in g_new, "OkHttp 依赖注入校验失败"
+    write_lf(gradle_file, g_new)
+    print(f"[Android] API ({API_URL})、v1.2.0 版本号、WebRTC 依赖与签名配置完成")
 
 
 def patch_background_push_and_keepalive():
@@ -272,25 +299,29 @@ def patch_background_push_and_keepalive():
     assert "public boolean disconnect = true;" in ba, "WKBaseApplication.java 未找到 disconnect = true"
     base_app.write_text(ba.replace("public boolean disconnect = true;", "public boolean disconnect = false;", 1), encoding="utf-8")
 
-    # 2. WKConstants.java: 升级新通知渠道 ID（绕过 Android 8+ 旧渠道低优先级缓存）
+    # 2. WKConstants.java: 升级消息与通话通知渠道 ID（绕过 Android 8+ 旧渠道低优先级缓存）
     consts = SRC / "wkbase/src/main/java/com/chat/base/config/WKConstants.java"
-    ct = consts.read_text(encoding="utf-8")
+    ct = consts.read_text(encoding="utf-8").replace("\r\n", "\n")
     assert '"wk_new_msg_notification"' in ct, "WKConstants.java 未找到 newMsgChannelID"
-    consts.write_text(ct.replace('"wk_new_msg_notification"', '"enpu_msg_high_v2"', 1), encoding="utf-8")
+    assert '"wk_new_rtc_notification"' in ct, "WKConstants.java 未找到 newRTCChannelID"
+    ct = ct.replace('"wk_new_msg_notification"', '"enpu_msg_high_v2"', 1)
+    ct = ct.replace('"wk_new_rtc_notification"', '"enpu_rtc_high_v2"', 1)
+    write_lf(consts, ct)
 
     # 3. 写入前台保活服务 EnpuKeepAliveService.kt
     svc_file = SRC / "app/src/main/java/com/test/demo2/EnpuKeepAliveService.kt"
-    svc_file.write_text(KEEPALIVE_SERVICE_KT, encoding="utf-8")
+    write_lf(svc_file, KEEPALIVE_SERVICE_KT)
 
-    # 4. AndroidManifest.xml 补齐 Android 14 FOREGROUND_SERVICE_DATA_SYNC 权限与 Service 声明
+    # 4. AndroidManifest.xml 补齐 Android 14 FOREGROUND_SERVICE_DATA_SYNC / USE_FULL_SCREEN_INTENT 权限与组件声明
     manifest = SRC / "app/src/main/AndroidManifest.xml"
-    mf = manifest.read_text(encoding="utf-8")
+    mf = manifest.read_text(encoding="utf-8").replace("\r\n", "\n")
     if "FOREGROUND_SERVICE_DATA_SYNC" not in mf:
         mf = mf.replace(
             '<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
             '<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n'
             '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />\n'
-            '    <uses-permission android:name="android.permission.WAKE_LOCK" />',
+            '    <uses-permission android:name="android.permission.WAKE_LOCK" />\n'
+            '    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />',
             1,
         )
     if "EnpuKeepAliveService" not in mf:
@@ -304,13 +335,33 @@ def patch_background_push_and_keepalive():
         )
         assert "</application>" in mf, "AndroidManifest.xml 未找到 </application>"
         mf = mf.replace("</application>", service_decl, 1)
-    manifest.write_text(mf, encoding="utf-8")
+    if "EnpuCallActivity" not in mf:
+        call_activity_decl = (
+            '        <activity\n'
+            '            android:name="com.test.demo2.EnpuCallActivity"\n'
+            '            android:exported="false"\n'
+            '            android:launchMode="singleTop"\n'
+            '            android:screenOrientation="portrait"\n'
+            '            android:showOnLockScreen="true"\n'
+            '            android:turnScreenOn="true" />\n'
+            '    </application>'
+        )
+        assert "</application>" in mf, "AndroidManifest.xml 未找到 </application>"
+        mf = mf.replace("</application>", call_activity_decl, 1)
+    assert "com.test.demo2.EnpuCallActivity" in mf, "AndroidManifest.xml 未注册 EnpuCallActivity"
+    write_lf(manifest, mf)
 
-    # 5. TSApplication.kt: 禁止 onBack 断连与注销监听、启动保活服务、升级通知渠道为 IMPORTANCE_HIGH + 锁屏公开
+    # 5. TSApplication.kt: 禁止 onBack 断连与注销监听、启动保活与 RTC 信令、升级消息/通话通知渠道为 IMPORTANCE_HIGH + 锁屏公开
     ts_app = SRC / "app/src/main/java/com/test/demo2/TSApplication.kt"
     ts = ts_app.read_text(encoding="utf-8").replace("\r\n", "\n")
 
-    # 5a. onActivityResumed 中进入主页后自动拉起前台保活服务
+    # 5a. initAll() 中初始化 EnpuRtcManager
+    old_init_all_tail = "        addAppFrontBack()\n        addListener()"
+    new_init_all_tail = "        addAppFrontBack()\n        addListener()\n        EnpuRtcManager.init(this)"
+    assert old_init_all_tail in ts, "TSApplication.kt 未找到 initAll() 尾部调用"
+    ts = ts.replace(old_init_all_tail, new_init_all_tail, 1)
+
+    # 5b. onActivityResumed 中进入主页后自动拉起前台保活服务并确保 RTC 信令在线
     old_resumed = """            override fun onActivityResumed(p0: Activity) {
                 ActManagerUtils.getInstance().currentActivity = p0
             }"""
@@ -318,12 +369,13 @@ def patch_background_push_and_keepalive():
                 ActManagerUtils.getInstance().currentActivity = p0
                 if (!TextUtils.isEmpty(WKConfig.getInstance().token) && p0.javaClass.name.endsWith("TabActivity")) {
                     EnpuKeepAliveService.start(this@TSApplication)
+                    EnpuRtcManager.ensureConnected()
                 }
             }"""
     assert old_resumed in ts, "TSApplication.kt 未找到 onActivityResumed"
     ts = ts.replace(old_resumed, new_resumed, 1)
 
-    # 5b. onFront 追加保活启动；onBack 彻底移除 stopConn() 与 removeListener()
+    # 5c. onFront 追加保活启动与 RTC 重连；onBack 彻底移除 stopConn() 与 removeListener()
     old_front_back = re.compile(
         r"override fun onFront\(\) \{[\s\S]*?override fun onBack\(\) \{[\s\S]*?putLong\(\"lock_start_time\", WKTimeUtils\.getInstance\(\)\.currentSeconds\)\s*\}",
         re.MULTILINE,
@@ -334,6 +386,7 @@ def patch_background_push_and_keepalive():
                     WKUIKitApplication.getInstance().startChat()
                     UserModel.getInstance().getOnlineUsers()
                     EnpuKeepAliveService.start(this@TSApplication)
+                    EnpuRtcManager.ensureConnected()
                 }
             }
 
@@ -348,7 +401,7 @@ def patch_background_push_and_keepalive():
     ts, cnt_fb = old_front_back.subn(new_front_back, ts, count=1)
     assert cnt_fb == 1, "TSApplication.kt 未匹配到 onFront/onBack 回调块"
 
-    # 5c. createNotificationChannel 升级为 IMPORTANCE_HIGH + 锁屏可见 + 震动
+    # 5d. createNotificationChannel 升级为 IMPORTANCE_HIGH + 锁屏可见 + 震动
     old_ch = """            val importance = NotificationManager.IMPORTANCE_DEFAULT
             val channel = NotificationChannel(WKConstants.newMsgChannelID, name, importance)
             channel.description = description
@@ -361,7 +414,20 @@ def patch_background_push_and_keepalive():
             channel.vibrationPattern = longArrayOf(0, 250, 150, 250)"""
     assert old_ch in ts, "TSApplication.kt 未找到 createNotificationChannel IMPORTANCE_DEFAULT"
     ts = ts.replace(old_ch, new_ch, 1)
-    ts_app.write_text(ts, encoding="utf-8")
+
+    # 5e. createNotificationRTCChannel 升级为 IMPORTANCE_HIGH + 锁屏可见
+    old_rtc_ch = """            val importance = NotificationManager.IMPORTANCE_DEFAULT
+            val channel = NotificationChannel(WKConstants.newRTCChannelID, name, importance)
+            channel.description = description
+            channel.enableVibration(true)"""
+    new_rtc_ch = """            val importance = NotificationManager.IMPORTANCE_HIGH
+            val channel = NotificationChannel(WKConstants.newRTCChannelID, name, importance)
+            channel.description = description
+            channel.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            channel.enableVibration(true)"""
+    assert old_rtc_ch in ts, "TSApplication.kt 未找到 createNotificationRTCChannel IMPORTANCE_DEFAULT"
+    ts = ts.replace(old_rtc_ch, new_rtc_ch, 1)
+    write_lf(ts_app, ts)
 
     # 6. PushNotificationHelper.kt: MESSAGE 渠道升级为 IMPORTANCE_HIGH + VISIBILITY_PUBLIC + 震动
     helper = SRC / "wkuikit/src/main/java/com/chat/uikit/utils/PushNotificationHelper.kt"
@@ -548,9 +614,124 @@ def patch_icons():
                     print(f"[Android] 跳过 {img_file}: {e}")
 
 
+def make_rtc_rounded_bg(big: int) -> Image.Image:
+    """绘制方案B（#4A90E2 雾光淡蓝）圆角图标底图"""
+    grad = Image.new("RGBA", (big, big), (74, 144, 226, 255))
+    gdraw = ImageDraw.Draw(grad)
+    top_rgb = (91, 159, 240)
+    bot_rgb = (59, 126, 208)
+    for y in range(big):
+        t = y / max(big - 1, 1)
+        r = int(top_rgb[0] + (bot_rgb[0] - top_rgb[0]) * t)
+        g = int(top_rgb[1] + (bot_rgb[1] - top_rgb[1]) * t)
+        b = int(top_rgb[2] + (bot_rgb[2] - top_rgb[2]) * t)
+        gdraw.line([(0, y), (big - 1, y)], fill=(r, g, b, 255))
+
+    mask = Image.new("L", (big, big), 0)
+    mdraw = ImageDraw.Draw(mask)
+    radius = int(big * 0.24)
+    mdraw.rounded_rectangle((0, 0, big - 1, big - 1), radius=radius, fill=255)
+
+    out = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    out.paste(grad, (0, 0), mask)
+    return out
+
+
+def draw_voice_call_icon(size: int = 120) -> Image.Image:
+    """使用 Pillow 绘制清晰的方案B（#4A90E2）圆角语音通话图标"""
+    big = size * 4
+    img = make_rtc_rounded_bg(big)
+
+    # 在透明层绘制标准电话听筒（底部弧形连接左右两侧向内收口的听筒/话筒），再旋转 -45 度
+    layer = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    cx, cy = big // 2, big // 2
+    white = (255, 255, 255, 255)
+
+    # 弧形手柄主体（向下弯曲，开口朝上）
+    arc_box = (
+        int(big * 0.19),
+        int(big * 0.08),
+        int(big * 0.81),
+        int(big * 0.70),
+    )
+    d.arc(arc_box, start=25, end=155, fill=white, width=int(big * 0.115))
+
+    # 左右两侧向内弯曲的听筒与话筒圆角块（位于弧线两端内侧）
+    ear_w = int(big * 0.155)
+    ear_h = int(big * 0.165)
+    ear_r = int(big * 0.048)
+    d.rounded_rectangle(
+        (int(big * 0.21), int(big * 0.42), int(big * 0.21) + ear_w, int(big * 0.42) + ear_h),
+        radius=ear_r,
+        fill=white,
+    )
+    d.rounded_rectangle(
+        (int(big * 0.79) - ear_w, int(big * 0.42), int(big * 0.79), int(big * 0.42) + ear_h),
+        radius=ear_r,
+        fill=white,
+    )
+
+    # 顺时针旋转 45 度，得到经典的左下弧线、右上开口电话听筒
+    rotated = layer.rotate(-45, resample=Image.BICUBIC, center=(cx, cy))
+    img.alpha_composite(rotated)
+    return img.resize((size, size), Image.LANCZOS)
+
+
+def draw_video_call_icon(size: int = 120) -> Image.Image:
+    """使用 Pillow 绘制清晰的方案B（#4A90E2）圆角视频通话图标"""
+    big = size * 4
+    img = make_rtc_rounded_bg(big)
+    d = ImageDraw.Draw(img)
+    white = (255, 255, 255, 255)
+
+    # 左侧圆角摄像机机身
+    body_box = (
+        int(big * 0.18),
+        int(big * 0.30),
+        int(big * 0.63),
+        int(big * 0.70),
+    )
+    d.rounded_rectangle(body_box, radius=int(big * 0.085), fill=white)
+
+    # 右侧简洁梯形镜头
+    lens_poly = [
+        (int(big * 0.655), int(big * 0.435)),
+        (int(big * 0.82), int(big * 0.33)),
+        (int(big * 0.82), int(big * 0.67)),
+        (int(big * 0.655), int(big * 0.565)),
+    ]
+    d.polygon(lens_poly, fill=white)
+
+    return img.resize((size, size), Image.LANCZOS)
+
+
+def patch_webrtc_rtc():
+    """复制 Android 原生 WebRTC 通话源码并生成方案B 功能面板图标"""
+    target_dir = SRC / "app/src/main/java/com/test/demo2"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for filename in ("EnpuRtcManager.kt", "EnpuCallActivity.kt"):
+        src_file = RTC_SRC_DIR / filename
+        assert src_file.exists(), f"未找到 WebRTC 源码文件: {src_file}"
+        dst_file = target_dir / filename
+        write_lf(dst_file, src_file.read_text(encoding="utf-8"))
+        print(f"[Android] 已写入 WebRTC 源码: {dst_file}")
+
+    drawable_dir = SRC / "app/src/main/res/drawable-xxhdpi"
+    drawable_dir.mkdir(parents=True, exist_ok=True)
+    voice_icon = drawable_dir / "ic_enpu_voice_call.png"
+    video_icon = drawable_dir / "ic_enpu_video_call.png"
+    draw_voice_call_icon(120).save(voice_icon, format="PNG")
+    draw_video_call_icon(120).save(video_icon, format="PNG")
+    assert voice_icon.exists() and voice_icon.stat().st_size > 200, "语音通话图标生成失败"
+    assert video_icon.exists() and video_icon.stat().st_size > 200, "视频通话图标生成失败"
+    print(f"[Android] 已生成方案B 通话图标: {voice_icon.name}, {video_icon.name}")
+
+
 if __name__ == "__main__":
     patch_api_and_gradle()
     patch_background_push_and_keepalive()
+    patch_webrtc_rtc()
     patch_strings_and_colors()
     patch_icons()
-    print("[Android] 方案B + 后台消息实时推送补丁全部应用成功！")
+    print("[Android] 方案B + 后台消息实时推送 + 原生 1v1 WebRTC 音视频通话补丁全部应用成功！")

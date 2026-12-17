@@ -13,6 +13,8 @@ FAIL_COUNT=0
 
 echo "=== 1. 系统服务与资源概览 ==="
 if systemctl is-active --quiet caddy; then ok "caddy 服务运行中"; else fail "caddy 服务未运行"; fi
+if systemctl is-active --quiet coturn; then ok "coturn STUN/TURN 服务运行中"; else fail "coturn 服务未运行"; fi
+if systemctl is-active --quiet enpu-rtc; then ok "enpu-rtc 音视频信令服务运行中"; else fail "enpu-rtc 服务未运行"; fi
 free -h | awk 'NR<=3{print "  " $0}'
 df -h / | awk 'NR==2{print "  根分区磁盘: 已用 " $3 " / 共 " $2 " (" $5 ")"}'
 
@@ -47,6 +49,19 @@ else
   fail "MinIO 健康接口异常"
 fi
 
+RTC_HEALTH="$(curl -fsS --max-time 5 http://127.0.0.1:8095/v1/rtc/health 2>/dev/null || echo 'ERROR')"
+if echo "${RTC_HEALTH}" | grep -Eq '"status"[[:space:]]*:[[:space:]]*"up"'; then
+  ok "RTC 信令服务 /v1/rtc/health -> ${RTC_HEALTH}"
+else
+  fail "RTC 信令服务异常 -> ${RTC_HEALTH}"
+fi
+
+if ss -ulnp 2>/dev/null | grep -q ':3478 '; then
+  ok "coturn STUN/TURN UDP 3478 监听正常"
+else
+  fail "coturn UDP 3478 未监听"
+fi
+
 echo ""
 echo "=== 4. 公网 HTTPS 与 WSS 外部连通性检查 ==="
 if [[ -f "${ENV_FILE}" ]]; then
@@ -54,7 +69,7 @@ if [[ -f "${ENV_FILE}" ]]; then
   # shellcheck disable=SC1090
   source "${ENV_FILE}"
   set +a
-  for url in "${TS_EXTERNAL_WEBLOGINURL}/" "${TS_EXTERNAL_WEBLOGINURL}/download/" "${TS_EXTERNAL_BASEURL}/v1/health" "${TS_MINIO_DOWNLOADURL}/minio/health/live"; do
+  for url in "${TS_EXTERNAL_WEBLOGINURL}/" "${TS_EXTERNAL_WEBLOGINURL}/download/" "${TS_EXTERNAL_BASEURL}/v1/health" "${TS_EXTERNAL_BASEURL}/v1/rtc/health" "${TS_MINIO_DOWNLOADURL}/minio/health/live"; do
     code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 "${url}" || echo 000)"
     if [[ "${code}" == "200" ]]; then
       ok "HTTPS ${code} -> ${url}"

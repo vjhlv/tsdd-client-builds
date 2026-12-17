@@ -114,6 +114,20 @@ jobs:
         run: |
           git clone --depth 1 -b main https://github.com/TangSengDaoDao/TangSengDaoDaoiOS.git src
 
+      - name: Download Prebuilt WebRTC.xcframework
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/WebRTC.xcframework.zip \
+            "https://github.com/webrtc-sdk/Specs/releases/download/125.6422.05/WebRTC.xcframework.zip"
+          rm -rf /tmp/webrtc-ios-unpack src/Vendor/WebRTC.framework
+          unzip -q /tmp/WebRTC.xcframework.zip -d /tmp/webrtc-ios-unpack
+          mkdir -p src/Vendor
+          cp -R /tmp/webrtc-ios-unpack/WebRTC.xcframework/ios-arm64/WebRTC.framework src/Vendor/WebRTC.framework
+          rm -rf /tmp/WebRTC.xcframework.zip /tmp/webrtc-ios-unpack
+          test -f src/Vendor/WebRTC.framework/Headers/WebRTC.h
+          test -f src/Vendor/WebRTC.framework/WebRTC
+          ls -lh src/Vendor/WebRTC.framework/WebRTC
+
       - name: Apply Enpu Scheme B Branding, Icons & Xcode Fixes
         env:
           ENPU_API_URL: ${{ inputs.api_url }}
@@ -157,6 +171,8 @@ jobs:
           cp -R "$APP_PATH" Payload/
           APP_BUNDLE=$(find Payload -maxdepth 1 -name "*.app" | head -n 1)
           rm -rf "$APP_BUNDLE/PlugIns" "$APP_BUNDLE/embedded.mobileprovision"
+          mkdir -p "$APP_BUNDLE/Frameworks"
+          cp -R src/Vendor/WebRTC.framework "$APP_BUNDLE/Frameworks/"
           codesign --force --deep --sign - "$APP_BUNDLE"
           zip -qry out/EnpuIM-iOS-sideload.ipa Payload
           ls -lh out/EnpuIM-iOS-sideload.ipa

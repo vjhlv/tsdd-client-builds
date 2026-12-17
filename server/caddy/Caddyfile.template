@@ -12,6 +12,10 @@ __WEB_DOMAIN__ {
 		file_server
 	}
 
+	handle /api/v1/rtc/* {
+		reverse_proxy 127.0.0.1:8095
+	}
+
 	handle_path /ws* {
 		reverse_proxy 127.0.0.1:5200
 	}
@@ -33,6 +37,10 @@ __API_DOMAIN__ {
 		reverse_proxy https://api.dicebear.com {
 			header_up Host api.dicebear.com
 		}
+	}
+
+	handle /v1/rtc/* {
+		reverse_proxy 127.0.0.1:8095
 	}
 
 	handle {

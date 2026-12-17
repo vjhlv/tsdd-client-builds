@@ -260,8 +260,99 @@ def patch_api_and_electron_config():
     e = e.replace('shortcutName: "唐僧叨叨"', 'shortcutName: "恩普内部通信"')
     e = e.replace("https://api.botgate.cn/v1/common/pcupdater/", f"{API_V1}common/pcupdater/")
     e = re.sub(r"electronDownload\s*:\s*\{[\s\S]*?\}\s*,?", "", e, count=1)
+    if "NSCameraUsageDescription" not in e and "mac: {" in e:
+        e = e.replace(
+            "mac: {",
+            'mac: {\n    extendInfo: {\n      NSCameraUsageDescription: "恩普内部通信需要使用摄像头进行视频通话",\n      NSMicrophoneUsageDescription: "恩普内部通信需要使用麦克风进行语音与视频通话",\n    },',
+            1,
+        )
     eb.write_text(e, encoding="utf-8")
     print(f"[Web/Desktop] API 路由 ({API_V1}) 与 Electron 打包配置完成")
+
+
+def patch_enpu_rtc():
+    # 1. 复制 EnpuRtc 前端音视频通话组件到 packages/tsdaodaobase/src/EnpuRtc/
+    rtc_src_dir = Path(__file__).resolve().parent / "web_rtc"
+    rtc_dst_dir = SRC / "packages/tsdaodaobase/src/EnpuRtc"
+    rtc_dst_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(rtc_src_dir / "EnpuRtc.tsx", rtc_dst_dir / "index.tsx")
+    shutil.copy2(rtc_src_dir / "EnpuRtc.css", rtc_dst_dir / "index.css")
+
+    # 2. 在 packages/tsdaodaobase/src/module.tsx 中启动 EnpuRtcManager 并注册语音/视频工具栏按钮
+    mod_file = SRC / "packages/tsdaodaobase/src/module.tsx"
+    mt = mod_file.read_text(encoding="utf-8").replace("\r\n", "\n")
+
+    import_anchor = 'import { notificationUtil } from "./Utils/NotificationUtil";'
+    assert import_anchor in mt, "module.tsx 未找到 notificationUtil 导入"
+    if "EnpuRtcManager" not in mt:
+        mt = mt.replace(
+            import_anchor,
+            import_anchor
+            + '\nimport { EnpuRtcManager, EnpuVoiceToolbarButton, EnpuVideoToolbarButton } from "./EnpuRtc";',
+            1,
+        )
+
+    boot_anchor = "this.registerChatToolbars(); // 注册聊天工具栏"
+    assert boot_anchor in mt, "module.tsx 未找到 registerChatToolbars() 调用"
+    if "EnpuRtcManager.shared.boot()" not in mt:
+        mt = mt.replace(
+            boot_anchor,
+            boot_anchor + "\n    EnpuRtcManager.shared.boot(); // 启动恩普 1v1 音视频信令",
+            1,
+        )
+
+    toolbar_anchor = 'WKApp.endpoints.registerChatToolbar("chattoolbar.emoji", (ctx) => {'
+    assert toolbar_anchor in mt, "module.tsx 未找到 chattoolbar.emoji 注册点"
+    rtc_toolbars = '''WKApp.endpoints.registerChatToolbar("chattoolbar.enpu_voice_call", (ctx) => {
+      const channel = ctx.channel();
+      if (!channel || channel.channelType !== ChannelTypePerson) {
+        return undefined;
+      }
+      return <EnpuVoiceToolbarButton ctx={ctx} />;
+    });
+
+    WKApp.endpoints.registerChatToolbar("chattoolbar.enpu_video_call", (ctx) => {
+      const channel = ctx.channel();
+      if (!channel || channel.channelType !== ChannelTypePerson) {
+        return undefined;
+      }
+      return <EnpuVideoToolbarButton ctx={ctx} />;
+    });
+
+    '''
+    if "chattoolbar.enpu_voice_call" not in mt:
+        mt = mt.replace(toolbar_anchor, rtc_toolbars + toolbar_anchor, 1)
+    mod_file.write_text(mt, encoding="utf-8")
+
+    # 3. 为 Electron 主进程自动放行麦克风、摄像头与系统通知权限
+    elec_main = SRC / "apps/web/src-election/main/index.ts"
+    em = elec_main.read_text(encoding="utf-8").replace("\r\n", "\n")
+    if "session," not in em:
+        assert "  nativeImage," in em, "Electron main/index.ts 未找到 nativeImage 导入"
+        em = em.replace("  nativeImage,", "  nativeImage,\n  session,", 1)
+
+    ready_anchor = 'app.on("ready", () => {'
+    assert ready_anchor in em, "Electron main/index.ts 未找到 app.on(ready)"
+    perm_snippet = '''app.on("ready", () => {
+  try {
+    const enpuAllowedPerms = ["media", "audioCapture", "videoCapture", "notifications", "mediaKeySystem"];
+    session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
+      callback(enpuAllowedPerms.includes(permission));
+    });
+    session.defaultSession.setPermissionCheckHandler((_wc, permission) => {
+      return enpuAllowedPerms.includes(permission);
+    });
+    if (isOsx) {
+      systemPreferences.askForMediaAccess("microphone").catch(() => {});
+      systemPreferences.askForMediaAccess("camera").catch(() => {});
+    }
+  } catch (e) {
+    console.log("enpu media permission setup error:", e);
+  }'''
+    if "setPermissionRequestHandler" not in em:
+        em = em.replace(ready_anchor, perm_snippet, 1)
+    elec_main.write_text(em, encoding="utf-8")
+    print("[Web/Desktop] 恩普 1v1 音视频通话组件与 Electron 媒体权限补丁完成")
 
 
 def patch_html_strings_and_css():
@@ -380,6 +471,7 @@ def patch_icons():
 
 if __name__ == "__main__":
     patch_api_and_electron_config()
+    patch_enpu_rtc()
     patch_html_strings_and_css()
     patch_icons()
-    print("[Web/Desktop] 方案B 全部定制补丁应用成功！")
+    print("[Web/Desktop] 方案B + WebRTC 1v1 音视频通话补丁应用成功！")

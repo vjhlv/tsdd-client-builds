@@ -66,7 +66,7 @@ done
 
 rand_alnum() {
   local len="${1:-20}"
-  tr -dc 'A-Za-z0-9' </dev/urandom | head -c "${len}"
+  python3 -c "import secrets, string, sys; a = string.ascii_letters + string.digits; print(''.join(secrets.choice(a) for _ in range(int(sys.argv[1]))))" "${len}"
 }
 
 detect_public_ip() {
@@ -103,7 +103,7 @@ install_dependencies() {
   log "检查基础系统工具、Docker、Docker Compose v2 与 Caddy..."
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
-  apt-get install -y -qq ca-certificates curl gnupg lsb-release openssl python3 tar >/dev/null
+  apt-get install -y -qq ca-certificates curl gnupg lsb-release openssl python3 python3-aiohttp coturn tar >/dev/null
 
   if ! command -v docker >/dev/null 2>&1; then
     log "安装 Docker 引擎..."
@@ -131,7 +131,7 @@ install_dependencies() {
     fi
   fi
   systemctl enable caddy >/dev/null 2>&1 || true
-  ok "Docker、Compose v2 与 Caddy 就绪"
+  ok "Docker、Compose v2、Caddy、coturn 与 python3-aiohttp 就绪"
 }
 
 # 1. 检测公网 IP 与域名规划
@@ -169,6 +169,9 @@ MYSQL_DATABASE="im"
 MINIO_ROOT_USER="enpuminio"
 MINIO_ROOT_PASSWORD=""
 WK_JWT_SECRET=""
+TURN_SECRET=""
+TURN_PORT="3478"
+RTC_LISTEN_PORT="8095"
 
 if [[ -f "${ENV_FILE}" && "${FORCE_REINIT_ENV}" -eq 0 ]]; then
   log "检测到已有 ${ENV_FILE}，保留现有数据库、MinIO、JWT 与管理员凭据并更新域名配置..."
@@ -184,6 +187,9 @@ MYSQL_ROOT_PASSWORD="${MYSQL_ROOT_PASSWORD:-$(rand_alnum 20)}"
 MINIO_ROOT_PASSWORD="${MINIO_ROOT_PASSWORD:-$(rand_alnum 20)}"
 WK_JWT_SECRET="${WK_JWT_SECRET:-$(rand_alnum 32)}"
 ADMIN_PWD="${ADMIN_PWD:-$(rand_alnum 14)}"
+TURN_SECRET="${TURN_SECRET:-$(rand_alnum 32)}"
+TURN_PORT="${TURN_PORT:-3478}"
+RTC_LISTEN_PORT="${RTC_LISTEN_PORT:-8095}"
 
 cat > "${ENV_FILE}" <<EOF
 EXTERNAL_IP=${PUBLIC_IP}
@@ -220,6 +226,12 @@ TS_EXTERNAL_BASEURL=https://${API_DOMAIN}
 TS_EXTERNAL_WEBLOGINURL=https://${WEB_DOMAIN}
 TS_AVATAR_DEFAULTBASEURL=https://${API_DOMAIN}/_dicebear/8.x/avataaars/png?seed={avatar}&size=180
 TS_ADMINPWD=${ADMIN_PWD}
+
+# WebRTC 音视频通话配置（coturn + enpu-rtc）
+TURN_HOST=${PUBLIC_IP}
+TURN_PORT=${TURN_PORT}
+TURN_SECRET=${TURN_SECRET}
+RTC_LISTEN_PORT=${RTC_LISTEN_PORT}
 EOF
 chmod 600 "${ENV_FILE}"
 ok "已生成 ${ENV_FILE}（权限 600）"
@@ -277,7 +289,48 @@ if [[ -f "${SCRIPT_DIR}/scripts/render-download-page.py" ]]; then
     --logo "${REPO_ROOT}/brand/enpu-logo-rounded.svg" || warn "下载页生成警告，可后续手动运行 render-download-page.py"
 fi
 
-# 6. 配置并重载 Caddyfile（如已有非本脚本管理的 Caddyfile 先自动备份）
+# 6. 配置并启动自建 WebRTC coturn + enpu-rtc 信令微服务
+if [[ -f "${SCRIPT_DIR}/rtc/enpu_rtc_server.py" ]]; then
+  log "配置自建 coturn STUN/TURN 媒体中继与 enpu-rtc 信令微服务..."
+  mkdir -p "${INSTALL_DIR}/rtc"
+  cp "${SCRIPT_DIR}/rtc/enpu_rtc_server.py" "${INSTALL_DIR}/rtc/enpu_rtc_server.py"
+  chmod 755 "${INSTALL_DIR}/rtc/enpu_rtc_server.py"
+
+  if [[ -f /etc/default/coturn ]]; then
+    sed -i 's/^#\?TURNSERVER_ENABLED=.*/TURNSERVER_ENABLED=1/' /etc/default/coturn
+  fi
+  sed \
+    -e "s|__TURN_PORT__|${TURN_PORT}|g" \
+    -e "s|__EXTERNAL_IP__|${PUBLIC_IP}|g" \
+    -e "s|__TURN_SECRET__|${TURN_SECRET}|g" \
+    -e "s|__TURN_REALM__|${BASE_DOMAIN}|g" \
+    "${SCRIPT_DIR}/rtc/turnserver.conf.template" > /etc/turnserver.conf
+  chmod 640 /etc/turnserver.conf
+  chown root:turnserver /etc/turnserver.conf 2>/dev/null || true
+  systemctl enable coturn >/dev/null 2>&1 || true
+  systemctl restart coturn
+
+  sed "s|/opt/tsdd|${INSTALL_DIR}|g" "${SCRIPT_DIR}/rtc/enpu-rtc.service" > /etc/systemd/system/enpu-rtc.service
+  systemctl daemon-reload
+  systemctl enable enpu-rtc >/dev/null 2>&1 || true
+  systemctl restart enpu-rtc
+
+  RTC_READY=0
+  for _ in $(seq 1 15); do
+    if curl -fsS --max-time 2 "http://127.0.0.1:${RTC_LISTEN_PORT}/v1/rtc/health" 2>/dev/null | grep -Eq '"status"[[:space:]]*:[[:space:]]*"up"'; then
+      RTC_READY=1
+      break
+    fi
+    sleep 1
+  done
+  if [[ "${RTC_READY}" -eq 1 ]]; then
+    ok "coturn (:${TURN_PORT}) 与 enpu-rtc (:${RTC_LISTEN_PORT}) 运行就绪"
+  else
+    warn "enpu-rtc 未在 15 秒内响应，请检查 journalctl -u enpu-rtc -n 50"
+  fi
+fi
+
+# 7. 配置并重载 Caddyfile（如已有非本脚本管理的 Caddyfile 先自动备份）
 CADDY_FILE="/etc/caddy/Caddyfile"
 if [[ -f "${CADDY_FILE}" ]] && ! grep -q "Managed by enpu-im" "${CADDY_FILE}"; then
   BACKUP_CADDY="${CADDY_FILE}.bak.$(date +%Y%m%d%H%M%S)"
@@ -315,10 +368,12 @@ cat <<EOF
   配置文件位置 : ${ENV_FILE}（权限 600，请妥善保管）
 --------------------------------------------------------------------------------
   请在云厂商安全组 / 防火墙放行以下入站端口：
-    - 80/tcp   (HTTPS 证书自动签发与 HTTP 跳转)
-    - 443/tcp  (HTTPS 网页端 / API / WSS / 管理后台 / 下载站)
-    - 443/udp  (HTTP/3 QUIC，可选推荐)
-    - 5100/tcp (Android / iOS 原生客户端长连接消息通道)
+    - 80/tcp          (HTTPS 证书自动签发与 HTTP 跳转)
+    - 443/tcp         (HTTPS 网页端 / API / WSS / RTC信令 / 管理后台 / 下载站)
+    - 443/udp         (HTTP/3 QUIC，可选推荐)
+    - 5100/tcp        (Android / iOS 原生客户端长连接消息通道)
+    - 3478/tcp+udp    (WebRTC STUN/TURN 语音与视频通话打洞与中继)
+    - 49160-49200/udp (WebRTC TURN 媒体中继端口段)
 --------------------------------------------------------------------------------
   推荐后续操作：
     1. 全链路巡检 : sudo bash ${SCRIPT_DIR}/healthcheck.sh
