@@ -139,6 +139,72 @@ def build_file_meta(f: Optional[Path], cta_label: str, short_btn: str) -> Dict[s
     }
 
 
+def load_release_manifest(dl_dir: Path, explicit_path: str = "") -> Optional[Dict]:
+    candidates: List[Path] = []
+    if explicit_path:
+        candidates.append(Path(explicit_path))
+    candidates.append(dl_dir / ".releases.json")
+    script_repo_root = Path(__file__).resolve().parent.parent.parent
+    candidates.append(script_repo_root / "RELEASE.json")
+    for cand in candidates:
+        if cand.is_file():
+            try:
+                return json.loads(cand.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+    return None
+
+
+def render_changelog_rows(releases: List[Dict], live_ver_num: str, latest_date: str) -> str:
+    rows: List[str] = []
+    total = len(releases)
+    for idx, rel in enumerate(releases):
+        ver = str(rel.get("version") or "").strip().lstrip("v")
+        date_s = str(rel.get("date") or rel.get("release_date") or latest_date).strip()
+        title = str(rel.get("title") or "").strip()
+        notes = rel.get("notes") or []
+        is_force = bool(rel.get("is_force"))
+        is_cur = bool(rel.get("is_current")) or (ver == live_ver_num) or (idx == 0 and not live_ver_num)
+
+        if is_cur:
+            ver_cls = "current"
+            badge_html = '<span class="sem-badge emerald">当前正式版</span>'
+            if is_force:
+                badge_html += ' <span class="sem-badge amber">建议立即更新</span>'
+            list_tone = "emerald"
+        elif idx == total - 1 and ver.startswith("1.0"):
+            ver_cls = ""
+            badge_html = '<span class="sem-badge slate">初始首发</span>'
+            list_tone = "slate"
+        else:
+            ver_cls = ""
+            badge_html = '<span class="sem-badge slate">历史版本</span>'
+            list_tone = "slate"
+
+        title_html = (
+            f'<div style="font-size:13px;font-weight:600;color:var(--ink);margin-bottom:8px;">{html.escape(title)}</div>'
+            if title
+            else ""
+        )
+        notes_li = "\n".join(f"            <li>{html.escape(str(n))}</li>" for n in notes)
+        rows.append(
+            "        <article class=\"release-row\">\n"
+            "          <div>\n"
+            f"            <span class=\"rel-ver {ver_cls} mono\">{html.escape(ver)}</span>\n"
+            f"            <span class=\"rel-date mono\">{html.escape(date_s)}</span>\n"
+            f"            {badge_html}\n"
+            "          </div>\n"
+            "          <div>\n"
+            f"            {title_html}\n"
+            f"            <ul class=\"rel-notes {list_tone}\">\n"
+            f"{notes_li}\n"
+            "            </ul>\n"
+            "          </div>\n"
+            "        </article>"
+        )
+    return "\n\n".join(rows)
+
+
 def render_ledger_row(
     row_key: str,
     badge_tone: str,
@@ -1139,56 +1205,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     <section class="changelog-section" id="changelog">
       <h2 class="sec-title">更新记录</h2>
       <div class="release-list">
-        <article class="release-row">
-          <div>
-            <span class="rel-ver __V130_VER_CLS__ mono">1.3.0</span>
-            <span class="rel-date mono">__V130_DATE__</span>
-            __V130_BADGE__
-          </div>
-          <ul class="rel-notes __V130_LIST_TONE__">
-            <li>正式上线对标企业微信的<strong>企业审批中心</strong>：聊天列表实时接收「审批通知」状态卡片并一键直达详情，支持同意、驳回、退回修改、转交、前后加签会审、手写电子签名、评论沟通与一键催办；提交前自动核算请假/加班时长、报销明细总额与财务人民币大写，并实时预览完整审批流程。</li>
-            <li>开箱内置 <strong>12 套公司高频审批模板</strong>（请假、加班、补卡、外出公干、出差申请、费用报销、采购申请、付款/借款、公章用印、物品领用、转正/离职交接、通用审批），预置按天数与金额自动升级上级领导加审及抄送人事/财务规则。</li>
-            <li>完善<strong>企业多级组织架构与分级角色数据权限</strong>：企业通讯录支持无限层级部门树、一人多部门兼职、部门主管标识、高管手机号隐藏保护、离职一键停用及点击同事直发消息；支持管理层全公司视图、部门主管本部门及下属台账、专岗专审等 5 级数据隔离与一键导出 Excel 审批报表。</li>
-            <li>配备<strong>零代码可视化表单与树形流程设计器</strong>：人事与行政可在后台自主新建审批表、配置审批人策略与分支条件，发布后全员手机与电脑端即时生效，无需重新安装客户端。</li>
-          </ul>
-        </article>
-
-        <article class="release-row">
-          <div>
-            <span class="rel-ver __V120_VER_CLS__ mono">1.2.0</span>
-            <span class="rel-date mono">__V120_DATE__</span>
-            __V120_BADGE__
-          </div>
-          <ul class="rel-notes __V120_LIST_TONE__">
-            <li>全平台自建开源 WebRTC（<code>coturn</code> + <code>enpu-rtc</code> 动态鉴权）1v1 加密语音与视频通话，音视频流全程留存私有节点，不经过任何第三方商业云。</li>
-            <li>支持来电振铃与锁屏提醒、静音、扬声器/听筒切换、前后镜头切换与画中画预览、多端登录一端接听其他端自动止铃，以及挂断后自动归档通话时长记录。</li>
-            <li>全新改版下载中心与技术手册：提供雾光/深海双高定视觉主题、五端发行清单与完整 SHA-256 校验、离线取景框扫码台与 5 章节分平台指南。</li>
-          </ul>
-        </article>
-
-        <article class="release-row">
-          <div>
-            <span class="rel-ver __V110_VER_CLS__ mono">1.1.0</span>
-            <span class="rel-date mono">2026-12-17</span>
-            __V110_BADGE__
-          </div>
-          <ul class="rel-notes __V110_LIST_TONE__">
-            <li>新增 Android 前台消息守护服务（<code>EnpuKeepAliveService</code>，适配 Android 14+ <code>dataSync</code>）与断网自动重连机制；</li>
-            <li>通知渠道升级为 <code>enpu_msg_high_v2</code> 高优先级锁屏横幅与震动提醒，按会话分配独立通知 ID 互不覆盖；</li>
-            <li>修复原版退至后台自动断开 TCP 连接与陌生会话首次来信漏弹通知的问题。</li>
-          </ul>
-        </article>
-
-        <article class="release-row">
-          <div>
-            <span class="rel-ver mono">1.0.0</span>
-            <span class="rel-date mono">2026-12-16</span>
-            <span class="sem-badge slate">初始首发</span>
-          </div>
-          <ul class="rel-notes slate">
-            <li>恩普内部通信（方案B · 雾光淡蓝）全栈私有化首发上线，完成 Android / iOS / Windows / macOS / Web 五端与管理后台定制、免配置直连及离线矢量二维码下载页。</li>
-          </ul>
-        </article>
+__CHANGELOG_ROWS__
       </div>
     </section>
 
@@ -1345,7 +1362,8 @@ def main() -> None:
     parser.add_argument("--web-url", required=True, help="网页端主地址，如 https://im.enpu.com")
     parser.add_argument("--download-dir", default="/var/www/tsdd-download", help="下载目录路径")
     parser.add_argument("--logo", default="brand/enpu-logo-rounded.svg", help="圆角 EP SVG 图标路径")
-    parser.add_argument("--version", default="auto", help="线上展示版本号（默认 auto 自动从 APK 特征识别）")
+    parser.add_argument("--version", default="auto", help="线上展示版本号（默认 auto 自动从 RELEASE.json / APK 识别）")
+    parser.add_argument("--releases-json", default="", help="统一版本与更新日志 JSON 清单路径（默认自动查找 .releases.json 或 RELEASE.json）")
     args = parser.parse_args()
 
     web_url = args.web_url.rstrip("/")
@@ -1374,10 +1392,15 @@ def main() -> None:
     dmg_arm = find_first(dl_dir, ["*arm64*.dmg"])
     dmg_x64 = find_first(dl_dir, ["*x64*.dmg", "*amd64*.dmg"])
 
-    live_ver = detect_live_version(apk, args.version)
+    manifest = load_release_manifest(dl_dir, args.releases_json)
+    if args.version and args.version.lower() != "auto":
+        live_ver = args.version if args.version.startswith("v") else f"v{args.version}"
+    elif manifest and manifest.get("current_version"):
+        cv = str(manifest["current_version"]).strip().lstrip("v")
+        live_ver = f"v{cv}"
+    else:
+        live_ver = detect_live_version(apk, args.version)
     live_ver_num = live_ver.lstrip("v")
-    is_v130_live = live_ver >= "v1.3.0"
-    is_v120_live = live_ver >= "v1.2.0"
 
     apk_meta = build_file_meta(apk, "下载 Android / 鸿蒙安装包 (.apk)", "下载 .apk ↓")
     ipa_meta = build_file_meta(ipa, "下载 iPhone / iPad 安装包 (.ipa)", "下载 .ipa ↓")
@@ -1497,45 +1520,23 @@ def main() -> None:
         f"{apk_meta['name']} · {apk_meta['size']}" if apk_meta["exists"] == "1" else f"{portal_host}/download/"
     )
 
-    if is_v130_live:
-        hero_tagline = "内置企业审批中心、组织架构权限与 1v1 加密音视频通话"
-        v130_ver_cls = "current"
-        v130_badge = '<span class="sem-badge emerald">当前正式版</span>'
-        v130_list_tone = "emerald"
-        v130_date = apk_meta["date"] or latest_date
-        v120_ver_cls = ""
-        v120_badge = '<span class="sem-badge slate">历史版本</span>'
-        v120_list_tone = "slate"
-        v120_date = "2026-12-17"
-        v110_ver_cls = ""
-        v110_badge = '<span class="sem-badge slate">历史版本</span>'
-        v110_list_tone = "slate"
-    elif is_v120_live:
-        hero_tagline = "内置私有节点直连与 1v1 加密音视频通话"
-        v130_ver_cls = ""
-        v130_badge = '<span class="sem-badge amber">构建上线中</span>'
-        v130_list_tone = "amber"
-        v130_date = "2026-12-17"
-        v120_ver_cls = "current"
-        v120_badge = '<span class="sem-badge emerald">当前正式版</span>'
-        v120_list_tone = "emerald"
-        v120_date = apk_meta["date"] or latest_date
-        v110_ver_cls = ""
-        v110_badge = '<span class="sem-badge slate">历史版本</span>'
-        v110_list_tone = "slate"
-    else:
-        hero_tagline = "内置私有节点直连，免配置服务器"
-        v130_ver_cls = ""
-        v130_badge = '<span class="sem-badge amber">构建上线中</span>'
-        v130_list_tone = "amber"
-        v130_date = "2026-12-17"
-        v120_ver_cls = ""
-        v120_badge = '<span class="sem-badge amber">构建上线中</span>'
-        v120_list_tone = "amber"
-        v120_date = "2026-12-17"
-        v110_ver_cls = "current"
-        v110_badge = '<span class="sem-badge emerald">当前正式版</span>'
-        v110_list_tone = "emerald"
+    releases_list: List[Dict] = (manifest.get("releases") or []) if manifest else []
+    if not releases_list:
+        releases_list = [
+            {
+                "version": live_ver_num,
+                "date": latest_date,
+                "title": "最新正式发行版本",
+                "is_current": True,
+                "notes": ["恩普内部通信企业私有化全平台客户端正式版。"],
+            }
+        ]
+    hero_tagline = (
+        str(manifest.get("hero_tagline") or "").strip()
+        if manifest
+        else "内置企业审批中心、组织架构权限、全端在线更新与 1v1 加密音视频"
+    )
+    changelog_rows_html = render_changelog_rows(releases_list, live_ver_num, latest_date)
 
     now_str = datetime.datetime.now(
         datetime.timezone(datetime.timedelta(hours=8))
@@ -1569,17 +1570,7 @@ def main() -> None:
         "__QR_APK__": qr_apk,
         "__QR_PORTAL__": qr_portal,
         "__QR_APK_CAPTION__": html.escape(qr_apk_caption),
-        "__V130_VER_CLS__": v130_ver_cls,
-        "__V130_DATE__": html.escape(v130_date),
-        "__V130_BADGE__": v130_badge,
-        "__V130_LIST_TONE__": v130_list_tone,
-        "__V120_VER_CLS__": v120_ver_cls,
-        "__V120_DATE__": html.escape(v120_date),
-        "__V120_BADGE__": v120_badge,
-        "__V120_LIST_TONE__": v120_list_tone,
-        "__V110_VER_CLS__": v110_ver_cls,
-        "__V110_BADGE__": v110_badge,
-        "__V110_LIST_TONE__": v110_list_tone,
+        "__CHANGELOG_ROWS__": changelog_rows_html,
         "__RENDER_TIME__": html.escape(now_str),
         "__PACKAGES_JSON__": packages_json,
     }

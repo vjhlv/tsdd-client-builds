@@ -24,6 +24,11 @@ class OaSettings:
     enable_tsdd_sync: bool
     approval_bot_uid: str
     approval_bot_name: str
+    public_web_url: str = ""
+    download_dir: Path = Path("/var/www/tsdd-download")
+    release_json_path: Path = Path("RELEASE.json")
+    render_download_script: Path = Path("render-download-page.py")
+    logo_svg_path: Path = Path("enpu-logo-rounded.svg")
 
 
 def build_settings() -> OaSettings:
@@ -62,6 +67,30 @@ def build_settings() -> OaSettings:
     static_web_dir = Path(os.environ.get("OA_STATIC_WEB_DIR", str(base_dir / "web_dist"))).resolve()
     enable_sync = os.environ.get("OA_ENABLE_TSDD_SYNC", "1").strip().lower() not in ("0", "false", "no")
 
+    repo_root = base_dir.parent.parent
+    public_web_url = (
+        os.environ.get("OA_PUBLIC_WEB_URL", "").strip()
+        or os.environ.get("TS_EXTERNAL_WEBLOGINURL", "").strip()
+    ).rstrip("/")
+    download_dir = Path(os.environ.get("OA_DOWNLOAD_DIR", "/var/www/tsdd-download")).resolve()
+
+    default_release_json = base_dir / "RELEASE.json"
+    if not default_release_json.exists() and (repo_root / "RELEASE.json").exists():
+        default_release_json = repo_root / "RELEASE.json"
+    release_json_path = Path(os.environ.get("OA_RELEASE_JSON", str(default_release_json))).resolve()
+
+    default_render_script = Path("/opt/enpu-im/server/scripts/render-download-page.py")
+    if not default_render_script.exists():
+        default_render_script = repo_root / "server" / "scripts" / "render-download-page.py"
+    render_download_script = Path(
+        os.environ.get("OA_RENDER_DOWNLOAD_SCRIPT", str(default_render_script))
+    ).resolve()
+
+    default_logo_svg = Path("/opt/enpu-im/brand/enpu-logo-rounded.svg")
+    if not default_logo_svg.exists():
+        default_logo_svg = repo_root / "brand" / "enpu-logo-rounded.svg"
+    logo_svg_path = Path(os.environ.get("OA_LOGO_SVG", str(default_logo_svg))).resolve()
+
     return OaSettings(
         listen_host=listen_host,
         listen_port=listen_port,
@@ -76,4 +105,9 @@ def build_settings() -> OaSettings:
         enable_tsdd_sync=enable_sync,
         approval_bot_uid=os.environ.get("OA_BOT_UID", "u_enpu_approval").strip(),
         approval_bot_name=os.environ.get("OA_BOT_NAME", "审批通知").strip(),
+        public_web_url=public_web_url,
+        download_dir=download_dir,
+        release_json_path=release_json_path,
+        render_download_script=render_download_script,
+        logo_svg_path=logo_svg_path,
     )

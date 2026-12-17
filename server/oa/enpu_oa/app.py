@@ -17,8 +17,9 @@ from .org_service import sync_users_from_tsdd_mysql
 from .routers.auth_router import router as auth_router
 from .routers.org_router import router as org_router
 from .routers.rbac_router import router as rbac_router
+from .routers.release_router import router as release_router, sync_to_tsdd_app_version
 from .routers.workflow_router import router as workflow_router
-from .seed import seed_all_defaults
+from .seed import seed_all_defaults, seed_releases_from_manifest
 
 logging.basicConfig(
     level=logging.INFO,
@@ -33,8 +34,10 @@ def bootstrap_database(settings: OaSettings) -> None:
     session_factory = get_session_factory()
     with session_factory() as db:
         seed_all_defaults(db)
+        cur_rel = seed_releases_from_manifest(db, manifest_path=settings.release_json_path)
         if settings.enable_tsdd_sync:
             ensure_approval_bot_in_tsdd(db, settings)
+            sync_to_tsdd_app_version(db, settings, cur_rel)
             synced = sync_users_from_tsdd_mysql(db, bot_uid=settings.approval_bot_uid)
             if synced > 0:
                 logger.info("已自动从 TangSengDaoDao 同步 %d 名存量员工至企业组织架构", synced)
@@ -68,6 +71,7 @@ def create_app(custom_settings: OaSettings | None = None) -> FastAPI:
     api_bundle.include_router(auth_router)
     api_bundle.include_router(org_router)
     api_bundle.include_router(rbac_router)
+    api_bundle.include_router(release_router)
     api_bundle.include_router(workflow_router)
 
     # 双前缀同时挂载，完美兼容 api.<域名>/v1/oa/* 与 <网页域名>/api/v1/oa/*

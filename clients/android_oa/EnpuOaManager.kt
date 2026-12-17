@@ -1,12 +1,17 @@
 package com.test.demo2
 
+import android.app.Activity
+import android.app.AlertDialog
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
 import android.util.Log
+import com.chat.base.utils.WKToastUtils
 import com.chat.base.config.WKConfig
 import com.chat.base.endpoint.EndpointCategory
 import com.chat.base.endpoint.EndpointManager
@@ -51,6 +56,8 @@ object EnpuOaManager {
     private var pendingBadge: Int = 0
     @Volatile
     private var latestNotifiedInstanceId: Int = 0
+    @Volatile
+    private var autoUpdateChecked = false
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -73,7 +80,116 @@ object EnpuOaManager {
         registerEndpoints()
         registerImMessageWatcher()
         refreshBadgeFromServer()
+        mainHandler.postDelayed({ checkAppUpdate(manual = false) }, 3500L)
         Log.i(TAG, "EnpuOaManager 初始化完成")
+    }
+
+    private fun getInstalledVersionInfo(): Pair<String, Int> {
+        val ctx = appContext ?: return Pair("1.0.0", 1)
+        return try {
+            val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+            val vName = pi.versionName?.trim().takeUnless { it.isNullOrEmpty() } ?: "1.0.0"
+            val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pi.longVersionCode.toInt()
+            } else {
+                @Suppress("DEPRECATION")
+                pi.versionCode
+            }
+            Pair(vName, vCode)
+        } catch (_: Throwable) {
+            Pair("1.0.0", 1)
+        }
+    }
+
+    fun checkAppUpdate(manual: Boolean = false) {
+        if (!manual && autoUpdateChecked) return
+        val origin = EnpuRtcManager.getApiOrigin()
+        if (origin.isEmpty()) {
+            if (manual) {
+                mainHandler.post { WKToastUtils.getInstance().showToastNormal("当前未连接服务端") }
+            }
+            return
+        }
+        autoUpdateChecked = true
+        val (curVer, curCode) = getInstalledVersionInfo()
+        val url = "$origin/v1/oa/releases/check?platform=android&current_version=${Uri.encode(curVer)}&version_code=$curCode"
+        val req = Request.Builder().url(url).get().build()
+
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (manual) {
+                    mainHandler.post { WKToastUtils.getInstance().showToastNormal("检查更新失败，请稍后重试") }
+                }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    response.use { resp ->
+                        if (!resp.isSuccessful) {
+                            if (manual) {
+                                mainHandler.post { WKToastUtils.getInstance().showToastNormal("暂未获取到版本信息") }
+                            }
+                            return
+                        }
+                        val body = resp.body?.string().orEmpty()
+                        if (body.isEmpty()) return
+                        val obj = JSONObject(body)
+                        val hasUpdate = obj.optBoolean("has_update", false)
+                        val latestVer = obj.optString("latest_version", curVer)
+                        val title = obj.optString("title", "新版本已发布")
+                        val isForce = obj.optBoolean("is_force", false)
+                        val downloadUrl = obj.optString("download_url", obj.optString("portal_url", ""))
+                        val notesArr = obj.optJSONArray("notes")
+                        val notesBuilder = StringBuilder()
+                        notesBuilder.append("当前版本：v").append(curVer).append(" → 最新版本：v").append(latestVer).append("\n\n")
+                        if (notesArr != null) {
+                            for (i in 0 until notesArr.length()) {
+                                val line = notesArr.optString(i, "").trim()
+                                if (line.isNotEmpty()) {
+                                    notesBuilder.append("• ").append(line).append("\n")
+                                }
+                            }
+                        }
+
+                        mainHandler.post {
+                            if (!hasUpdate) {
+                                if (manual) {
+                                    WKToastUtils.getInstance().showToastNormal("当前已是最新版本 v$curVer")
+                                }
+                                return@post
+                            }
+                            val act = try {
+                                ActManagerUtils.getInstance().currentActivity as? Activity
+                            } catch (_: Throwable) {
+                                null
+                            }
+                            if (act == null || act.isFinishing) return@post
+
+                            val builder = AlertDialog.Builder(act)
+                                .setTitle("发现新版本 v$latestVer · $title")
+                                .setMessage(notesBuilder.toString().trim())
+                                .setCancelable(!isForce)
+                                .setPositiveButton("立即下载升级") { _, _ ->
+                                    if (downloadUrl.isNotEmpty()) {
+                                        try {
+                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl))
+                                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            act.startActivity(intent)
+                                        } catch (_: Throwable) {
+                                            WKToastUtils.getInstance().showToastNormal("请前往浏览器打开下载中心升级")
+                                        }
+                                    }
+                                }
+                            if (!isForce) {
+                                builder.setNegativeButton("稍后提醒", null)
+                            }
+                            builder.show()
+                        }
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+        })
     }
 
     private fun resolveLaunchContext(preferred: Context? = null): Context? {
@@ -176,6 +292,21 @@ object EnpuOaManager {
                 "企业组织架构",
                 PersonalInfoMenu.IPersonalInfoMenuClick {
                     openWorkspace(tab = "org")
+                }
+            )
+        }
+
+        em.setMethod(
+            "enpu_personal_check_update",
+            EndpointCategory.personalCenter,
+            93
+        ) {
+            val (curVer, _) = getInstalledVersionInfo()
+            PersonalInfoMenu(
+                R.drawable.ic_enpu_oa_approval,
+                "版本与检查更新 (v$curVer)",
+                PersonalInfoMenu.IPersonalInfoMenuClick {
+                    checkAppUpdate(manual = true)
                 }
             )
         }

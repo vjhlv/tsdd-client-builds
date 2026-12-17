@@ -8,7 +8,9 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
+import json
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -19,6 +21,7 @@ from .models import (
     RbacMenu,
     RbacRole,
     RbacRoleMenu,
+    SysRelease,
     WfCategory,
     WfTemplate,
     WfTemplateVersion,
@@ -974,6 +977,7 @@ def seed_all_defaults(db: Session) -> None:
         ("org:member:view", "查看员工花名册", "MENU", "org", 13),
         ("org:member:manage", "员工档案/兼职部门/设为主管/离职停用", "BTN", "org:member:view", 14),
         ("org:post:manage", "岗位与职级管理", "BTN", "org", 15),
+        ("sys:release:manage", "系统版本号与在线更新发布管理", "MENU", "org", 16),
         ("rbac", "角色与权限管理", "DIR", "", 20),
         ("rbac:role:view", "查看角色列表与权限矩阵", "MENU", "rbac", 21),
         ("rbac:role:manage", "创建/修改角色功能权限与DataScope数据范围", "BTN", "rbac:role:view", 22),
@@ -1148,3 +1152,82 @@ def seed_all_defaults(db: Session) -> None:
         db.add(ver)
 
     db.commit()
+
+
+def seed_releases_from_manifest(db: Session, manifest_path: Path | None = None) -> SysRelease | None:
+    """从单一权威版本源 RELEASE.json 幂等导入/同步版本历史记录，返回当前生效正式版"""
+    candidates: list[Path] = []
+    if manifest_path:
+        candidates.append(manifest_path)
+    oa_root = Path(__file__).resolve().parent.parent
+    candidates.extend([oa_root / "RELEASE.json", oa_root.parent.parent / "RELEASE.json"])
+
+    manifest_data: dict[str, Any] | None = None
+    for cand in candidates:
+        if cand.is_file():
+            try:
+                manifest_data = json.loads(cand.read_text(encoding="utf-8"))
+                break
+            except Exception:
+                continue
+
+    if not manifest_data:
+        manifest_data = {
+            "current_version": "1.4.0",
+            "version_code": 5,
+            "release_date": "2026-12-17",
+            "hero_tagline": "内置企业审批中心、组织架构权限、全端在线更新与 1v1 加密音视频",
+            "releases": [
+                {
+                    "version": "1.4.0",
+                    "version_code": 5,
+                    "date": "2026-12-17",
+                    "title": "全平台版本号管理与客户端在线检查更新",
+                    "is_force": False,
+                    "notes": ["上线全平台版本号统一管理、在线检查更新与后台发布中心。"],
+                }
+            ],
+        }
+
+    default_tagline = str(manifest_data.get("hero_tagline") or "").strip()
+    existing_by_ver = {r.version: r for r in db.scalars(select(SysRelease)).all()}
+    max_existing_code = max((r.version_code for r in existing_by_ver.values()), default=0)
+
+    added_any = False
+    for item in manifest_data.get("releases") or []:
+        ver = str(item.get("version") or "").strip().lstrip("v")
+        if not ver or ver in existing_by_ver:
+            continue
+        vcode = int(item.get("version_code") or 1)
+        rel = SysRelease(
+            version=ver,
+            version_code=vcode,
+            release_date=str(item.get("date") or manifest_data.get("release_date") or "").strip(),
+            title=str(item.get("title") or f"版本 {ver}").strip(),
+            hero_tagline=str(item.get("hero_tagline") or default_tagline).strip(),
+            notes_json=dumps_json(item.get("notes") or []),
+            is_force=1 if item.get("is_force") else 0,
+            is_current=0,
+            published_by="system",
+        )
+        db.add(rel)
+        existing_by_ver[ver] = rel
+        added_any = True
+
+    db.flush()
+    all_rels = list(
+        db.scalars(select(SysRelease).order_by(SysRelease.version_code.desc(), SysRelease.id.desc())).all()
+    )
+    if not all_rels:
+        return None
+
+    # 若新导入了更高 version_code 的版本，或尚无当前正式版标记，则自动将最高版本设为 current
+    cur_rel = next((r for r in all_rels if r.is_current == 1), None)
+    top_rel = all_rels[0]
+    if not cur_rel or (added_any and top_rel.version_code > max_existing_code):
+        for r in all_rels:
+            r.is_current = 1 if r.id == top_rel.id else 0
+        cur_rel = top_rel
+
+    db.commit()
+    return cur_rel

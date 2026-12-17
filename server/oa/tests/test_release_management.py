@@ -1,0 +1,126 @@
+"""全平台版本号管理、在线检查更新（/v1/oa/releases/check）与管理员发版同步端到端测试"""
+
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+
+def test_release_seed_and_public_check_update(client: TestClient):
+    # 1. 免登录查询历史发行清单，默认自动从 RELEASE.json 导入 1.0.0 ~ 1.4.0 共 5 个版本
+    r_list = client.get("/v1/oa/releases")
+    assert r_list.status_code == 200
+    body = r_list.json()
+    assert body["current"]["version"] == "1.4.0"
+    assert body["current"]["version_code"] == 5
+    versions = [item["version"] for item in body["items"]]
+    assert "1.4.0" in versions and "1.3.0" in versions and "1.0.0" in versions
+    assert len(body["packages"]) >= 5
+
+    # 2. 旧版本 1.3.0 检查更新 -> has_update=True
+    r_old = client.get("/v1/oa/releases/check?platform=android&current_version=1.3.0&version_code=4")
+    assert r_old.status_code == 200
+    d_old = r_old.json()
+    assert d_old["has_update"] is True
+    assert d_old["latest_version"] == "1.4.0"
+    assert d_old["latest_version_code"] == 5
+    assert d_old["is_force"] is False
+    assert len(d_old["notes"]) >= 2
+    assert "/download/" in d_old["download_url"]
+
+    # 3. 初始默认 0.0.0（Web 老版）检查更新 -> has_update=True
+    r_web_old = client.get("/v1/oa/releases/check?platform=web&current_version=0.0.0")
+    assert r_web_old.status_code == 200
+    assert r_web_old.json()["has_update"] is True
+
+    # 4. 最新版本 1.4.0 检查更新 -> has_update=False
+    r_cur = client.get("/v1/oa/releases/check?platform=windows&current_version=1.4.0&version_code=5")
+    assert r_cur.status_code == 200
+    assert r_cur.json()["has_update"] is False
+
+
+def test_release_publish_rbac_force_update_and_delete_guard(client: TestClient, admin_headers, make_headers):
+    # 先确保有一个普通员工
+    r_emp = client.post(
+        "/v1/oa/org/members",
+        headers=admin_headers,
+        json={"uid": "u_rel_emp", "real_name": "普通测试员", "job_title": "专员"},
+    )
+    assert r_emp.status_code == 200
+
+    # 1. 普通员工尝试发布版本 -> 403 拒绝
+    r_forbid = client.post(
+        "/v1/oa/releases",
+        headers=make_headers("u_rel_emp"),
+        json={
+            "version": "1.5.0",
+            "title": "越权版本",
+            "notes": ["非法发布"],
+        },
+    )
+    assert r_forbid.status_code == 403
+
+    # 2. 超级管理员发布 1.5.0（强制更新 is_force=True）
+    r_pub = client.post(
+        "/v1/oa/releases",
+        headers=admin_headers,
+        json={
+            "version": "1.5.0",
+            "version_code": 6,
+            "title": "安全加固与强制升级版本",
+            "hero_tagline": "企业级安全加固与全端体验升级",
+            "notes": ["修复关键安全策略", "优化审批中心移动端手势"],
+            "is_force": True,
+            "set_as_current": True,
+        },
+    )
+    assert r_pub.status_code == 200
+    rel_150 = r_pub.json()["release"]
+    assert rel_150["version"] == "1.5.0"
+    assert rel_150["is_force"] is True
+    assert rel_150["is_current"] is True
+
+    # 3. 检查更新接口立刻对 1.4.0 返回 has_update=True 且 is_force=True
+    r_chk = client.get("/v1/oa/releases/check?platform=ios&current_version=1.4.0&version_code=5")
+    assert r_chk.status_code == 200
+    chk = r_chk.json()
+    assert chk["has_update"] is True
+    assert chk["latest_version"] == "1.5.0"
+    assert chk["is_force"] is True
+
+    # 4. 当前生效正式版不可删除
+    r_del_cur = client.delete(f"/v1/oa/releases/{rel_150['id']}", headers=admin_headers)
+    assert r_del_cur.status_code == 400
+
+    # 5. 修改为非强制更新，并可删除一条历史非当前版本
+    r_edit = client.put(
+        f"/v1/oa/releases/{rel_150['id']}",
+        headers=admin_headers,
+        json={
+            "version": "1.5.0",
+            "version_code": 6,
+            "title": "安全加固版本(已解除强更)",
+            "notes": ["修复关键安全策略", "支持非强制平滑升级"],
+            "is_force": False,
+            "set_as_current": True,
+        },
+    )
+    assert r_edit.status_code == 200
+    assert r_edit.json()["release"]["is_force"] is False
+
+    # 新增一个历史草稿并删除验证
+    r_draft = client.post(
+        "/v1/oa/releases",
+        headers=admin_headers,
+        json={
+            "version": "1.4.9",
+            "version_code": 5,
+            "title": "临时预览草稿",
+            "notes": ["草稿记录"],
+            "is_force": False,
+            "set_as_current": False,
+        },
+    )
+    assert r_draft.status_code == 200
+    draft_id = r_draft.json()["release"]["id"]
+    r_del_ok = client.delete(f"/v1/oa/releases/{draft_id}", headers=admin_headers)
+    assert r_del_ok.status_code == 200

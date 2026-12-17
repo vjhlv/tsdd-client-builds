@@ -16,6 +16,7 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
+SCRIPT_DIR = Path(__file__).resolve().parent
 SRC = Path(os.environ.get("ENPU_SRC_DIR", "src"))
 ASSETS = Path(os.environ.get("ENPU_ASSETS_DIR", "builder/brand"))
 WIN7_COMPAT = os.environ.get("ENPU_WIN7_COMPAT", "").strip() == "1"
@@ -27,6 +28,23 @@ if API_BASE.endswith("/v1"):
 API_V1 = f"{API_BASE}/v1/"
 API_HOST = (urlparse(API_BASE).hostname or "").strip().lower()
 ROOT_DOMAIN = API_HOST[4:] if API_HOST.startswith("api.") else API_HOST
+
+
+def load_release_meta() -> tuple[str, int]:
+    """从仓库单一权威版本源 RELEASE.json 读取语义化版本号与构建号"""
+    rel_file = SCRIPT_DIR.parent / "RELEASE.json"
+    if rel_file.is_file():
+        try:
+            data = json.loads(rel_file.read_text(encoding="utf-8"))
+            ver = str(data.get("current_version") or "1.4.0").strip().lstrip("v")
+            code = int(data.get("version_code") or 5)
+            return ver, code
+        except Exception:
+            pass
+    return "1.4.0", 5
+
+
+RELEASE_VERSION, RELEASE_VERSION_CODE = load_release_meta()
 
 ENPU_THEME_CSS = """
 /* =========================================================
@@ -542,8 +560,23 @@ def patch_html_strings_and_css():
     app_tsx = SRC / "packages/tsdaodaobase/src/App.tsx"
     a = app_tsx.read_text(encoding="utf-8")
     a = a.replace('appName: string = "唐僧叨叨";', 'appName: string = "恩普内部通信";')
+    a = re.sub(
+        r'appVersion:\s*string\s*=\s*"[^"]*"',
+        f'appVersion: string = "{RELEASE_VERSION}"',
+        a,
+        count=1,
+    )
     a = a.replace('themeColor: string = "#E46342";', 'themeColor: string = "#4A90E2";')
     app_tsx.write_text(a, encoding="utf-8")
+
+    web_pkg = SRC / "apps/web/package.json"
+    if web_pkg.exists():
+        try:
+            pkg_obj = json.loads(web_pkg.read_text(encoding="utf-8"))
+            pkg_obj["version"] = RELEASE_VERSION
+            web_pkg.write_text(json.dumps(pkg_obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        except Exception as exc:
+            print(f"[Web/Desktop] 更新 apps/web/package.json version 跳过: {exc}")
 
     login_tsx = SRC / "packages/tsdaodaologin/src/login.tsx"
     lt = login_tsx.read_text(encoding="utf-8")

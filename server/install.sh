@@ -349,6 +349,9 @@ if [[ -f "${SCRIPT_DIR}/oa/main.py" ]]; then
   mkdir -p "${INSTALL_DIR}/oa" "${INSTALL_DIR}/oa/uploads" "${INSTALL_DIR}/oa/web_dist"
   cp "${SCRIPT_DIR}/oa/main.py" "${INSTALL_DIR}/oa/main.py"
   cp "${SCRIPT_DIR}/oa/requirements.txt" "${INSTALL_DIR}/oa/requirements.txt"
+  if [[ -f "${REPO_ROOT}/RELEASE.json" ]]; then
+    cp "${REPO_ROOT}/RELEASE.json" "${INSTALL_DIR}/oa/RELEASE.json"
+  fi
   rm -rf "${INSTALL_DIR}/oa/enpu_oa"
   cp -R "${SCRIPT_DIR}/oa/enpu_oa" "${INSTALL_DIR}/oa/enpu_oa"
 

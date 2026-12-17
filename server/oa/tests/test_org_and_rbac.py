@@ -57,7 +57,8 @@ def test_seed_defaults_ready(client: TestClient, admin_headers: dict[str, str]):
     menu_tree = menu_data["tree"]
     flat_menus = menu_data["flat"]
     assert len(menu_tree) == 3  # org, rbac, wf 三大一级目录
-    assert len(flat_menus) == 17
+    assert len(flat_menus) >= 18
+    assert "sys:release:manage" in {m["perm_code"] for m in flat_menus}
     dir_types = {m["menu_type"] for m in menu_tree}
     assert dir_types == {"DIR"}
     # 验证存在完整的 DIR -> MENU -> BTN 三层深度

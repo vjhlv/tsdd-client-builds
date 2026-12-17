@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """恩普内部通信（方案B · 雾光淡蓝）iOS 客户端定制与 Xcode 16/26 兼容补丁脚本（参数化支持任意 API URL）"""
+import json
 import os
 import re
 import sys
@@ -11,6 +12,7 @@ from svg_utils import render_svg_rgba
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
+SCRIPT_DIR = Path(__file__).resolve().parent
 SRC = Path(os.environ.get("ENPU_SRC_DIR", "src"))
 ASSETS = Path(os.environ.get("ENPU_ASSETS_DIR", "builder/brand"))
 RAW_API = os.environ.get("ENPU_API_URL", "").strip().rstrip("/")
@@ -21,6 +23,23 @@ parsed = urlparse(RAW_API if "://" in RAW_API else f"https://{RAW_API}")
 SERVER_HOST = parsed.netloc
 HTTPS_ON = "true" if parsed.scheme.lower() == "https" else "false"
 assert SERVER_HOST, f"无法解析 ENPU_API_URL 主机名: {RAW_API}"
+
+
+def load_release_meta() -> tuple[str, int]:
+    """从仓库单一权威版本源 RELEASE.json 读取语义化版本号与构建号"""
+    rel_file = SCRIPT_DIR.parent / "RELEASE.json"
+    if rel_file.is_file():
+        try:
+            data = json.loads(rel_file.read_text(encoding="utf-8"))
+            ver = str(data.get("current_version") or "1.4.0").strip().lstrip("v")
+            code = int(data.get("version_code") or 5)
+            return ver, code
+        except Exception:
+            pass
+    return "1.4.0", 5
+
+
+RELEASE_VERSION, RELEASE_VERSION_CODE = load_release_meta()
 
 
 def patch_xcode_compat():
@@ -96,6 +115,18 @@ def patch_api_and_branding():
         count=1,
     )
     assert cam_n == 1 and mic_n == 1, f"Info.plist 相机/麦克风权限描述更新失败: cam={cam_n}, mic={mic_n}"
+    ptxt, _ = re.subn(
+        r"(<key>CFBundleShortVersionString</key>\s*<string>)[^<]*(</string>)",
+        rf"\g<1>{RELEASE_VERSION}\g<2>",
+        ptxt,
+        count=1,
+    )
+    ptxt, _ = re.subn(
+        r"(<key>CFBundleVersion</key>\s*<string>)[^<]*(</string>)",
+        rf"\g<1>{RELEASE_VERSION_CODE}\g<2>",
+        ptxt,
+        count=1,
+    )
     plist.write_text(ptxt, encoding="utf-8", newline="\n")
 
     cfg = SRC / "Modules/WuKongBase/WuKongBase/Classes/WKAppConfig.m"

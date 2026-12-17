@@ -350,3 +350,29 @@ class WfTimeline(Base):
     attachments_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     signature_data: Mapped[str] = mapped_column(Text, default="", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+
+
+# ==============================================================================
+# 四、全平台版本号管理与客户端在线更新发行记录（enpu_sys_release）
+# ==============================================================================
+
+
+class SysRelease(Base):
+    __tablename__ = "enpu_sys_release"
+    __table_args__ = (
+        UniqueConstraint("version", name="uk_enpu_sys_release_version"),
+        Index("idx_enpu_sys_release_code", "version_code"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    version: Mapped[str] = mapped_column(String(32), nullable=False)
+    version_code: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    release_date: Mapped[str] = mapped_column(String(32), default="", nullable=False)
+    title: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    hero_tagline: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    notes_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    is_force: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_current: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    published_by: Mapped[str] = mapped_column(String(64), default="system", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)

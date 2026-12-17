@@ -16,6 +16,10 @@ Environment=WUKONGIM_API_URL=http://127.0.0.1:5001
 Environment=TS_WUKONGIM_APIURL=http://127.0.0.1:5001
 Environment=OA_UPLOAD_DIR=__INSTALL_DIR__/oa/uploads
 Environment=OA_STATIC_WEB_DIR=__INSTALL_DIR__/oa/web_dist
+Environment=OA_DOWNLOAD_DIR=/var/www/tsdd-download
+Environment=OA_RELEASE_JSON=__INSTALL_DIR__/oa/RELEASE.json
+Environment=OA_RENDER_DOWNLOAD_SCRIPT=/opt/enpu-im/server/scripts/render-download-page.py
+Environment=OA_LOGO_SVG=/opt/enpu-im/brand/enpu-logo-rounded.svg
 ExecStart=__INSTALL_DIR__/oa/.venv/bin/python __INSTALL_DIR__/oa/main.py
 Restart=always
 RestartSec=3

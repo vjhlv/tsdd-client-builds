@@ -575,7 +575,83 @@ completionHandler:(void (^)(BOOL))completionHandler {
     dispatch_async(dispatch_get_main_queue(), ^{
         [self refreshBadgeFromServer];
         [self syncFloatingEntryAttachment];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self checkAppUpdateManual:NO];
+        });
     });
+}
+
+- (NSString *)installedVersionString {
+    NSString *ver = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    return (ver.length > 0) ? ver : @"1.0.0";
+}
+
+- (void)checkAppUpdateManual:(BOOL)manual {
+    NSString *origin = [self apiOrigin];
+    if (origin.length == 0) {
+        return;
+    }
+    NSString *curVer = [self installedVersionString];
+    NSString *curBuild = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"1";
+    NSString *urlStr = [NSString stringWithFormat:@"%@/v1/oa/releases/check?platform=ios&current_version=%@&version_code=%@",
+                        origin, enpuOaQueryEncode(curVer), enpuOaQueryEncode(curBuild)];
+    NSURL *url = [NSURL URLWithString:urlStr];
+    if (!url) {
+        return;
+    }
+    NSURLRequest *req = [NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
+    [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error) {
+        if (error || !data) {
+            return;
+        }
+        id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if (![obj isKindOfClass:[NSDictionary class]]) {
+            return;
+        }
+        NSDictionary *dict = (NSDictionary *)obj;
+        BOOL hasUpdate = [dict[@"has_update"] boolValue];
+        NSString *latestVer = [dict[@"latest_version"] isKindOfClass:[NSString class]] ? dict[@"latest_version"] : curVer;
+        NSString *title = [dict[@"title"] isKindOfClass:[NSString class]] ? dict[@"title"] : @"新版本已发布";
+        BOOL isForce = [dict[@"is_force"] boolValue];
+        NSString *portalUrl = [dict[@"download_url"] isKindOfClass:[NSString class]] ? dict[@"download_url"] : @"";
+        NSArray *notes = [dict[@"notes"] isKindOfClass:[NSArray class]] ? dict[@"notes"] : @[];
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIViewController *topVC = enpuOaTopViewController();
+            if (!topVC) {
+                return;
+            }
+            if (!hasUpdate) {
+                if (manual) {
+                    UIAlertController *upToDate = [UIAlertController alertControllerWithTitle:@"已是最新版本"
+                                                                                      message:[NSString stringWithFormat:@"当前版本：v%@", curVer]
+                                                                               preferredStyle:UIAlertControllerStyleAlert];
+                    [upToDate addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
+                    [topVC presentViewController:upToDate animated:YES completion:nil];
+                }
+                return;
+            }
+            NSMutableString *msg = [NSMutableString stringWithFormat:@"当前版本：v%@ → 最新版本：v%@\n\n", curVer, latestVer];
+            for (id item in notes) {
+                if ([item isKindOfClass:[NSString class]] && [(NSString *)item length] > 0) {
+                    [msg appendFormat:@"• %@\n", item];
+                }
+            }
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"发现新版本 v%@ · %@", latestVer, title]
+                                                                           message:[msg stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
+                                                                    preferredStyle:UIAlertControllerStyleAlert];
+            if (!isForce) {
+                [alert addAction:[UIAlertAction actionWithTitle:@"稍后提醒" style:UIAlertActionStyleCancel handler:nil]];
+            }
+            [alert addAction:[UIAlertAction actionWithTitle:@"前往下载更新" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction * _Nonnull action) {
+                NSURL *u = [NSURL URLWithString:portalUrl];
+                if (u) {
+                    [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:nil];
+                }
+            }]];
+            [topVC presentViewController:alert animated:YES completion:nil];
+        });
+    }] resume];
 }
 
 - (void)appLogout {
@@ -691,6 +767,20 @@ completionHandler:(void (^)(BOOL))completionHandler {
         };
         return ((id (*)(id, SEL, NSString *, UIImage *, dispatch_block_t))objc_msgSend)(meCls, initSel, @"企业组织架构", icon, clickBlock);
     } category:@"me" sort:9550];
+
+    [[WKApp shared] setMethod:@"me.enpu.check.update" handler:^id _Nullable(__unused id _Nonnull param) {
+        Class meCls = NSClassFromString(@"WKMeItem");
+        SEL initSel = NSSelectorFromString(@"initWithTitle:icon:onClick:");
+        if (!meCls || ![meCls respondsToSelector:initSel]) {
+            return nil;
+        }
+        UIImage *icon = enpuOaRenderBadgeIcon(@"arrow.down.circle.fill", 26.0, 6.0, 12.5);
+        NSString *title = [NSString stringWithFormat:@"版本与检查更新 (v%@)", [weakSelf installedVersionString]];
+        void (^clickBlock)(void) = ^{
+            [weakSelf checkAppUpdateManual:YES];
+        };
+        return ((id (*)(id, SEL, NSString *, UIImage *, dispatch_block_t))objc_msgSend)(meCls, initSel, title, icon, clickBlock);
+    } category:@"me" sort:9500];
 
     // 4. 「通讯录」顶部固定栏（动态反射调用 WKContactsHeaderItem initWithSid:title:icon:moduleID:onClick:）
     [[WKApp shared] setMethod:@"contacts.header.enpu.org" handler:^id _Nullable(__unused id _Nonnull param) {

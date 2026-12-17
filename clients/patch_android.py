@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """恩普内部通信（方案B · 雾光淡蓝）Android 客户端定制补丁脚本（含后台保活、高优先级通知与原生 1v1 WebRTC 音视频通话）"""
+import json
 import os
 import re
 import sys
@@ -20,6 +21,23 @@ if not API_URL:
     raise SystemExit("错误：请通过环境变量 ENPU_API_URL 指定服务端 API 地址（如 https://api.im.enpu.com）")
 if API_URL.endswith("/v1"):
     API_URL = API_URL[:-3]
+
+
+def load_release_meta() -> tuple[str, int]:
+    """从仓库单一权威版本源 RELEASE.json 读取语义化版本号与构建号"""
+    rel_file = SCRIPT_DIR.parent / "RELEASE.json"
+    if rel_file.is_file():
+        try:
+            data = json.loads(rel_file.read_text(encoding="utf-8"))
+            ver = str(data.get("current_version") or "1.4.0").strip().lstrip("v")
+            code = int(data.get("version_code") or 5)
+            return ver, code
+        except Exception:
+            pass
+    return "1.4.0", 5
+
+
+RELEASE_VERSION, RELEASE_VERSION_CODE = load_release_meta()
 
 
 def write_lf(path: Path, text: str) -> None:
@@ -260,11 +278,11 @@ def patch_api_and_gradle():
     assert "android {" in g, "未找到 app/build.gradle 中的 android {"
     g = g.replace("android {", signing_block, 1)
 
-    # 升级版本号到 v1.2.0 (versionCode 3)
-    g, vc_cnt = re.subn(r"\bversionCode\s+1\b", "versionCode 3", g, count=1)
-    assert vc_cnt == 1, "未匹配到 app/build.gradle 中的 versionCode 1"
-    g, vn_cnt = re.subn(r'\bversionName\s+"1\.0"', 'versionName "1.2.0"', g, count=1)
-    assert vn_cnt == 1, '未匹配到 app/build.gradle 中的 versionName "1.0"'
+    # 从 RELEASE.json 自动同步版本号（versionCode / versionName）
+    g, vc_cnt = re.subn(r"\bversionCode\s+\d+\b", f"versionCode {RELEASE_VERSION_CODE}", g, count=1)
+    assert vc_cnt == 1, "未匹配到 app/build.gradle 中的 versionCode"
+    g, vn_cnt = re.subn(r'\bversionName\s+"[^"]+"', f'versionName "{RELEASE_VERSION}"', g, count=1)
+    assert vn_cnt == 1, '未匹配到 app/build.gradle 中的 versionName'
 
     # 注入 WebRTC 与 OkHttp 依赖
     rtc_deps = (
@@ -290,7 +308,7 @@ def patch_api_and_gradle():
     assert "io.github.webrtc-sdk:android:125.6422.07" in g_new, "WebRTC 依赖注入校验失败"
     assert "com.squareup.okhttp3:okhttp:4.12.0" in g_new, "OkHttp 依赖注入校验失败"
     write_lf(gradle_file, g_new)
-    print(f"[Android] API ({API_URL})、v1.2.0 版本号、WebRTC 依赖与签名配置完成")
+    print(f"[Android] API ({API_URL})、v{RELEASE_VERSION} (code={RELEASE_VERSION_CODE})、WebRTC 依赖与签名配置完成")
 
 
 def patch_background_push_and_keepalive():

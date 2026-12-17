@@ -6,6 +6,7 @@ import {
   Lock,
   LogOut,
   RefreshCw,
+  Rocket,
   ShieldCheck,
   User,
   Users,
@@ -22,9 +23,10 @@ import { AdminOrgRbacView } from "./components/AdminOrgRbacView";
 import { ApprovalWorkspace } from "./components/ApprovalWorkspace";
 import { FlowDesignerView } from "./components/FlowDesignerView";
 import { OrgDirectoryView } from "./components/OrgDirectoryView";
+import { ReleaseManagerView } from "./components/ReleaseManagerView";
 import { DeptNode, MemberProfile, UserContextResponse } from "./types";
 
-type NavTabKey = "approval" | "org" | "designer" | "admin";
+type NavTabKey = "approval" | "org" | "designer" | "admin" | "releases";
 
 function extractRawOrigin(apiBase: string): string {
   if (!apiBase || !apiBase.startsWith("http")) return "";
@@ -40,6 +42,7 @@ export const App: React.FC = () => {
     const params = new URLSearchParams(window.location.search);
     const rawTab = (params.get("tab") || "").toLowerCase();
     if (rawTab === "designer" || rawTab === "ledger") return "designer";
+    if (rawTab === "releases" || rawTab === "version") return "releases";
     return initialAuth.initialTab;
   });
 
@@ -47,10 +50,11 @@ export const App: React.FC = () => {
   const [userCtx, setUserCtx] = useState<UserContextResponse | null>(null);
   const [deptTree, setDeptTree] = useState<DeptNode[]>([]);
   const [members, setMembers] = useState<MemberProfile[]>([]);
+  const [liveVersion, setLiveVersion] = useState<string>("");
   const [bootLoading, setBootLoading] = useState<boolean>(Boolean(initialAuth.token));
 
   // 独立管理后台登录表单状态
-  const [loginUsername, setLoginUsername] = useState("admin");
+  const [loginUsername, setLoginUsername] = useState("superAdmin");
   const [loginPassword, setLoginPassword] = useState("");
   const [loginSubmitting, setLoginSubmitting] = useState(false);
   const [loginError, setLoginError] = useState("");
@@ -79,14 +83,18 @@ export const App: React.FC = () => {
     }
     if (!silent) setBootLoading(true);
     try {
-      const [meRes, deptRes, memRes] = await Promise.all([
+      const [meRes, deptRes, memRes, relRes] = await Promise.all([
         client.request<UserContextResponse>("/auth/me"),
         client.request<{ tree: DeptNode[] }>("/org/depts/tree"),
         client.request<{ items: MemberProfile[] }>("/org/members"),
+        client.request<{ current?: { version?: string } }>("/releases").catch(() => ({ current: undefined })),
       ]);
       setUserCtx(meRes);
       setDeptTree(deptRes.tree || []);
       setMembers(memRes.items || []);
+      if (relRes?.current?.version) {
+        setLiveVersion(relRes.current.version);
+      }
       setLoginError("");
     } catch (err: any) {
       clearAuthSession();
@@ -153,7 +161,7 @@ export const App: React.FC = () => {
         return;
       }
 
-      if (data.tab && ["approval", "org", "designer", "admin"].includes(String(data.tab))) {
+      if (data.tab && ["approval", "org", "designer", "admin", "releases"].includes(String(data.tab))) {
         setActiveTab(data.tab as NavTabKey);
       }
     };
@@ -184,6 +192,11 @@ export const App: React.FC = () => {
       hasPerm("org:member:manage") ||
       hasPerm("rbac:role:view"),
     [hasPerm]
+  );
+
+  const showReleaseTab = useMemo(
+    () => hasPerm("sys:release:manage") || Boolean(userCtx?.security.is_super_admin),
+    [hasPerm, userCtx]
   );
 
   // 若初始 URL 请求了无权限的管理标签，自动回退到审批中心
@@ -390,6 +403,17 @@ export const App: React.FC = () => {
         <div className="oa-brand">
           <span className="oa-brand-logo">EP</span>
           <span>恩普审批工作台</span>
+          {liveVersion && (
+            <button
+              type="button"
+              className="oa-tag oa-tag-RUNNING"
+              style={{ border: "none", cursor: "pointer", fontFamily: "monospace" }}
+              title="查看历史版本与在线更新状态"
+              onClick={() => setActiveTab("releases")}
+            >
+              v{liveVersion}
+            </button>
+          )}
           <span
             className="oa-brand-sub"
             style={{ fontSize: 12, fontWeight: 500, color: "#8798AD" }}
@@ -439,6 +463,17 @@ export const App: React.FC = () => {
             >
               <Building2 size={16} />
               组织与权限管理
+            </button>
+          )}
+
+          {showReleaseTab && (
+            <button
+              type="button"
+              className={`oa-nav-tab ${activeTab === "releases" ? "active" : ""}`}
+              onClick={() => setActiveTab("releases")}
+            >
+              <Rocket size={16} />
+              版本与更新
             </button>
           )}
         </nav>
@@ -533,6 +568,15 @@ export const App: React.FC = () => {
             members={members}
             deptTree={deptTree}
             onReloadOrgData={reloadOrgData}
+            onToast={showToast}
+          />
+        )}
+
+        {activeTab === "releases" && (
+          <ReleaseManagerView
+            api={apiRef.current}
+            userCtx={userCtx}
+            onVersionChanged={(v) => setLiveVersion(v)}
             onToast={showToast}
           />
         )}

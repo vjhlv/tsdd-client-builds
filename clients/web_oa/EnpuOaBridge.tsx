@@ -18,6 +18,18 @@ interface EnpuOaModalState {
   instanceId: number;
 }
 
+interface EnpuUpdateModalState {
+  visible: boolean;
+  latestVersion: string;
+  currentVersion: string;
+  title: string;
+  notes: string[];
+  downloadUrl: string;
+  portalUrl: string;
+  isForce: boolean;
+  isWebMode: boolean;
+}
+
 function renderApprovalMenuIcon(selected: boolean): JSX.Element {
   return (
     <span className={`enpu-oa-menu-icon ${selected ? "selected" : ""}`}>
@@ -72,6 +84,19 @@ export class EnpuOaBridge {
   private instanceSubscribers = new Set<(instId: number) => void>();
   private modalState: EnpuOaModalState = { visible: false, instanceId: 0 };
   private modalSubscribers = new Set<(s: EnpuOaModalState) => void>();
+  private updateState: EnpuUpdateModalState = {
+    visible: false,
+    latestVersion: "",
+    currentVersion: "",
+    title: "",
+    notes: [],
+    downloadUrl: "",
+    portalUrl: "",
+    isForce: false,
+    isWebMode: false,
+  };
+  private updateSubscribers = new Set<(s: EnpuUpdateModalState) => void>();
+  private checkedUpdateOnce = false;
 
   private constructor() {}
 
@@ -85,9 +110,82 @@ export class EnpuOaBridge {
 
     // 定时轮询同步红点与登录状态切换
     this.refreshBadgeFromServer();
+    window.setTimeout(() => {
+      this.checkForUpdates(false);
+    }, 3500);
     this.pollTimer = window.setInterval(() => {
       this.refreshBadgeFromServer();
     }, 45_000);
+  }
+
+  public subscribeUpdate(listener: (s: EnpuUpdateModalState) => void): () => void {
+    this.updateSubscribers.add(listener);
+    listener(this.updateState);
+    return () => {
+      this.updateSubscribers.delete(listener);
+    };
+  }
+
+  public closeUpdateModal(): void {
+    if (this.updateState.isForce) return;
+    try {
+      if (this.updateState.latestVersion) {
+        sessionStorage.setItem(`enpu_skip_ver_${this.updateState.latestVersion}`, "1");
+      }
+    } catch (_e) {}
+    this.updateState = { ...this.updateState, visible: false };
+    this.updateSubscribers.forEach((fn) => fn(this.updateState));
+  }
+
+  public async checkForUpdates(manual = false): Promise<void> {
+    if (!manual && this.checkedUpdateOnce) return;
+    const { apiOrigin, oaWebOrigin } = this.getEndpoints();
+    const base = apiOrigin || oaWebOrigin;
+    if (!base) return;
+    this.checkedUpdateOnce = true;
+
+    const isElectron = Boolean((window as any).__POWERED_ELECTRON__ || (window as any).__TAURI_IPC__);
+    const ua = typeof navigator !== "undefined" ? navigator.userAgent || "" : "";
+    const platform = !isElectron
+      ? "web"
+      : /Mac OS X|Macintosh/i.test(ua)
+      ? "macos"
+      : "windows";
+    const curVer = String((WKApp.config as any)?.appVersion || "0.0.0").trim() || "0.0.0";
+
+    try {
+      const resp = await fetch(
+        `${base}/v1/oa/releases/check?platform=${encodeURIComponent(platform)}&current_version=${encodeURIComponent(curVer)}`
+      );
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (!data?.has_update) return;
+
+      const latestVer = String(data.latest_version || "");
+      const isForce = Boolean(data.is_force);
+      if (!manual && !isForce && latestVer) {
+        try {
+          if (sessionStorage.getItem(`enpu_skip_ver_${latestVer}`) === "1") {
+            return;
+          }
+        } catch (_e) {}
+      }
+
+      this.updateState = {
+        visible: true,
+        latestVersion: latestVer,
+        currentVersion: curVer,
+        title: String(data.title || "发现新版本"),
+        notes: Array.isArray(data.notes) ? data.notes.map(String) : [],
+        downloadUrl: String(data.download_url || data.portal_url || `${oaWebOrigin}/download/`),
+        portalUrl: String(data.portal_url || `${oaWebOrigin}/download/`),
+        isForce,
+        isWebMode: !isElectron,
+      };
+      this.updateSubscribers.forEach((fn) => fn(this.updateState));
+    } catch (_e) {
+      // 网络波动静默忽略
+    }
   }
 
   public getEndpoints(): EnpuOaEndpoints {
@@ -292,7 +390,13 @@ export class EnpuOaBridge {
       host.id = "enpu-oa-portal";
       document.body.appendChild(host);
     }
-    ReactDOM.render(<EnpuOaDetailModal />, host);
+    ReactDOM.render(
+      <>
+        <EnpuOaDetailModal />
+        <EnpuAppUpdateModal />
+      </>,
+      host
+    );
   }
 
   private bindRealtimeListeners(): void {
@@ -474,6 +578,97 @@ const EnpuOaDetailModal: React.FC = () => {
         ) : (
           <div className="enpu-oa-empty-tip">请先登录后查看审批单详情</div>
         )}
+      </div>
+    </div>
+  );
+};
+
+const EnpuAppUpdateModal: React.FC = () => {
+  const [upd, setUpd] = useState<EnpuUpdateModalState>({
+    visible: false,
+    latestVersion: "",
+    currentVersion: "",
+    title: "",
+    notes: [],
+    downloadUrl: "",
+    portalUrl: "",
+    isForce: false,
+    isWebMode: false,
+  });
+
+  useEffect(() => {
+    return EnpuOaBridge.shared.subscribeUpdate(setUpd);
+  }, []);
+
+  if (!upd.visible || !upd.latestVersion) {
+    return null;
+  }
+
+  return (
+    <div
+      className="enpu-oa-modal-backdrop"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !upd.isForce) {
+          EnpuOaBridge.shared.closeUpdateModal();
+        }
+      }}
+    >
+      <div className="enpu-update-card">
+        <div className="enpu-update-header">
+          <div>
+            <div className="enpu-update-badge">发现新版本 v{upd.latestVersion}</div>
+            <div className="enpu-update-title">{upd.title}</div>
+          </div>
+          {!upd.isForce && (
+            <button
+              type="button"
+              className="enpu-oa-modal-close"
+              title="稍后提醒"
+              onClick={() => EnpuOaBridge.shared.closeUpdateModal()}
+            >
+              ×
+            </button>
+          )}
+        </div>
+        <div className="enpu-update-body">
+          <div className="enpu-update-meta">
+            当前版本：v{upd.currentVersion} → 最新版本：v{upd.latestVersion}
+          </div>
+          <ul className="enpu-update-notes">
+            {upd.notes.map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
+        </div>
+        <div className="enpu-update-footer">
+          {!upd.isForce && (
+            <button
+              type="button"
+              className="enpu-oa-modal-btn"
+              onClick={() => EnpuOaBridge.shared.closeUpdateModal()}
+            >
+              稍后提醒
+            </button>
+          )}
+          {upd.isWebMode ? (
+            <button
+              type="button"
+              className="enpu-update-primary-btn"
+              onClick={() => window.location.reload()}
+            >
+              立即刷新体验新版
+            </button>
+          ) : (
+            <a
+              className="enpu-update-primary-btn"
+              href={upd.downloadUrl}
+              target="_blank"
+              rel="noreferrer"
+            >
+              立即下载新版安装包
+            </a>
+          )}
+        </div>
       </div>
     </div>
   );
