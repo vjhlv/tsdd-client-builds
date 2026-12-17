@@ -4,7 +4,7 @@
 - 基于 Google Stitch + taste-design 精修的「方案 A 高定版」：
   支持「雾光（雾光青玉微彩）」默认主题与「深海（午夜蓝宝石撞色双调）」一键切换
 - 自动扫描下载目录内的 .apk / .ipa / .exe / .dmg，计算精确体积、更新时间、12 位展示摘要与 64 位完整 SHA-256
-- 自动探测当前 APK 内置特性识别线上版本（v1.2.0 / v1.1.0 / v1.0.0），亦支持 --version 显式指定
+- 自动探测当前 APK 内置特性识别线上版本（v1.3.0 / v1.2.0 / v1.1.0 / v1.0.0），亦支持 --version 显式指定
 - 内置离线矢量 SVG 二维码（segno）、设备系统自动推荐、微信扫码提示、5 章节技术手册与双栏更新记录
 - 零外部前端 CDN 依赖，内网与离线环境同样秒开
 """
@@ -87,17 +87,22 @@ def detect_live_version(apk: Optional[Path], forced: str = "auto") -> str:
     if apk and apk.exists():
         try:
             with zipfile.ZipFile(apk, "r") as zf:
+                has_oa = False
                 has_rtc = False
                 has_keepalive = False
                 for name in zf.namelist():
                     if not name.endswith(".dex"):
                         continue
                     data = zf.read(name)
+                    if b"EnpuOaManager" in data or b"EnpuOaWebActivity" in data:
+                        has_oa = True
+                        break
                     if b"EnpuCallActivity" in data or b"EnpuRtcManager" in data:
                         has_rtc = True
-                        break
                     if b"EnpuKeepAliveService" in data:
                         has_keepalive = True
+                if has_oa:
+                    return "v1.3.0"
                 if has_rtc:
                     return "v1.2.0"
                 if has_keepalive:
@@ -923,6 +928,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             <button type="button" data-set-style="sapphire">深海</button>
           </div>
           <a class="top-btn" href="__WEB_URL__/" target="_blank" rel="noopener">网页版直连 ↗</a>
+          <a class="top-btn" href="__WEB_URL__/oa-web/" target="_blank" rel="noopener">审批管理中心 ↗</a>
           <span class="online-pill"><span class="online-dot"></span>私有节点在线</span>
         </div>
       </div>
@@ -1133,6 +1139,20 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     <section class="changelog-section" id="changelog">
       <h2 class="sec-title">更新记录</h2>
       <div class="release-list">
+        <article class="release-row">
+          <div>
+            <span class="rel-ver __V130_VER_CLS__ mono">1.3.0</span>
+            <span class="rel-date mono">__V130_DATE__</span>
+            __V130_BADGE__
+          </div>
+          <ul class="rel-notes __V130_LIST_TONE__">
+            <li>正式上线对标企业微信的<strong>企业审批中心</strong>：聊天列表实时接收「审批通知」状态卡片并一键直达详情，支持同意、驳回、退回修改、转交、前后加签会审、手写电子签名、评论沟通与一键催办；提交前自动核算请假/加班时长、报销明细总额与财务人民币大写，并实时预览完整审批流程。</li>
+            <li>开箱内置 <strong>12 套公司高频审批模板</strong>（请假、加班、补卡、外出公干、出差申请、费用报销、采购申请、付款/借款、公章用印、物品领用、转正/离职交接、通用审批），预置按天数与金额自动升级上级领导加审及抄送人事/财务规则。</li>
+            <li>完善<strong>企业多级组织架构与分级角色数据权限</strong>：企业通讯录支持无限层级部门树、一人多部门兼职、部门主管标识、高管手机号隐藏保护、离职一键停用及点击同事直发消息；支持管理层全公司视图、部门主管本部门及下属台账、专岗专审等 5 级数据隔离与一键导出 Excel 审批报表。</li>
+            <li>配备<strong>零代码可视化表单与树形流程设计器</strong>：人事与行政可在后台自主新建审批表、配置审批人策略与分支条件，发布后全员手机与电脑端即时生效，无需重新安装客户端。</li>
+          </ul>
+        </article>
+
         <article class="release-row">
           <div>
             <span class="rel-ver __V120_VER_CLS__ mono">1.2.0</span>
@@ -1356,6 +1376,7 @@ def main() -> None:
 
     live_ver = detect_live_version(apk, args.version)
     live_ver_num = live_ver.lstrip("v")
+    is_v130_live = live_ver >= "v1.3.0"
     is_v120_live = live_ver >= "v1.2.0"
 
     apk_meta = build_file_meta(apk, "下载 Android / 鸿蒙安装包 (.apk)", "下载 .apk ↓")
@@ -1476,8 +1497,25 @@ def main() -> None:
         f"{apk_meta['name']} · {apk_meta['size']}" if apk_meta["exists"] == "1" else f"{portal_host}/download/"
     )
 
-    if is_v120_live:
+    if is_v130_live:
+        hero_tagline = "内置企业审批中心、组织架构权限与 1v1 加密音视频通话"
+        v130_ver_cls = "current"
+        v130_badge = '<span class="sem-badge emerald">当前正式版</span>'
+        v130_list_tone = "emerald"
+        v130_date = apk_meta["date"] or latest_date
+        v120_ver_cls = ""
+        v120_badge = '<span class="sem-badge slate">历史版本</span>'
+        v120_list_tone = "slate"
+        v120_date = "2026-12-17"
+        v110_ver_cls = ""
+        v110_badge = '<span class="sem-badge slate">历史版本</span>'
+        v110_list_tone = "slate"
+    elif is_v120_live:
         hero_tagline = "内置私有节点直连与 1v1 加密音视频通话"
+        v130_ver_cls = ""
+        v130_badge = '<span class="sem-badge amber">构建上线中</span>'
+        v130_list_tone = "amber"
+        v130_date = "2026-12-17"
         v120_ver_cls = "current"
         v120_badge = '<span class="sem-badge emerald">当前正式版</span>'
         v120_list_tone = "emerald"
@@ -1487,6 +1525,10 @@ def main() -> None:
         v110_list_tone = "slate"
     else:
         hero_tagline = "内置私有节点直连，免配置服务器"
+        v130_ver_cls = ""
+        v130_badge = '<span class="sem-badge amber">构建上线中</span>'
+        v130_list_tone = "amber"
+        v130_date = "2026-12-17"
         v120_ver_cls = ""
         v120_badge = '<span class="sem-badge amber">构建上线中</span>'
         v120_list_tone = "amber"
@@ -1527,6 +1569,10 @@ def main() -> None:
         "__QR_APK__": qr_apk,
         "__QR_PORTAL__": qr_portal,
         "__QR_APK_CAPTION__": html.escape(qr_apk_caption),
+        "__V130_VER_CLS__": v130_ver_cls,
+        "__V130_DATE__": html.escape(v130_date),
+        "__V130_BADGE__": v130_badge,
+        "__V130_LIST_TONE__": v130_list_tone,
         "__V120_VER_CLS__": v120_ver_cls,
         "__V120_DATE__": html.escape(v120_date),
         "__V120_BADGE__": v120_badge,
