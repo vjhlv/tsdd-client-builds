@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""恩普内部通信（方案B · 雾光淡蓝）Android 客户端定制补丁脚本（参数化支持任意服务端 API URL）"""
+"""恩普内部通信（方案B · 雾光淡蓝）Android 客户端定制补丁脚本（含后台保活与高优先级通知修复）"""
 import os
 import re
 import sys
@@ -17,6 +17,170 @@ if not API_URL:
     raise SystemExit("错误：请通过环境变量 ENPU_API_URL 指定服务端 API 地址（如 https://api.im.enpu.com）")
 if API_URL.endswith("/v1"):
     API_URL = API_URL[:-3]
+
+KEEPALIVE_SERVICE_KT = """package com.test.demo2
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.text.TextUtils
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.chat.base.config.WKConfig
+import com.chat.uikit.TabActivity
+import com.chat.uikit.WKUIKitApplication
+import com.test.ts.R
+
+/**
+ * 恩普内部通信后台消息通道保活前台服务
+ * 防止无厂商离线推送通道时，国产系统在切后台/锁屏后冻结 TCP 5100 长连接
+ */
+class EnpuKeepAliveService : Service() {
+
+    companion object {
+        private const val CHANNEL_ID = "enpu_keepalive_v1"
+        private const val NOTIFY_ID = 9001
+
+        fun start(context: Context) {
+            if (TextUtils.isEmpty(WKConfig.getInstance().token)) {
+                return
+            }
+            try {
+                val intent = Intent(context.applicationContext, EnpuKeepAliveService::class.java)
+                ContextCompat.startForegroundService(context.applicationContext, intent)
+            } catch (_: Throwable) {
+            }
+        }
+
+        fun stop(context: Context) {
+            try {
+                val intent = Intent(context.applicationContext, EnpuKeepAliveService::class.java)
+                context.applicationContext.stopService(intent)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val logoutWatcher = object : Runnable {
+        override fun run() {
+            if (TextUtils.isEmpty(WKConfig.getInstance().token)) {
+                stopSelf()
+                return
+            }
+            mainHandler.postDelayed(this, 60_000L)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        registerNetworkWatcher()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (TextUtils.isEmpty(WKConfig.getInstance().token)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        try {
+            ensureChannel()
+            val launchIntent = Intent(this, TabActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                this,
+                NOTIFY_ID,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.mipmap.ic_logo)
+                .setContentTitle("恩普内部通信")
+                .setContentText("消息实时接收服务运行中")
+                .setContentIntent(pendingIntent)
+                .setOngoing(true)
+                .setSilent(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build()
+
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIFY_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIFY_ID, notification)
+            }
+        } catch (_: Throwable) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        mainHandler.removeCallbacks(logoutWatcher)
+        mainHandler.postDelayed(logoutWatcher, 60_000L)
+        return START_STICKY
+    }
+
+    private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(NotificationManager::class.java) ?: return
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "消息后台在线服务",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "保持消息实时接收，静音不打扰"
+                setShowBadge(false)
+                enableVibration(false)
+                setSound(null, null)
+            }
+            nm.createNotificationChannel(channel)
+        }
+    }
+
+    private fun registerNetworkWatcher() {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    mainHandler.postDelayed({
+                        if (!TextUtils.isEmpty(WKConfig.getInstance().token)) {
+                            try {
+                                WKUIKitApplication.getInstance().startChat()
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    }, 800L)
+                }
+            }
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        } catch (_: Throwable) {
+        }
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            networkCallback?.let { cm?.unregisterNetworkCallback(it) }
+        } catch (_: Throwable) {
+        }
+        networkCallback = null
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+}
+"""
 
 
 def replace_xml_color(text: str, name: str, value: str) -> str:
@@ -82,6 +246,10 @@ def patch_api_and_gradle():
     assert "android {" in g, "未找到 app/build.gradle 中的 android {"
     g = g.replace("android {", signing_block, 1)
 
+    # 升级版本号到 v1.1.0 (versionCode 2)
+    g = re.sub(r"\bversionCode\s+1\b", "versionCode 2", g, count=1)
+    g = re.sub(r'\bversionName\s+"1\.0"', 'versionName "1.1.0"', g, count=1)
+
     release_pattern = re.compile(
         r"(release\s*\{[\s\S]*?)minifyEnabled\s+true([\s\S]*?)shrinkResources\s+true([\s\S]*?)//\s*signingConfig\s+signingConfigs\.release",
         re.MULTILINE,
@@ -94,7 +262,180 @@ def patch_api_and_gradle():
     assert count == 1, "未匹配到 app/build.gradle 中的 release buildType"
     g_new = g_new.replace("proguard-android.txt", "proguard-android-optimize.txt")
     gradle_file.write_text(g_new, encoding="utf-8")
-    print(f"[Android] API ({API_URL}) 与签名配置完成")
+    print(f"[Android] API ({API_URL})、v1.1.0 版本号与签名配置完成")
+
+
+def patch_background_push_and_keepalive():
+    # 1. WKBaseApplication.java: 默认禁止切后台断连
+    base_app = SRC / "wkbase/src/main/java/com/chat/base/WKBaseApplication.java"
+    ba = base_app.read_text(encoding="utf-8")
+    assert "public boolean disconnect = true;" in ba, "WKBaseApplication.java 未找到 disconnect = true"
+    base_app.write_text(ba.replace("public boolean disconnect = true;", "public boolean disconnect = false;", 1), encoding="utf-8")
+
+    # 2. WKConstants.java: 升级新通知渠道 ID（绕过 Android 8+ 旧渠道低优先级缓存）
+    consts = SRC / "wkbase/src/main/java/com/chat/base/config/WKConstants.java"
+    ct = consts.read_text(encoding="utf-8")
+    assert '"wk_new_msg_notification"' in ct, "WKConstants.java 未找到 newMsgChannelID"
+    consts.write_text(ct.replace('"wk_new_msg_notification"', '"enpu_msg_high_v2"', 1), encoding="utf-8")
+
+    # 3. 写入前台保活服务 EnpuKeepAliveService.kt
+    svc_file = SRC / "app/src/main/java/com/test/demo2/EnpuKeepAliveService.kt"
+    svc_file.write_text(KEEPALIVE_SERVICE_KT, encoding="utf-8")
+
+    # 4. AndroidManifest.xml 补齐 Android 14 FOREGROUND_SERVICE_DATA_SYNC 权限与 Service 声明
+    manifest = SRC / "app/src/main/AndroidManifest.xml"
+    mf = manifest.read_text(encoding="utf-8")
+    if "FOREGROUND_SERVICE_DATA_SYNC" not in mf:
+        mf = mf.replace(
+            '<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
+            '<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n'
+            '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />\n'
+            '    <uses-permission android:name="android.permission.WAKE_LOCK" />',
+            1,
+        )
+    if "EnpuKeepAliveService" not in mf:
+        service_decl = (
+            '        <service\n'
+            '            android:name="com.test.demo2.EnpuKeepAliveService"\n'
+            '            android:enabled="true"\n'
+            '            android:exported="false"\n'
+            '            android:foregroundServiceType="dataSync" />\n'
+            '    </application>'
+        )
+        assert "</application>" in mf, "AndroidManifest.xml 未找到 </application>"
+        mf = mf.replace("</application>", service_decl, 1)
+    manifest.write_text(mf, encoding="utf-8")
+
+    # 5. TSApplication.kt: 禁止 onBack 断连与注销监听、启动保活服务、升级通知渠道为 IMPORTANCE_HIGH + 锁屏公开
+    ts_app = SRC / "app/src/main/java/com/test/demo2/TSApplication.kt"
+    ts = ts_app.read_text(encoding="utf-8").replace("\r\n", "\n")
+
+    # 5a. onActivityResumed 中进入主页后自动拉起前台保活服务
+    old_resumed = """            override fun onActivityResumed(p0: Activity) {
+                ActManagerUtils.getInstance().currentActivity = p0
+            }"""
+    new_resumed = """            override fun onActivityResumed(p0: Activity) {
+                ActManagerUtils.getInstance().currentActivity = p0
+                if (!TextUtils.isEmpty(WKConfig.getInstance().token) && p0.javaClass.name.endsWith("TabActivity")) {
+                    EnpuKeepAliveService.start(this@TSApplication)
+                }
+            }"""
+    assert old_resumed in ts, "TSApplication.kt 未找到 onActivityResumed"
+    ts = ts.replace(old_resumed, new_resumed, 1)
+
+    # 5b. onFront 追加保活启动；onBack 彻底移除 stopConn() 与 removeListener()
+    old_front_back = re.compile(
+        r"override fun onFront\(\) \{[\s\S]*?override fun onBack\(\) \{[\s\S]*?putLong\(\"lock_start_time\", WKTimeUtils\.getInstance\(\)\.currentSeconds\)\s*\}",
+        re.MULTILINE,
+    )
+    new_front_back = """override fun onFront() {
+                if (!TextUtils.isEmpty(WKConfig.getInstance().token)) {
+                    WKIMUtils.getInstance().initIMListener()
+                    WKUIKitApplication.getInstance().startChat()
+                    UserModel.getInstance().getOnlineUsers()
+                    EnpuKeepAliveService.start(this@TSApplication)
+                }
+            }
+
+            override fun onBack() {
+                WKUIKitApplication.getInstance().chattingChannelID = ""
+                if (!TextUtils.isEmpty(WKConfig.getInstance().token)) {
+                    WKUIKitApplication.getInstance().startChat()
+                }
+                WKSharedPreferencesUtil.getInstance()
+                    .putLong("lock_start_time", WKTimeUtils.getInstance().currentSeconds)
+            }"""
+    ts, cnt_fb = old_front_back.subn(new_front_back, ts, count=1)
+    assert cnt_fb == 1, "TSApplication.kt 未匹配到 onFront/onBack 回调块"
+
+    # 5c. createNotificationChannel 升级为 IMPORTANCE_HIGH + 锁屏可见 + 震动
+    old_ch = """            val importance = NotificationManager.IMPORTANCE_DEFAULT
+            val channel = NotificationChannel(WKConstants.newMsgChannelID, name, importance)
+            channel.description = description
+            channel.enableVibration(true) //是否有震动"""
+    new_ch = """            val importance = NotificationManager.IMPORTANCE_HIGH
+            val channel = NotificationChannel(WKConstants.newMsgChannelID, name, importance)
+            channel.description = description
+            channel.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            channel.enableVibration(true)
+            channel.vibrationPattern = longArrayOf(0, 250, 150, 250)"""
+    assert old_ch in ts, "TSApplication.kt 未找到 createNotificationChannel IMPORTANCE_DEFAULT"
+    ts = ts.replace(old_ch, new_ch, 1)
+    ts_app.write_text(ts, encoding="utf-8")
+
+    # 6. PushNotificationHelper.kt: MESSAGE 渠道升级为 IMPORTANCE_HIGH + VISIBILITY_PUBLIC + 震动
+    helper = SRC / "wkuikit/src/main/java/com/chat/uikit/utils/PushNotificationHelper.kt"
+    hp = helper.read_text(encoding="utf-8").replace("\r\n", "\n")
+    old_msg_ch = """    private val MESSAGE = NotificationCompatUtil.Channel(
+        channelId = WKConstants.newMsgChannelID,
+        name = WKBaseApplication.getInstance().context.getString(R.string.new_msg_notification),
+        importance = NotificationManager.IMPORTANCE_DEFAULT,
+        sound = Uri.parse("android.resource://" + WKBaseApplication.getInstance().context.packageName + "/" + R.raw.newmsg)
+    )"""
+    new_msg_ch = """    private val MESSAGE = NotificationCompatUtil.Channel(
+        channelId = WKConstants.newMsgChannelID,
+        name = WKBaseApplication.getInstance().context.getString(R.string.new_msg_notification),
+        importance = NotificationManager.IMPORTANCE_HIGH,
+        lockScreenVisibility = NotificationCompat.VISIBILITY_PUBLIC,
+        vibrate = longArrayOf(0, 250, 150, 250),
+        sound = Uri.parse("android.resource://" + WKBaseApplication.getInstance().context.packageName + "/" + R.raw.newmsg)
+    )"""
+    assert old_msg_ch in hp, "PushNotificationHelper.kt 未找到 MESSAGE 渠道定义"
+    helper.write_text(hp.replace(old_msg_ch, new_msg_ch, 1), encoding="utf-8")
+
+    # 7. NotificationCompatUtil.kt: 补全锁屏可见性、修正 PendingIntent 标志、仅通话用 fullScreenIntent
+    ncu = SRC / "wkbase/src/main/java/com/chat/base/utils/NotificationCompatUtil.kt"
+    nc = ncu.read_text(encoding="utf-8").replace("\r\n", "\n")
+    nc = nc.replace(
+        "PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)",
+        "PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)",
+    )
+    nc = nc.replace(
+        "if(NotificationManager.IMPORTANCE_HIGH == channel.importance) builder.setFullScreenIntent(pendingIntent, false)",
+        "if(NotificationManager.IMPORTANCE_HIGH == channel.importance && channel.channelId == com.chat.base.config.WKConstants.newRTCChannelID) builder.setFullScreenIntent(pendingIntent, false)",
+    )
+    old_create_ch = "            notificationChannel.vibrationPattern = channel.vibrate  // 震动模式"
+    new_create_ch = (
+        "            notificationChannel.lockscreenVisibility = channel.lockScreenVisibility\n"
+        "            if (channel.vibrate != null) notificationChannel.enableVibration(true)\n"
+        "            notificationChannel.vibrationPattern = channel.vibrate  // 震动模式"
+    )
+    assert old_create_ch in nc, "NotificationCompatUtil.kt 未找到 createChannel 震动行"
+    nc = nc.replace(old_create_ch, new_create_ch, 1)
+    ncu.write_text(nc, encoding="utf-8")
+
+    # 8. WKIMUtils.java: 修复 channel == null 漏通知、setting 空安全及按会话分 ID 展示通知
+    im_utils = SRC / "wkuikit/src/main/java/com/chat/uikit/chat/manager/WKIMUtils.java"
+    iu = im_utils.read_text(encoding="utf-8").replace("\r\n", "\n")
+
+    old_ch_check = "if (channel != null && channel.mute == 0) {"
+    assert old_ch_check in iu, "WKIMUtils.java 未找到 channel != null && channel.mute == 0"
+    iu = iu.replace(old_ch_check, "if (channel == null || channel.mute == 0) {", 1)
+
+    old_notice_guard = """        int msgNotice = WKConfig.getInstance().getUserInfo().setting.new_msg_notice;
+        if (msgNotice == 0) {
+            return;
+        }"""
+    new_notice_guard = """        UserInfoSetting userSetting = WKConfig.getInstance().getUserInfo() != null ? WKConfig.getInstance().getUserInfo().setting : null;
+        if (userSetting != null && userSetting.new_msg_notice == 0) {
+            return;
+        }"""
+    assert old_notice_guard in iu, "WKIMUtils.java 未找到 showNotification new_msg_notice 判断"
+    iu = iu.replace(old_notice_guard, new_notice_guard, 1)
+
+    old_title = "String showTitle = TextUtils.isEmpty(channel.channelRemark) ? channel.channelName : channel.channelRemark;"
+    new_title = 'String showTitle = (channel != null && !TextUtils.isEmpty(channel.channelRemark)) ? channel.channelRemark : ((channel != null && !TextUtils.isEmpty(channel.channelName)) ? channel.channelName : "恩普内部通信");'
+    assert old_title in iu, "WKIMUtils.java 未找到 showTitle 定义"
+    iu = iu.replace(old_title, new_title, 1)
+
+    old_notify = "PushNotificationHelper.INSTANCE.notifyMessage(WKUIKitApplication.getInstance().getContext(), 1, showTitle, showContent);"
+    new_notify = """int notifyId = (channel != null && !TextUtils.isEmpty(channel.channelID)) ? (Math.abs(channel.channelID.hashCode() % 100000) + 100) : 1;
+        PushNotificationHelper.INSTANCE.notifyMessage(WKUIKitApplication.getInstance().getContext(), notifyId, showTitle, showContent);"""
+    assert old_notify in iu, "WKIMUtils.java 未找到 notifyMessage 调用"
+    iu = iu.replace(old_notify, new_notify, 1)
+
+    im_utils.write_text(iu, encoding="utf-8")
+    print("[Android] 后台不断连、前台保活服务与高优先级横幅通知补丁全部应用完成！")
 
 
 def patch_strings_and_colors():
@@ -209,6 +550,7 @@ def patch_icons():
 
 if __name__ == "__main__":
     patch_api_and_gradle()
+    patch_background_push_and_keepalive()
     patch_strings_and_colors()
     patch_icons()
-    print("[Android] 方案B 全部定制补丁应用成功！")
+    print("[Android] 方案B + 后台消息实时推送补丁全部应用成功！")
