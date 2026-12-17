@@ -1,0 +1,45 @@
+# Managed by enpu-im server/install.sh
+{
+	email __ACME_EMAIL__
+}
+
+__WEB_DOMAIN__ {
+	encode zstd gzip
+
+	redir /download /download/ 308
+	handle_path /download/* {
+		root * /var/www/tsdd-download
+		file_server
+	}
+
+	handle_path /ws* {
+		reverse_proxy 127.0.0.1:5200
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:18082
+	}
+}
+
+__ADMIN_DOMAIN__ {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:18083
+}
+
+__API_DOMAIN__ {
+	encode zstd gzip
+
+	handle_path /_dicebear/* {
+		reverse_proxy https://api.dicebear.com {
+			header_up Host api.dicebear.com
+		}
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:8090
+	}
+}
+
+__MINIO_DOMAIN__ {
+	reverse_proxy 127.0.0.1:9000
+}

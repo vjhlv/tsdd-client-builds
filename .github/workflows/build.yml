@@ -3,6 +3,11 @@ name: Build Enpu Internal IM (Scheme B) Multi-Platform Clients
 on:
   workflow_dispatch:
     inputs:
+      api_url:
+        description: '服务端 API 地址（不含 /v1，例如 https://api.im.enpu.com）'
+        required: true
+        default: 'https://api.im.example.com'
+        type: string
       target:
         description: '构建目标 (all / android / ios / desktop / desktop-win / desktop-mac)'
         required: false
@@ -22,7 +27,7 @@ jobs:
     if: inputs.target == 'all' || inputs.target == 'android'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Builder Scripts & Brand Assets
+      - name: Checkout EnpuIM Repo
         uses: actions/checkout@v4
         with:
           path: builder
@@ -41,11 +46,13 @@ jobs:
         run: |
           set -euo pipefail
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager | sort -V | tail -n 1)
-          echo "Using sdkmanager: $SDKMANAGER"
           yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
           "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Apply Enpu Scheme B Branding, Icons, API URL & Signing
+        env:
+          ENPU_API_URL: ${{ inputs.api_url }}
+          ENPU_ASSETS_DIR: builder/brand
         run: |
           set -euo pipefail
           printf "sdk.dir=%s\napplicationId=com.test.ts\n" "$ANDROID_HOME" > src/local.properties
@@ -62,11 +69,7 @@ jobs:
 
           python3 -m venv .venv
           .venv/bin/pip install --quiet resvg-py pillow
-          .venv/bin/python builder/scripts/patch_android.py
-
-          grep -n "api.154-36-185-215.sslip.io" src/app/src/main/java/com/test/demo2/TSApplication.kt
-          grep -n "恩普内部通信" src/app/src/main/res/values/strings.xml
-          grep -n "4A90E2" src/wkbase/src/main/java/com/chat/base/ui/Theme.java
+          .venv/bin/python builder/clients/patch_android.py
 
       - name: Build Signed Release APK
         working-directory: src
@@ -79,7 +82,6 @@ jobs:
           set -euo pipefail
           mkdir -p out
           APK_PATH=$(find src/app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          echo "Found APK: $APK_PATH"
           test -n "$APK_PATH"
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
           "$APKSIGNER" verify --verbose "$APK_PATH"
@@ -97,7 +99,7 @@ jobs:
     if: inputs.target == 'all' || inputs.target == 'ios'
     runs-on: macos-latest
     steps:
-      - name: Checkout Builder Scripts & Brand Assets
+      - name: Checkout EnpuIM Repo
         uses: actions/checkout@v4
         with:
           path: builder
@@ -106,15 +108,15 @@ jobs:
         run: |
           git clone --depth 1 -b main https://github.com/TangSengDaoDao/TangSengDaoDaoiOS.git src
 
-      - name: Apply Enpu Scheme B Branding, Icons & Xcode 26.6 Fixes
+      - name: Apply Enpu Scheme B Branding, Icons & Xcode Fixes
+        env:
+          ENPU_API_URL: ${{ inputs.api_url }}
+          ENPU_ASSETS_DIR: builder/brand
         run: |
           set -euo pipefail
           python3 -m venv .venv
           .venv/bin/pip install --quiet resvg-py pillow
-          .venv/bin/python builder/scripts/patch_ios.py
-
-          grep -n "SERVER_IP" src/TangSengDaoDao/AppDelegate.m
-          grep -n "恩普内部通信" src/TangSengDaoDao/Info.plist | head -n 5
+          .venv/bin/python builder/clients/patch_ios.py
           xcodebuild -version
 
       - name: Build Unsigned Release App for iphoneos
@@ -145,7 +147,6 @@ jobs:
           set -euo pipefail
           mkdir -p Payload out
           APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
-          echo "Found .app: $APP_PATH"
           test -n "$APP_PATH"
           cp -R "$APP_PATH" Payload/
           APP_BUNDLE=$(find Payload -maxdepth 1 -name "*.app" | head -n 1)
@@ -182,7 +183,7 @@ jobs:
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Checkout Builder Scripts & Brand Assets
+      - name: Checkout EnpuIM Repo
         if: steps.check.outputs.skip != 'true'
         uses: actions/checkout@v4
         with:
@@ -203,6 +204,9 @@ jobs:
       - name: Apply Enpu Scheme B Branding, Icons, CSS & API Routing
         if: steps.check.outputs.skip != 'true'
         shell: bash
+        env:
+          ENPU_API_URL: ${{ inputs.api_url }}
+          ENPU_ASSETS_DIR: builder/brand
         run: |
           set -euo pipefail
           if python3 --version >/dev/null 2>&1; then PY_BIN=python3; else PY_BIN=python; fi
@@ -213,9 +217,7 @@ jobs:
             VENV_PY=".venv/bin/python"
           fi
           "$VENV_PY" -m pip install --quiet resvg-py pillow
-          "$VENV_PY" builder/scripts/patch_web_desktop.py
-          grep -n "api.154-36-185-215.sslip.io" src/apps/web/src/index.tsx src/apps/web/src-election/main/confing.ts src/apps/web/electron-builder.js
-          grep -n "恩普内部通信" src/apps/web/public/index.html src/packages/tsdaodaobase/src/App.tsx
+          "$VENV_PY" builder/clients/patch_web_desktop.py
 
       - name: Install Dependencies & Build Web Bundle
         if: steps.check.outputs.skip != 'true'
@@ -256,7 +258,6 @@ jobs:
           set -euo pipefail
           yarn build-ele:win
           mkdir -p ../out
-          ls -la apps/web/dist-ele/
           EXE_FILE=$(ls -1 apps/web/dist-ele/*.exe | head -n 1)
           cp "$EXE_FILE" ../out/EnpuIM-Windows-Setup.exe
           ls -lh ../out/
@@ -272,7 +273,6 @@ jobs:
           set -euo pipefail
           yarn build-ele:mac
           mkdir -p ../out
-          ls -la apps/web/dist-ele/
           for f in apps/web/dist-ele/*arm64*.dmg; do
             [ -e "$f" ] && cp "$f" ../out/EnpuIM-macOS-arm64.dmg
           done

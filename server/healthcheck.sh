@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# 恩普内部通信 服务端全链路一键健康巡检脚本
+# ==============================================================================
+set -euo pipefail
+
+INSTALL_DIR="${1:-/opt/tsdd}"
+ENV_FILE="${INSTALL_DIR}/.env"
+
+ok()   { printf "\033[1;32m[ OK ]\033[0m %s\n" "$*"; }
+fail() { printf "\033[1;31m[FAIL]\033[0m %s\n" "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
+FAIL_COUNT=0
+
+echo "=== 1. 系统服务与资源概览 ==="
+if systemctl is-active --quiet caddy; then ok "caddy 服务运行中"; else fail "caddy 服务未运行"; fi
+free -h | awk 'NR<=3{print "  " $0}'
+df -h / | awk 'NR==2{print "  根分区磁盘: 已用 " $3 " / 共 " $2 " (" $5 ")"}'
+
+echo ""
+echo "=== 2. Docker 容器运行状态 ==="
+docker ps --filter "name=tsdd-" --format "  {{.Names}}\t{{.Status}}"
+RUNNING_CNT="$(docker ps --filter "name=tsdd-" --filter "status=running" -q | wc -l)"
+if [[ "${RUNNING_CNT}" -ge 7 ]]; then
+  ok "7 个核心容器全部运行中"
+else
+  fail "核心容器运行数量不足 (${RUNNING_CNT}/7)"
+fi
+
+echo ""
+echo "=== 3. 本机端口与核心接口检查 ==="
+HEALTH_JSON="$(curl -fsS --max-time 5 http://127.0.0.1:8090/v1/health 2>/dev/null || echo 'ERROR')"
+if echo "${HEALTH_JSON}" | grep -q '"status":"up"'; then
+  ok "业务 API /v1/health -> ${HEALTH_JSON}"
+else
+  fail "业务 API 异常 -> ${HEALTH_JSON}"
+fi
+
+if ss -tlnp 2>/dev/null | grep -q ':5100 '; then
+  ok "WuKongIM 原生 TCP 端口 5100 监听正常"
+else
+  fail "WuKongIM 端口 5100 未监听"
+fi
+
+if curl -fsS --max-time 5 http://127.0.0.1:9000/minio/health/live >/dev/null 2>&1; then
+  ok "MinIO 对象存储健康"
+else
+  fail "MinIO 健康接口异常"
+fi
+
+echo ""
+echo "=== 4. 公网 HTTPS 与 WSS 外部连通性检查 ==="
+if [[ -f "${ENV_FILE}" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "${ENV_FILE}"
+  set +a
+  for url in "${TS_EXTERNAL_WEBLOGINURL}/" "${TS_EXTERNAL_WEBLOGINURL}/download/" "${TS_EXTERNAL_BASEURL}/v1/health" "${TS_MINIO_DOWNLOADURL}/minio/health/live"; do
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 "${url}" || echo 000)"
+    if [[ "${code}" == "200" ]]; then
+      ok "HTTPS ${code} -> ${url}"
+    else
+      fail "HTTPS ${code} -> ${url}"
+    fi
+  done
+
+  WSS_HTTP="${TS_EXTERNAL_WEBLOGINURL}/ws"
+  ws_code="$(curl --http1.1 -s -o /dev/null -w '%{http_code}' --max-time 8 \
+    -H "Connection: Upgrade" -H "Upgrade: websocket" \
+    -H "Sec-WebSocket-Key: SGVsbG8sIHdvcmxkIQ==" -H "Sec-WebSocket-Version: 13" \
+    "${WSS_HTTP}" || echo 000)"
+  if [[ "${ws_code}" == "101" ]]; then
+    ok "WSS 握手成功 (HTTP 101 Switching Protocols) -> ${WSS_HTTP}"
+  else
+    fail "WSS 握手异常 (HTTP ${ws_code}) -> ${WSS_HTTP}"
+  fi
+else
+  fail "未找到 ${ENV_FILE}，跳过公网域名检测"
+fi
+
+echo ""
+if [[ "${FAIL_COUNT}" -eq 0 ]]; then
+  ok "全链路巡检全部通过！"
+  exit 0
+else
+  echo "巡检发现 ${FAIL_COUNT} 项异常，请结合 docker logs排查。"
+  exit 1
+fi

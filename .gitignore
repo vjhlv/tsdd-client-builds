@@ -1,0 +1,32 @@
+# 运行时敏感配置与持久化数据（严禁提交到 Git）
+.env
+*.env.local
+server/.env
+mysqldata/
+redisdata/
+miniodata/
+wukongim/
+tsdd/
+web-dist/
+manager-dist/
+backups/
+
+# 客户端大型二进制构建产物与签名密钥
+*.apk
+*.ipa
+*.exe
+*.dmg
+*.zip
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+
+# 本地虚拟环境与临时文件
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+dist-local/
+out/

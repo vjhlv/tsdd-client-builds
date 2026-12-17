@@ -1,30 +1,29 @@
 #!/usr/bin/env python3
-"""恩普内部通信（方案B · 雾光淡蓝）iOS 客户端定制与 Xcode 26.6 兼容补丁脚本"""
+"""恩普内部通信（方案B · 雾光淡蓝）iOS 客户端定制与 Xcode 16/26 兼容补丁脚本（参数化支持任意 API URL）"""
+import os
 import re
+import sys
 from pathlib import Path
+from urllib.parse import urlparse
 from PIL import Image
 from svg_utils import render_svg_rgba
 
-SRC = Path("src")
-ASSETS = Path("builder/assets")
-SERVER_HOST = "api.154-36-185-215.sslip.io"
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
+SRC = Path(os.environ.get("ENPU_SRC_DIR", "src"))
+ASSETS = Path(os.environ.get("ENPU_ASSETS_DIR", "builder/brand"))
+RAW_API = os.environ.get("ENPU_API_URL", "").strip().rstrip("/")
+if not RAW_API:
+    raise SystemExit("错误：请通过环境变量 ENPU_API_URL 指定服务端 API 地址（如 https://api.im.enpu.com）")
 
-def objc_dynamic_color(light_rgb, dark_rgb, light_alpha=1.0, dark_alpha=1.0):
-    lr, lg, lb = light_rgb
-    dr, dg, db = dark_rgb
-    return (
-        f"(@available(iOS 13.0, *) ? "
-        f"[UIColor colorWithDynamicProvider:^UIColor * _Nonnull(UITraitCollection * _Nonnull traitCollection) {{ "
-        f"if ([traitCollection userInterfaceStyle] == UIUserInterfaceStyleDark || WKApp.shared.config.style == WKSystemStyleDark) {{ "
-        f"return [UIColor colorWithRed:{dr:.1f}f/255.0f green:{dg:.1f}f/255.0f blue:{db:.1f}f/255.0f alpha:{dark_alpha:.2f}f]; "
-        f"}} return [UIColor colorWithRed:{lr:.1f}f/255.0f green:{lg:.1f}f/255.0f blue:{lb:.1f}f/255.0f alpha:{light_alpha:.2f}f]; }}] : "
-        f"[UIColor colorWithRed:{lr:.1f}f/255.0f green:{lg:.1f}f/255.0f blue:{lb:.1f}f/255.0f alpha:{light_alpha:.2f}f])"
-    )
+parsed = urlparse(RAW_API if "://" in RAW_API else f"https://{RAW_API}")
+SERVER_HOST = parsed.netloc
+HTTPS_ON = "true" if parsed.scheme.lower() == "https" else "false"
+assert SERVER_HOST, f"无法解析 ENPU_API_URL 主机名: {RAW_API}"
 
 
 def patch_xcode_compat():
-    # 1. 修复 Xcode 26.6 模块扫描器报错: Use of private header from outside its module: 'netinet6/in6.h'
     in6_count = 0
     for root in [SRC / "Pods", SRC / "Modules"]:
         if not root.exists():
@@ -40,7 +39,6 @@ def patch_xcode_compat():
                         in6_count += 1
                         print(f"[iOS] 已修复私有头文件引用: {f}")
 
-    # 2. 升级过低部署目标 8.x~11.x -> 12.0
     dep_re = re.compile(r"IPHONEOS_DEPLOYMENT_TARGET\s*=\s*(?:8|9|10|11)\.[0-9]+;")
     dep_count = 0
     for pattern in ["Pods/**/*.pbxproj", "Pods/**/*.xcconfig", "TangSengDaoDaoiOS.xcodeproj/**/*.pbxproj"]:
@@ -51,7 +49,6 @@ def patch_xcode_compat():
                 f.write_text(c2, encoding="utf-8")
                 dep_count += n
 
-    # 3. 修复 CocoaPods DT_TOOLCHAIN_DIR
     tc_count = 0
     for pattern in ["Pods/**/*.sh", "Pods/**/*.xcconfig"]:
         for f in SRC.glob(pattern):
@@ -64,23 +61,20 @@ def patch_xcode_compat():
 
 
 def patch_api_and_branding():
-    # 1. AppDelegate.m SERVER_IP
     app_delegate = SRC / "TangSengDaoDao/AppDelegate.m"
     txt = app_delegate.read_text(encoding="utf-8")
     old_def = '#define SERVER_IP @"api.botgate.cn"'
     new_def = f'#define SERVER_IP @"{SERVER_HOST}"'
     assert old_def in txt, "未找到 AppDelegate.m 中的 SERVER_IP 宏"
     txt = txt.replace(old_def, new_def, 1)
-    assert "#define HTTPS_ON true" in txt, "AppDelegate.m 中 HTTPS_ON 未开启"
+    txt = re.sub(r"#define\s+HTTPS_ON\s+(?:true|false|YES|NO)", f"#define HTTPS_ON {HTTPS_ON}", txt, count=1)
     app_delegate.write_text(txt, encoding="utf-8")
 
-    # 2. Info.plist 替换名称与所有权限弹窗文案
     plist = SRC / "TangSengDaoDao/Info.plist"
     ptxt = plist.read_text(encoding="utf-8")
     assert "唐僧叨叨" in ptxt, "Info.plist 中未找到唐僧叨叨"
     plist.write_text(ptxt.replace("唐僧叨叨", "恩普内部通信"), encoding="utf-8")
 
-    # 3. WKAppConfig.m 名称与全套雾光淡蓝色系（浅色 + 深色）
     cfg = SRC / "Modules/WuKongBase/WuKongBase/Classes/WKAppConfig.m"
     c = cfg.read_text(encoding="utf-8").replace("\r\n", "\n")
 
@@ -89,7 +83,6 @@ def patch_api_and_branding():
     c = c.replace('self.appName = @"唐僧叨叨";', 'self.appName = @"恩普内部通信";', 1)
     c = c.replace('self.shortName = @"WuKong ID";', 'self.shortName = @"恩普账号";', 1)
 
-    # 品牌主色: Light #4A90E2 / Dark #5B9FF0
     old_theme = "self.themeColor = [UIColor colorWithRed:228.0f/255.0f green:99.0f/255.0f blue:66.0f/255.0f alpha:1.0];"
     assert old_theme in c, "WKAppConfig.m 未找到原始 themeColor"
     new_theme = (
@@ -106,14 +99,12 @@ def patch_api_and_branding():
     )
     c = c.replace(old_theme, new_theme, 1)
 
-    # 聊天窗口底色 Light #EFF3F8 / Dark #111824
     c = c.replace(
         "self.backgroundColor = [self navBackgroudColorWithAlpha:1.0f];",
         "self.backgroundColor = [UIColor colorWithRed:239.0f/255.0f green:243.0f/255.0f blue:248.0f/255.0f alpha:1.0f];",
         1,
     )
 
-    # 气泡内时间戳与状态文字色 (Light 深蓝灰 rgba(23,42,62,0.58) / Dark 柔白 rgba(238,245,253,0.65))
     old_tip = "self.messageTipColor = [UIColor colorWithRed:255.0f/255.0f green:255.0f/255.0f blue:255.0f/255.0f alpha:0.5f];"
     if old_tip in c:
         new_tip = (
@@ -130,7 +121,6 @@ def patch_api_and_branding():
         )
         c = c.replace(old_tip, new_tip, 1)
 
-    # 分隔线 lineColor: Light #DCE6F0 / Dark #253244
     c = re.sub(
         r"-\s*\(UIColor\s*\*\)\s*lineColor\s*\{[\s\S]*?\n\}",
         """- (UIColor *)lineColor {
@@ -149,7 +139,6 @@ def patch_api_and_branding():
         count=1,
     )
 
-    # 顶栏 navBackgroudColor: Light #F6F9FC / Dark #17202E
     c = re.sub(
         r"-\s*\(UIColor\s*\*\)\s*navBackgroudColor\s*\{[\s\S]*?\n\}",
         """- (UIColor *)navBackgroudColor {
@@ -177,7 +166,6 @@ def patch_api_and_branding():
         count=1,
     )
 
-    # 背景 backgroundColor: Light #EFF3F8 / Dark #111824
     c = re.sub(
         r"-\s*\(UIColor\s*\*\)\s*backgroundColor\s*\{[\s\S]*?\n\}",
         """- (UIColor *)backgroundColor {
@@ -196,7 +184,6 @@ def patch_api_and_branding():
         count=1,
     )
 
-    # 卡片/接收气泡 cellBackgroundColor: Light #FFFFFF / Dark #1E2736
     c = re.sub(
         r"-\s*\(UIColor\s*\*\)\s*cellBackgroundColor\s*\{[\s\S]*?\n\}",
         """- (UIColor *)cellBackgroundColor {
@@ -215,7 +202,6 @@ def patch_api_and_branding():
         count=1,
     )
 
-    # 我方发送气泡文字 messageSendTextColor: Light #172A3E / Dark #EEF5FD
     c = re.sub(
         r"-\s*\(UIColor\s*\*\)\s*messageSendTextColor\s*\{[\s\S]*?\n\}",
         """- (UIColor *)messageSendTextColor {
@@ -234,7 +220,6 @@ def patch_api_and_branding():
         count=1,
     )
 
-    # 对方接收气泡文字 messageRecvTextColor: Light #1F2937 / Dark #E5E7EB
     c = re.sub(
         r"-\s*\(UIColor\s*\*\)\s*messageRecvTextColor\s*\{[\s\S]*?\n\}",
         """- (UIColor *)messageRecvTextColor {
@@ -255,7 +240,6 @@ def patch_api_and_branding():
 
     cfg.write_text(c, encoding="utf-8")
 
-    # 4. WKMessageCell.m 我方发送气泡底色 Light #DCEBFB / Dark #234A7A
     msg_cell = SRC / "Modules/WuKongBase/WuKongBase/Classes/Sections/Messages/WKMessageCell.m"
     mc = msg_cell.read_text(encoding="utf-8").replace("\r\n", "\n")
     old_bubble = "self.bubbleBackgroundView.tintColor = WKApp.shared.config.themeColor;"
@@ -274,7 +258,6 @@ def patch_api_and_branding():
     )
     msg_cell.write_text(mc.replace(old_bubble, new_bubble, 1), encoding="utf-8")
 
-    # 5. 替换 Modules 下用户可见文案中的旧品牌词（仅替换本地化 strings 和明确字面量，不碰类名）
     str_updates = 0
     for mod in ["WuKongBase", "WuKongLogin", "WuKongContacts"]:
         mroot = SRC / "Modules" / mod
@@ -292,14 +275,13 @@ def patch_api_and_branding():
                 f.write_text(new_txt, encoding="utf-8")
                 str_updates += 1
 
-    print(f"[iOS] 品牌文案与雾光淡蓝配色替换完成 (模块文案更新 {str_updates} 处)")
+    print(f"[iOS] 服务端 ({SERVER_HOST}, HTTPS={HTTPS_ON})、文案与配色替换完成 (模块更新 {str_updates} 处)")
 
 
 def patch_icons_and_launch():
     fullbleed_rgb = render_svg_rgba(ASSETS / "enpu-logo-fullbleed.svg", 1024).convert("RGB")
     rounded_rgba = render_svg_rgba(ASSETS / "enpu-logo-rounded.svg", 1024).convert("RGBA")
 
-    # 1. AppIcon.appiconset 所有 PNG（不透明 24-bit RGB）
     appicon_dir = SRC / "TangSengDaoDao/Assets.xcassets/AppIcon.appiconset"
     for png in appicon_dir.glob("*.png"):
         with Image.open(png) as im:
@@ -307,31 +289,24 @@ def patch_icons_and_launch():
         fullbleed_rgb.resize((w, h), Image.LANCZOS).save(png, format="PNG")
         print(f"[iOS] 已替换 AppIcon: {png.name} ({w}x{h})")
 
-    # 2. 启动全屏图 launch@3x.png (纯净雾光淡蓝底色 + 居中 EP 圆角图标)
     launch_png = SRC / "TangSengDaoDao/Assets.xcassets/launch.imageset/launch@3x.png"
     if launch_png.exists():
-        canvas = Image.new("RGB", (1125, 2436), (239, 243, 248))  # #EFF3F8
+        canvas = Image.new("RGB", (1125, 2436), (239, 243, 248))
         logo = rounded_rgba.resize((280, 280), Image.LANCZOS)
-        x = (1125 - 280) // 2
-        y = int(2436 * 0.36)
-        canvas.paste(logo, (x, y), logo)
+        canvas.paste(logo, ((1125 - 280) // 2, int(2436 * 0.36)), logo)
         canvas.save(launch_png, format="PNG")
         print("[iOS] 已替换启动页 launch@3x.png (1125x2436)")
 
-    # 3. 启动页 Logo lanch_logo@3x.png
     lanch_logo = SRC / "TangSengDaoDao/Assets.xcassets/lanch_logo.imageset/lanch_logo@3x.png"
     if lanch_logo.exists():
         with Image.open(lanch_logo) as im:
             w, h = im.size
         side = max(w, h, 240)
         rounded_rgba.resize((side, side), Image.LANCZOS).save(lanch_logo, format="PNG")
-        print(f"[iOS] 已替换 lanch_logo@3x.png ({side}x{side})")
 
-    # 4. 清除旧版艺术字 lanch_font@3x.png
     lanch_font = SRC / "TangSengDaoDao/Assets.xcassets/lanch_font.imageset/lanch_font@3x.png"
     if lanch_font.exists():
         Image.new("RGBA", (16, 16), (0, 0, 0, 0)).save(lanch_font, format="PNG")
-        print("[iOS] 已清理旧版启动艺术字 lanch_font@3x.png")
 
 
 if __name__ == "__main__":

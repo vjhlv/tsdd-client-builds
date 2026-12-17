@@ -1,0 +1,144 @@
+# ==============================================================================
+# 恩普内部通信（WuKongIM + TangSengDaoDao）服务端 7 容器编排配置
+# 默认针对 2C2G+ 服务器深度调优；若为 4G/8G 服务器可参考 docs/03 适当放宽内存限制
+# ==============================================================================
+
+services:
+  mysql:
+    image: registry.cn-shanghai.aliyuncs.com/wukongim/mysql:8.0.33
+    container_name: tsdd-mysql
+    restart: always
+    command:
+      - --default-authentication-plugin=mysql_native_password
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --performance_schema=OFF
+      - --innodb_buffer_pool_size=128M
+      - --innodb_log_buffer_size=8M
+      - --max_connections=100
+      - --table_open_cache=400
+      - --table_definition_cache=400
+    environment:
+      - TZ=Asia/Shanghai
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
+      - MYSQL_DATABASE=${MYSQL_DATABASE}
+    volumes:
+      - ./mysqldata:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -p$${MYSQL_ROOT_PASSWORD}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: registry.cn-shanghai.aliyuncs.com/wukongim/redis:7.2.3
+    container_name: tsdd-redis
+    restart: always
+    command: ["redis-server", "--save", "60", "1", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - ./redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  minio:
+    image: registry.cn-shanghai.aliyuncs.com/wukongim/minio:RELEASE.2023-07-18T17-49-40Z
+    container_name: tsdd-minio
+    restart: always
+    command: server /data --console-address ':9001'
+    ports:
+      - "127.0.0.1:9000:9000"
+    environment:
+      - TZ=Asia/Shanghai
+      - GOMEMLIMIT=200MiB
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}
+    volumes:
+      - ./miniodata:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  wukongim:
+    image: registry.cn-shanghai.aliyuncs.com/wukongim/wukongim:v2
+    container_name: tsdd-wukongim
+    restart: always
+    ports:
+      # 5100 对公网开放，供 Android / iOS 原生客户端 TCP 长连接使用
+      - "0.0.0.0:5100:5100"
+      # 5200 仅监听本机，通过 Caddy 反向代理暴露为 WSS (https://<WEB_DOMAIN>/ws)
+      - "127.0.0.1:5200:5200"
+    env_file:
+      - .env
+    environment:
+      - TZ=Asia/Shanghai
+      - GOMEMLIMIT=256MiB
+    volumes:
+      - ./wukongim:/root/wukongim
+
+  tangsengdaodaoserver:
+    image: registry.cn-shanghai.aliyuncs.com/wukongim/tangsengdaodaoserver:v1.5
+    container_name: tsdd-server
+    restart: always
+    command: "api"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      wukongim:
+        condition: service_started
+    ports:
+      - "127.0.0.1:8090:8090"
+    env_file:
+      - .env
+    environment:
+      - TZ=Asia/Shanghai
+      - GOMEMLIMIT=256MiB
+      - TS_DB_MYSQLADDR=root:${MYSQL_ROOT_PASSWORD}@tcp(mysql:3306)/${MYSQL_DATABASE}?charset=utf8mb4&parseTime=true&loc=Local
+      - TS_MINIO_ACCESSKEYID=${MINIO_ROOT_USER}
+      - TS_MINIO_SECRETACCESSKEY=${MINIO_ROOT_PASSWORD}
+    volumes:
+      - ./tsdd:/home/tsdddata
+      - ./tsdd/configs:/home/configs
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -Y off -O /dev/null http://localhost:8090/v1/ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  tangsengdaodaoweb:
+    image: registry.cn-shanghai.aliyuncs.com/wukongim/tangsengdaodaoweb:latest
+    container_name: tsdd-web
+    restart: always
+    depends_on:
+      tangsengdaodaoserver:
+        condition: service_healthy
+    environment:
+      - API_URL=http://tangsengdaodaoserver:8090/
+    ports:
+      - "127.0.0.1:18082:80"
+    volumes:
+      # 持久化只读挂载恩普方案B（雾光淡蓝）定制网页端静态产物
+      - ./web-dist:/usr/share/nginx/html:ro
+
+  tangsengdaodaomanager:
+    image: registry.cn-shanghai.aliyuncs.com/wukongim/tangsengdaodaomanager:latest
+    container_name: tsdd-manager
+    restart: always
+    depends_on:
+      tangsengdaodaoserver:
+        condition: service_healthy
+    environment:
+      - API_URL=http://tangsengdaodaoserver:8090/
+    ports:
+      - "127.0.0.1:18083:80"
+    volumes:
+      # 持久化只读挂载恩普方案B（雾光淡蓝）定制管理后台静态产物
+      - ./manager-dist:/usr/share/nginx/html:ro

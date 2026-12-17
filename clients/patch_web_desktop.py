@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""恩普内部通信（方案B · 雾光淡蓝）Windows / macOS 桌面端与服务器网页端同源换皮脚本"""
+"""恩普内部通信（方案B · 雾光淡蓝）Windows / macOS 桌面端与服务器网页端同源换皮脚本（参数化支持任意 API URL）"""
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -14,9 +15,13 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
-SRC = Path("src")
-ASSETS = Path("builder/assets")
-API_BASE = "https://api.154-36-185-215.sslip.io"
+SRC = Path(os.environ.get("ENPU_SRC_DIR", "src"))
+ASSETS = Path(os.environ.get("ENPU_ASSETS_DIR", "builder/brand"))
+API_BASE = os.environ.get("ENPU_API_URL", "").strip().rstrip("/")
+if not API_BASE:
+    raise SystemExit("错误：请通过环境变量 ENPU_API_URL 指定服务端 API 地址（如 https://api.im.enpu.com）")
+if API_BASE.endswith("/v1"):
+    API_BASE = API_BASE[:-3]
 API_V1 = f"{API_BASE}/v1/"
 
 ENPU_THEME_CSS = """
@@ -55,7 +60,6 @@ body {
   color: #1F2937;
 }
 
-/* 聊天窗口背景 / 顶栏 / 底栏 / 边框 */
 .page,
 .wk-conversation-content,
 .wk-conversation-messages,
@@ -77,7 +81,6 @@ body {
   border-top-color: #DCE6F0 !important;
 }
 
-/* 我方发送气泡（浅色雾光淡蓝 + 深蓝字） */
 .wk-message-base-bubble-box.send .wk-message-base-bubble {
   background-color: #DCEBFB !important;
   color: #172A3E !important;
@@ -106,7 +109,6 @@ body {
   color: #2563EB !important;
 }
 
-/* 对方接收气泡（浅色纯白 + 深灰字） */
 .wk-message-base-bubble-box.recv .wk-message-base-bubble {
   background-color: #FFFFFF !important;
   color: #1F2937 !important;
@@ -116,13 +118,11 @@ body {
   color: #1F2937 !important;
 }
 
-/* 未读红点角标 */
 .semi-badge-count {
   background-color: #EF4444 !important;
   color: #FFFFFF !important;
 }
 
-/* 登录页雾光淡蓝精修 */
 .wk-login {
   background: linear-gradient(180deg, #F6F9FC 0%, #EFF3F8 100%) !important;
 }
@@ -158,9 +158,6 @@ body {
   box-shadow: 0 0 0 3px rgba(74, 144, 226, 0.14);
 }
 
-/* =========================================================
- * 深色模式（Dark Mode）方案B 完整色板
- * ========================================================= */
 body[theme-mode=dark] {
   --wk-color-theme: #5B9FF0 !important;
   --wk-color-secondary: #17202E !important;
@@ -227,7 +224,6 @@ body[theme-mode=dark] .wk-message-text-recv {
 
 
 def patch_api_and_electron_config():
-    # 1. apps/web/src/index.tsx 智能路由（桌面端直连域名，服务器网页端走 /api/v1/ 同源反代）
     idx = SRC / "apps/web/src/index.tsx"
     t = idx.read_text(encoding="utf-8").replace("\r\n", "\n")
     assert 'const apiURL = "https://api.botgate.cn/v1/"' in t, "index.tsx 未找到 apiURL"
@@ -249,7 +245,6 @@ def patch_api_and_electron_config():
     assert cnt == 1, "index.tsx API 分流块替换失败"
     idx.write_text(t2, encoding="utf-8")
 
-    # 2. apps/web/src-election/main/confing.ts
     cfg = SRC / "apps/web/src-election/main/confing.ts"
     c = cfg.read_text(encoding="utf-8")
     c = c.replace('appId: "com.tsdaodao.im"', 'appId: "com.enpu.im"')
@@ -257,7 +252,6 @@ def patch_api_and_electron_config():
     c = c.replace("https://api.botgate.cn/", f"{API_BASE}/")
     cfg.write_text(c, encoding="utf-8")
 
-    # 3. apps/web/electron-builder.js
     eb = SRC / "apps/web/electron-builder.js"
     e = eb.read_text(encoding="utf-8")
     e = e.replace('productName: "TangSengDaoDao"', 'productName: "EnpuIM"')
@@ -267,11 +261,10 @@ def patch_api_and_electron_config():
     e = e.replace("https://api.botgate.cn/v1/common/pcupdater/", f"{API_V1}common/pcupdater/")
     e = re.sub(r"electronDownload\s*:\s*\{[\s\S]*?\}\s*,?", "", e, count=1)
     eb.write_text(e, encoding="utf-8")
-    print("[Web/Desktop] API 路由与 Electron 打包配置完成")
+    print(f"[Web/Desktop] API 路由 ({API_V1}) 与 Electron 打包配置完成")
 
 
 def patch_html_strings_and_css():
-    # 1. apps/web/public/index.html
     html_file = SRC / "apps/web/public/index.html"
     h = html_file.read_text(encoding="utf-8")
     h = h.replace('<html lang="en">', '<html lang="zh-CN">')
@@ -280,7 +273,6 @@ def patch_html_strings_and_css():
     h = h.replace("<title>唐僧叨叨</title>", "<title>恩普内部通信</title>")
     html_file.write_text(h, encoding="utf-8")
 
-    # 2. apps/web/public/manifest.json
     manifest_file = SRC / "apps/web/public/manifest.json"
     manifest = {
         "short_name": "恩普通信",
@@ -296,14 +288,12 @@ def patch_html_strings_and_css():
     }
     manifest_file.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    # 3. packages/tsdaodaobase/src/App.tsx
     app_tsx = SRC / "packages/tsdaodaobase/src/App.tsx"
     a = app_tsx.read_text(encoding="utf-8")
     a = a.replace('appName: string = "唐僧叨叨";', 'appName: string = "恩普内部通信";')
     a = a.replace('themeColor: string = "#E46342";', 'themeColor: string = "#4A90E2";')
     app_tsx.write_text(a, encoding="utf-8")
 
-    # 4. packages/tsdaodaologin/src/login.tsx
     login_tsx = SRC / "packages/tsdaodaologin/src/login.tsx"
     lt = login_tsx.read_text(encoding="utf-8")
     if "更愉快的与朋友交流" in lt:
@@ -314,7 +304,6 @@ def patch_html_strings_and_css():
         )
         login_tsx.write_text(lt, encoding="utf-8")
 
-    # 5. 全局用户可见文案替换
     updated_ts = 0
     for root in [SRC / "packages", SRC / "apps/web/src", SRC / "apps/web/src-election"]:
         if not root.exists():
@@ -332,7 +321,6 @@ def patch_html_strings_and_css():
                 f.write_text(txt2, encoding="utf-8")
                 updated_ts += 1
 
-    # 6. CSS 主题替换
     app_css = SRC / "packages/tsdaodaobase/src/App.css"
     ac = app_css.read_text(encoding="utf-8")
     ac = ac.replace("--wk-color-theme: #E46342;", "--wk-color-theme: #4A90E2;")
@@ -351,7 +339,6 @@ def patch_html_strings_and_css():
     tc = tc.replace(".wk-message-text-send {\n    color: white;\n}", ".wk-message-text-send {\n    color: #172A3E;\n}")
     text_css.write_text(tc, encoding="utf-8")
 
-    # 7. 追加完整方案B 高优先级 CSS 至 apps/web/src/index.css
     idx_css = SRC / "apps/web/src/index.css"
     idx_css.write_text(idx_css.read_text(encoding="utf-8") + "\n" + ENPU_THEME_CSS, encoding="utf-8")
     print(f"[Web/Desktop] 文案、HTML 与方案B 样式替换完成 (更新源码文件 {updated_ts} 处)")
@@ -360,13 +347,11 @@ def patch_html_strings_and_css():
 def patch_icons():
     rounded = render_svg_rgba(ASSETS / "enpu-logo-rounded.svg", 1024).convert("RGBA")
 
-    # 1. apps/web/public
     pub = SRC / "apps/web/public"
     rounded.resize((256, 256), Image.LANCZOS).save(pub / "logo.png", format="PNG")
     rounded.resize((192, 192), Image.LANCZOS).save(pub / "logo192.png", format="PNG")
     rounded.save(pub / "favicon.ico", format="ICO", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64)])
 
-    # 2. apps/web/resources/icons
     icons_dir = SRC / "apps/web/resources/icons"
     for sz in [16, 24, 32, 48, 64, 128, 256, 512, 1024]:
         rounded.resize((sz, sz), Image.LANCZOS).save(icons_dir / f"{sz}x{sz}.png", format="PNG")
@@ -378,7 +363,6 @@ def patch_icons():
         sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
     )
 
-    # 3. macOS 原生 icon.icns 生成
     if sys.platform == "darwin" and shutil.which("iconutil"):
         iconset = Path("EnpuIM.iconset")
         if iconset.exists():

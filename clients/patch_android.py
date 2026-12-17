@@ -1,13 +1,22 @@
 #!/usr/bin/env python3
-"""恩普内部通信（方案B · 雾光淡蓝）Android 客户端定制补丁脚本"""
+"""恩普内部通信（方案B · 雾光淡蓝）Android 客户端定制补丁脚本（参数化支持任意服务端 API URL）"""
+import os
 import re
+import sys
 from pathlib import Path
 from PIL import Image, ImageDraw
 from svg_utils import render_svg_rgba
 
-SRC = Path("src")
-ASSETS = Path("builder/assets")
-API_URL = "https://api.154-36-185-215.sslip.io"
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+SRC = Path(os.environ.get("ENPU_SRC_DIR", "src"))
+ASSETS = Path(os.environ.get("ENPU_ASSETS_DIR", "builder/brand"))
+API_URL = os.environ.get("ENPU_API_URL", "").strip().rstrip("/")
+if not API_URL:
+    raise SystemExit("错误：请通过环境变量 ENPU_API_URL 指定服务端 API 地址（如 https://api.im.enpu.com）")
+if API_URL.endswith("/v1"):
+    API_URL = API_URL[:-3]
 
 
 def replace_xml_color(text: str, name: str, value: str) -> str:
@@ -27,7 +36,6 @@ def make_circle_icon(img: Image.Image, size: int) -> Image.Image:
 
 
 def patch_api_and_gradle():
-    # 1. TSApplication.kt
     ts_app = SRC / "app/src/main/java/com/test/demo2/TSApplication.kt"
     text = ts_app.read_text(encoding="utf-8").replace("\r\n", "\n")
     old_init = "\n".join([
@@ -56,7 +64,6 @@ def patch_api_and_gradle():
     assert old_init in text, "未找到 TSApplication.kt 中的 initApi() 代码块"
     ts_app.write_text(text.replace(old_init, new_init, 1), encoding="utf-8")
 
-    # 2. app/build.gradle
     gradle_file = SRC / "app/build.gradle"
     g = gradle_file.read_text(encoding="utf-8").replace("\r\n", "\n")
     signing_block = "\n".join([
@@ -87,11 +94,10 @@ def patch_api_and_gradle():
     assert count == 1, "未匹配到 app/build.gradle 中的 release buildType"
     g_new = g_new.replace("proguard-android.txt", "proguard-android-optimize.txt")
     gradle_file.write_text(g_new, encoding="utf-8")
-    print("[Android] API 与签名配置完成")
+    print(f"[Android] API ({API_URL}) 与签名配置完成")
 
 
 def patch_strings_and_colors():
-    # 1. app strings.xml (zh & en)
     zh_str = SRC / "app/src/main/res/values/strings.xml"
     t = zh_str.read_text(encoding="utf-8")
     t = re.sub(r'(<string\s+name="app_name"[^>]*>)[^<]*(</string>)', r"\g<1>恩普内部通信\g<2>", t)
@@ -105,7 +111,6 @@ def patch_strings_and_colors():
         te = re.sub(r'(<string\s+name="app_slogan"[^>]*>)[^<]*(</string>)', r"\g<1>Secure &amp; Efficient Enterprise Messaging\g<2>", te)
         en_str.write_text(te, encoding="utf-8")
 
-    # 2. 全局 strings.xml 品牌词替换
     replaced_files = 0
     for f in SRC.rglob("strings.xml"):
         c = f.read_text(encoding="utf-8", errors="ignore")
@@ -120,7 +125,6 @@ def patch_strings_and_colors():
             f.write_text(c2, encoding="utf-8")
             replaced_files += 1
 
-    # 3. Theme.java 主色替换
     theme_java = SRC / "wkbase/src/main/java/com/chat/base/ui/Theme.java"
     tj = theme_java.read_text(encoding="utf-8")
     tj2 = re.sub(r"0x[fF]{2}[fF]65835", "0xFF4A90E2", tj)
@@ -128,7 +132,6 @@ def patch_strings_and_colors():
     assert tj2 != tj, "Theme.java 中未匹配到原始主色 0xFFf65835"
     theme_java.write_text(tj2, encoding="utf-8")
 
-    # 4. color.xml 浅色与深色方案B替换
     light_map = {
         "colorAccent": "#4A90E2",
         "colorAccentUn": "#954A90E2",
@@ -186,13 +189,10 @@ def patch_icons():
     for folder, px in densities.items():
         d = SRC / "app/src/main/res" / folder
         if d.exists():
-            sq = fullbleed.resize((px, px), Image.LANCZOS)
-            sq.save(d / "ic_logo.webp", format="WEBP", quality=95)
-            rd = make_circle_icon(fullbleed, px)
-            rd.save(d / "ic_logo_round.webp", format="WEBP", quality=95)
+            fullbleed.resize((px, px), Image.LANCZOS).save(d / "ic_logo.webp", format="WEBP", quality=95)
+            make_circle_icon(fullbleed, px).save(d / "ic_logo_round.webp", format="WEBP", quality=95)
             print(f"[Android] 已替换启动图标: {d}/ic_logo*.webp ({px}x{px})")
 
-    # 检查 wklogin 中是否还有品牌 logo
     wklogin_res = SRC / "wklogin/src/main/res"
     if wklogin_res.exists():
         for img_file in wklogin_res.rglob("*"):
@@ -200,9 +200,8 @@ def patch_icons():
                 try:
                     with Image.open(img_file) as im:
                         w, h = im.size
-                    out = rounded.resize((w, h), Image.LANCZOS)
                     fmt = "WEBP" if img_file.suffix.lower() == ".webp" else "PNG"
-                    out.save(img_file, format=fmt)
+                    rounded.resize((w, h), Image.LANCZOS).save(img_file, format=fmt)
                     print(f"[Android] 已替换登录页 Logo: {img_file} ({w}x{h})")
                 except Exception as e:
                     print(f"[Android] 跳过 {img_file}: {e}")
