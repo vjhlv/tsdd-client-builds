@@ -986,6 +986,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         <nav class="nav-links" aria-label="页面导航">
           <a href="#downloads" class="active">下载</a>
           <a href="#manual">使用手册</a>
+          <a href="manual.html">完整图文手册</a>
           <a href="#changelog">更新记录</a>
         </nav>
         <div class="top-actions">
@@ -993,6 +994,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             <button type="button" class="active" data-set-style="mist">雾光</button>
             <button type="button" data-set-style="sapphire">深海</button>
           </div>
+          <a class="top-btn" href="manual.html">📖 图文手册 ↗</a>
           <a class="top-btn" href="__WEB_URL__/" target="_blank" rel="noopener">网页版直连 ↗</a>
           <a class="top-btn" href="__WEB_URL__/oa-web/" target="_blank" rel="noopener">审批管理中心 ↗</a>
           <span class="online-pill"><span class="online-dot"></span>私有节点在线</span>
@@ -1062,7 +1064,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   <main class="wrap">
     <section class="doc-section" id="manual">
-      <h2 class="sec-title">使用手册</h2>
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:18px;">
+        <h2 class="sec-title" style="margin:0;">使用手册</h2>
+        <a class="top-btn" href="manual.html" style="font-weight:600;color:#2563EB;border-color:#BFDBFE;background:#EFF6FF;">📖 查看完整图文版《管理员与全端安装手册》（含高清界面图） →</a>
+      </div>
       <div class="doc-grid">
         <div class="doc-rail" role="tablist">
           <button type="button" class="rail-item" data-doc="doc1"><span class="rail-num mono">01</span><span>登录与多端同步</span></button>
@@ -1582,6 +1587,33 @@ def main() -> None:
     out = dl_dir / "index.html"
     out.write_text(rendered, encoding="utf-8", newline="\n")
     print(f"已生成高定下载发行页: {out} ({out.stat().st_size} bytes, live_version={live_ver})")
+
+    # 同步在下载目录生成单文件带图在线手册 manual.html（自动替换当前企业真实域名，不外泄 IT 运维文档）
+    try:
+        import sys as _sys
+
+        _scripts_dir = Path(__file__).resolve().parent
+        if str(_scripts_dir) not in _sys.path:
+            _sys.path.insert(0, str(_scripts_dir))
+        from build_html_manuals import build_manual_html  # type: ignore
+
+        _repo_root = _scripts_dir.parent.parent
+        _admin_md = _repo_root / "docs" / "04-管理员与全端软件安装使用手册.md"
+        if _admin_md.is_file():
+            manual_out, img_cnt = build_manual_html(
+                md_path=_admin_md,
+                out_html_path=dl_dir / "manual.html",
+                logo_path=logo_path if logo_path.exists() else (_repo_root / "brand" / "enpu-logo-rounded.svg"),
+                web_url=web_url,
+                version_badge=live_ver,
+                portal_mode=True,
+            )
+            print(
+                f"已同步生成下载站在线图文手册: {manual_out} "
+                f"({manual_out.stat().st_size / 1024:.1f} KB, 内嵌图片={img_cnt})"
+            )
+    except Exception as exc:
+        print(f"[WARN] 生成下载站在线图文手册 manual.html 跳过: {exc}")
 
 
 if __name__ == "__main__":

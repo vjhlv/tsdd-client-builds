@@ -1,0 +1,890 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>05 - 恩普内部通信（EnpuIM v1.5.0）IT 运维部署、迁移与排障手册</title>
+  <style>
+    :root {
+      --primary: #4A90E2;
+      --primary-deep: #2563EB;
+      --primary-soft: #EFF6FF;
+      --ink: #0F1D2E;
+      --ink-2: #334155;
+      --muted: #64748B;
+      --bg: #F4F7FB;
+      --card: #FFFFFF;
+      --rule: #DCE6F0;
+      --sidebar-w: 288px;
+      --topbar-h: 60px;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--ink);
+      background: var(--bg);
+      line-height: 1.72;
+      font-size: 15px;
+    }
+    a { color: var(--primary-deep); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    /* 顶部栏 */
+    .topbar {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      height: var(--topbar-h);
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--rule);
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 22px;
+      gap: 14px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 15.5px;
+      color: var(--ink);
+      min-width: 0;
+    }
+    .brand-title {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ver-pill {
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--primary-soft);
+      color: var(--primary-deep);
+      border: 1px solid #BFDBFE;
+      flex-shrink: 0;
+    }
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 13px;
+      border-radius: 9px;
+      border: 1px solid var(--rule);
+      background: #FFFFFF;
+      color: var(--ink-2);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      text-decoration: none !important;
+    }
+    .btn:hover { background: #F8FAFC; border-color: #93C5FD; color: var(--primary-deep); }
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #FFFFFF;
+    }
+    .btn-primary:hover { background: var(--primary-deep); border-color: var(--primary-deep); color: #FFFFFF; }
+    .toc-toggle-btn { display: none; }
+
+    /* 主体双栏 */
+    .layout {
+      display: flex;
+      padding-top: var(--topbar-h);
+      min-height: 100vh;
+    }
+    .sidebar {
+      position: fixed;
+      top: var(--topbar-h);
+      left: 0;
+      bottom: 0;
+      width: var(--sidebar-w);
+      background: #FFFFFF;
+      border-right: 1px solid var(--rule);
+      display: flex;
+      flex-direction: column;
+      z-index: 30;
+    }
+    .toc-search-wrap {
+      padding: 14px 14px 10px;
+      border-bottom: 1px solid #EEF2F6;
+    }
+    .toc-search {
+      width: 100%;
+      padding: 8px 11px;
+      border: 1px solid var(--rule);
+      border-radius: 9px;
+      font-size: 13px;
+      background: #F8FAFC;
+      color: var(--ink);
+      outline: none;
+    }
+    .toc-search:focus { border-color: var(--primary); background: #FFFFFF; box-shadow: 0 0 0 3px rgba(74, 144, 226, 0.14); }
+    .toc-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px 10px 24px;
+    }
+    .toc-item {
+      display: block;
+      padding: 7px 10px;
+      margin-bottom: 2px;
+      border-radius: 8px;
+      font-size: 13.5px;
+      color: var(--ink-2);
+      font-weight: 600;
+      border-left: 3px solid transparent;
+      transition: all 0.14s ease;
+    }
+    .toc-item.lvl-3 {
+      padding-left: 22px;
+      font-size: 12.8px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+    .toc-item:hover { background: #F1F5F9; color: var(--primary-deep); text-decoration: none; }
+    .toc-item.active {
+      background: var(--primary-soft);
+      color: var(--primary-deep);
+      border-left-color: var(--primary);
+      font-weight: 700;
+    }
+    .toc-item.hidden { display: none; }
+
+    /* 正文卡片 */
+    .main-wrap {
+      margin-left: var(--sidebar-w);
+      flex: 1;
+      padding: 28px 34px 72px;
+      min-width: 0;
+    }
+    .doc-sheet {
+      max-width: 980px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--rule);
+      border-radius: 18px;
+      padding: 40px 48px 54px;
+      box-shadow: 0 12px 36px rgba(15, 29, 46, 0.05);
+    }
+    .hero-head {
+      padding-bottom: 22px;
+      margin-bottom: 26px;
+      border-bottom: 2px solid #EBF4FD;
+    }
+    .hero-head h1 {
+      margin: 0 0 10px;
+      font-size: 27px;
+      line-height: 1.32;
+      color: var(--ink);
+      letter-spacing: -0.01em;
+    }
+    .hero-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 18px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    .doc-body h2 {
+      margin: 36px 0 16px;
+      padding: 10px 14px;
+      border-left: 4px solid var(--primary);
+      background: linear-gradient(90deg, #EFF6FF 0%, rgba(239, 246, 255, 0) 100%);
+      border-radius: 0 10px 10px 0;
+      font-size: 20px;
+      color: var(--ink);
+      scroll-margin-top: calc(var(--topbar-h) + 18px);
+    }
+    .doc-body h3 {
+      margin: 26px 0 12px;
+      font-size: 16.5px;
+      color: #1E3A5F;
+      padding-bottom: 6px;
+      border-bottom: 1px dashed #E2E8F0;
+      scroll-margin-top: calc(var(--topbar-h) + 18px);
+    }
+    .doc-body h4 {
+      margin: 18px 0 10px;
+      font-size: 15px;
+      color: var(--ink);
+    }
+    .doc-body p { margin: 10px 0; color: var(--ink-2); }
+    .doc-body ul, .doc-body ol { margin: 10px 0 14px; padding-left: 24px; color: var(--ink-2); }
+    .doc-body li { margin: 7px 0; }
+    .sub-li { margin: 4px 0 4px 12px; color: var(--ink-2); font-size: 14.2px; }
+    .sec-divider { border: none; border-top: 1px solid #E2E8F0; margin: 28px 0; }
+
+    .doc-body code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: #F1F5F9;
+      color: #1D4ED8;
+      border: 1px solid #E2E8F0;
+    }
+
+    .callout {
+      margin: 14px 0 18px;
+      padding: 13px 16px;
+      border-radius: 11px;
+      background: #F4F9FF;
+      border: 1px solid #CBE0FA;
+      border-left: 4px solid var(--primary);
+      color: #1E3A5F;
+      font-size: 14px;
+    }
+    .ops-ref {
+      display: inline-block;
+      padding: 1px 8px;
+      border-radius: 6px;
+      background: #F1F5F9;
+      color: #475569;
+      font-size: 13px;
+    }
+
+    /* 表格 */
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+      margin: 16px 0 20px;
+      border: 1px solid var(--rule);
+      border-radius: 11px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.8px;
+    }
+    th {
+      background: #F4F8FD;
+      color: #1E3A5F;
+      font-weight: 700;
+      text-align: left;
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--rule);
+      white-space: nowrap;
+    }
+    td {
+      padding: 10px 14px;
+      border-bottom: 1px solid #EEF2F6;
+      color: var(--ink-2);
+      vertical-align: top;
+    }
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr:nth-child(even) { background: #FAFBFD; }
+
+    /* 代码块 */
+    .code-box {
+      margin: 14px 0 18px;
+      border-radius: 11px;
+      overflow: hidden;
+      border: 1px solid #1E293B;
+      background: #0F172A;
+    }
+    .code-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 14px;
+      background: #1E293B;
+      color: #94A3B8;
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+    }
+    .copy-code-btn {
+      padding: 3px 10px;
+      border-radius: 6px;
+      border: 1px solid #475569;
+      background: #334155;
+      color: #F8FAFC;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .copy-code-btn:hover { background: var(--primary); border-color: var(--primary); }
+    .code-box pre {
+      margin: 0;
+      padding: 14px 16px;
+      overflow-x: auto;
+      line-height: 1.55;
+    }
+    .code-box pre code {
+      background: transparent;
+      border: none;
+      padding: 0;
+      color: #E2E8F0;
+      font-size: 13px;
+    }
+
+    /* 高清截图卡片 */
+    .img-card {
+      margin: 18px 0 22px;
+      padding: 12px;
+      background: #F8FAFC;
+      border: 1px solid var(--rule);
+      border-radius: 14px;
+      box-shadow: 0 6px 20px rgba(15, 29, 46, 0.05);
+      page-break-inside: avoid;
+    }
+    .img-card img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 9px;
+      border: 1px solid #E2E8F0;
+      cursor: zoom-in;
+      transition: transform 0.16s ease, box-shadow 0.16s ease;
+    }
+    .img-card img:hover {
+      box-shadow: 0 8px 26px rgba(37, 99, 235, 0.15);
+    }
+    .img-card figcaption {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 9px;
+      padding: 0 4px;
+      font-size: 12.8px;
+      color: var(--muted);
+    }
+    .zoom-tip {
+      font-size: 11.5px;
+      color: var(--primary-deep);
+      background: var(--primary-soft);
+      padding: 2px 8px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+
+    /* 内联矢量图表 */
+    .diagram-card {
+      margin: 18px 0 22px;
+      padding: 16px;
+      background: #FFFFFF;
+      border: 1px solid var(--rule);
+      border-radius: 14px;
+      box-shadow: 0 6px 20px rgba(15, 29, 46, 0.04);
+      page-break-inside: avoid;
+    }
+    .diagram-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: #1E3A5F;
+      margin-bottom: 10px;
+    }
+    .diagram-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    /* 图片放大灯箱 */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      background: rgba(10, 19, 32, 0.88);
+      backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 28px;
+      z-index: 100;
+      cursor: zoom-out;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox-inner {
+      max-width: 95vw;
+      max-height: 92vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .lightbox img {
+      max-width: 94vw;
+      max-height: 84vh;
+      border-radius: 10px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+      background: #FFFFFF;
+    }
+    .lightbox-cap {
+      color: #E2E8F0;
+      font-size: 13.5px;
+    }
+    .lightbox-close {
+      position: fixed;
+      top: 18px;
+      right: 22px;
+      width: 38px;
+      height: 38px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      background: rgba(15, 29, 46, 0.8);
+      color: #FFFFFF;
+      font-size: 22px;
+      cursor: pointer;
+    }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 26px;
+      transform: translateX(-50%) translateY(10px);
+      background: #0F1D2E;
+      color: #F8FAFC;
+      padding: 9px 18px;
+      border-radius: 999px;
+      font-size: 13px;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.16s ease;
+      z-index: 120;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    .doc-footer {
+      margin-top: 36px;
+      padding-top: 18px;
+      border-top: 1px solid var(--rule);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    /* 移动端自适应 */
+    @media (max-width: 980px) {
+      .toc-toggle-btn { display: inline-flex; }
+      .sidebar {
+        transform: translateX(-100%);
+        transition: transform 0.2s ease;
+        box-shadow: 8px 0 30px rgba(15, 29, 46, 0.18);
+      }
+      .sidebar.open { transform: translateX(0); }
+      .main-wrap { margin-left: 0; padding: 16px 12px 48px; }
+      .doc-sheet { padding: 22px 18px 34px; border-radius: 14px; }
+      .hero-head h1 { font-size: 21px; }
+      .topbar { padding: 0 12px; }
+      .ver-pill { display: none; }
+    }
+
+    /* 一键打印 / 另存为 PDF 样式 */
+    @media print {
+      body { background: #FFFFFF; font-size: 12pt; }
+      .topbar, .sidebar, .lightbox, .toast, .copy-code-btn, .zoom-tip { display: none !important; }
+      .layout { padding-top: 0; display: block; }
+      .main-wrap { margin-left: 0; padding: 0; }
+      .doc-sheet { border: none; box-shadow: none; padding: 0; max-width: 100%; }
+      .img-card, .diagram-card, .code-box, .table-wrap { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <button type="button" class="btn toc-toggle-btn" onclick="toggleSidebar()">☰ 目录</button>
+      <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="bgB" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E7F2FE"/>
+    </linearGradient>
+    <linearGradient id="epBlue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#69B3FF"/>
+      <stop offset="100%" stop-color="#3B82D6"/>
+    </linearGradient>
+  </defs>
+  <rect x="1.25" y="1.25" width="117.5" height="117.5" rx="27" fill="url(#bgB)" stroke="#C8E1FA" stroke-width="2.5"/>
+  <rect x="16" y="16" width="88" height="88" rx="20" fill="none" stroke="#B6D7FA" stroke-width="2.5" stroke-dasharray="14 8"/>
+  <path d="M31 39h25a4 4 0 0 1 0 8H39v9h14a4 4 0 0 1 0 8H39v9h17a4 4 0 0 1 0 8H31a4 4 0 0 1-4-4V43a4 4 0 0 1 4-4z" fill="url(#epBlue)"/>
+  <path d="M68 39h14c9.4 0 16 6 16 14.5S91.4 68 82 68h-8v9a4 4 0 0 1-8 0V43a4 4 0 0 1 2-4zm6 8v13h8c4.8 0 8-2.6 8-6.5S86.8 47 82 47h-8z" fill="#3B82D6"/>
+  <circle cx="88" cy="78" r="5" fill="#7AC0FF"/>
+</svg>
+
+      <span class="brand-title">恩普内部通信 · IT 运维部署、迁移与排障手册</span>
+      <span class="ver-pill">v1.5.0</span>
+    </div>
+    <div class="top-actions">
+      
+      <button type="button" class="btn btn-primary" onclick="window.print()">🖨️ 打印 / 导出 PDF</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <div class="toc-search-wrap">
+        <input type="text" class="toc-search" id="tocSearch" placeholder="🔍 搜索章节关键词..." oninput="filterToc(this.value)" />
+      </div>
+      <nav class="toc-list" id="tocList">
+        <a class="toc-item lvl-2" href="#一全栈技术架构与服务组件端口清单">一、全栈技术架构与服务组件端口清单</a>
+<a class="toc-item lvl-3" href="#11-系统服务拓扑">1.1 系统服务拓扑</a>
+<a class="toc-item lvl-3" href="#12-核心服务组件清单docker-容器-宿主机-systemd">1.2 核心服务组件清单（Docker 容器 + 宿主机 systemd）</a>
+<a class="toc-item lvl-2" href="#二服务器硬件规划物理机磁盘阵列raid与网络端口规范">二、服务器硬件规划、物理机磁盘阵列（RAID）与网络端口规范</a>
+<a class="toc-item lvl-3" href="#21-服务器硬件档位对照表">2.1 服务器硬件档位对照表</a>
+<a class="toc-item lvl-3" href="#22-本地物理机架服务器如浪潮-5280m5磁盘-raid-与挂载最佳实践">2.2 本地物理机架服务器（如浪潮 5280M5）磁盘 RAID 与挂载最佳实践</a>
+<a class="toc-item lvl-3" href="#23-公网-ip-与上行带宽要求">2.3 公网 IP 与上行带宽要求</a>
+<a class="toc-item lvl-3" href="#24-云安全组-企业路由器端口映射必开清单">2.4 云安全组 / 企业路由器端口映射必开清单</a>
+<a class="toc-item lvl-2" href="#三新服务器一键部署env-配置字典与底层-im-安全加固">三、新服务器一键部署、.env 配置字典与底层 IM 安全加固</a>
+<a class="toc-item lvl-3" href="#31-新服务器一键安装部署">3.1 新服务器一键安装部署</a>
+<a class="toc-item lvl-3" href="#32-opttsddenv-核心参数字典与超管密码管理">3.2 /opt/tsdd/.env 核心参数字典与超管密码管理</a>
+<a class="toc-item lvl-3" href="#33-底层-im-系统后台httpsadmin主域名上线安全加固">3.3 底层 IM 系统后台（https://admin.&lt;主域名&gt;/）上线安全加固</a>
+<a class="toc-item lvl-2" href="#四高配服务器整机平滑迁移与六端客户端云打包分发">四、高配服务器整机平滑迁移与六端客户端云打包分发</a>
+<a class="toc-item lvl-3" href="#41-整机平滑迁移步骤旧-2c2g-服务器-新高配服务器">4.1 整机平滑迁移步骤（旧 2C2G 服务器 → 新高配服务器）</a>
+<a class="toc-item lvl-3" href="#42-github-actions-一键重编六端安装包并刷新下载站">4.2 GitHub Actions 一键重编六端安装包并刷新下载站</a>
+<a class="toc-item lvl-2" href="#五日常运维命令内存扩容调优定时备份与-top-8-排障手册">五、日常运维命令、内存扩容调优、定时备份与 Top 8 排障手册</a>
+<a class="toc-item lvl-3" href="#51-日常高频运维命令速查">5.1 日常高频运维命令速查</a>
+<a class="toc-item lvl-3" href="#52-不同物理内存规格调优对照表">5.2 不同物理内存规格调优对照表</a>
+<a class="toc-item lvl-3" href="#53-定时自动热备与历史清理crontab">5.3 定时自动热备与历史清理（Crontab）</a>
+<a class="toc-item lvl-3" href="#54-it-运维级-top-8-故障快速排查表">5.4 IT 运维级 Top 8 故障快速排查表</a>
+      </nav>
+    </aside>
+
+    <main class="main-wrap">
+      <article class="doc-sheet">
+        <div class="hero-head">
+          <h1>05 - 恩普内部通信（EnpuIM v1.5.0）IT 运维部署、迁移与排障手册</h1>
+          <div class="hero-meta">
+            <span>📘 单文件离线图文版（图片全部内嵌，离线秒开）</span>
+            <span>🕒 生成时间：2026-12-18 11:48 UTC+8</span>
+            <span>✅ 内嵌高清矢量全栈拓扑图</span>
+          </div>
+        </div>
+
+        <div class="doc-body">
+          <blockquote class="callout"><strong>适用对象</strong>：企业 IT 运维人员、系统工程师、网络管理员<br/><strong>文档分工</strong>：本手册专供服务器规划、Linux 安装部署、磁盘阵列、网络安全组、整机迁移、六端云打包与底层故障排障使用；面向人事/行政业务管理员的后台操作与全体员工软件安装步骤，请查阅图文版 <a href="./04-管理员与全端软件安装使用手册.html"><strong>《04 - 管理员与全端软件安装使用手册》</strong></a>。<br/><strong>安全说明</strong>：文档中域名统一以 <code>im.enpu.com</code> 示例，严禁将生产 <code>.env</code> 凭据或真实公网 IP 提交至公开代码仓库。</blockquote>
+<hr class="sec-divider" />
+<hr class="sec-divider" />
+<h2 id="一全栈技术架构与服务组件端口清单">一、全栈技术架构与服务组件端口清单</h2>
+<h3 id="11-系统服务拓扑">1.1 系统服务拓扑</h3>
+<div class="diagram-card">
+<div class="diagram-title">恩普内部通信（EnpuIM v1.5.0）全栈私有化服务与端口拓扑</div>
+<svg class="diagram-svg" viewBox="0 0 1040 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="全栈服务拓扑">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#4A90E2"/>
+    </marker>
+    <marker id="arrDash" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#10B981"/>
+    </marker>
+  </defs>
+
+  <!-- 背景分层区 -->
+  <rect x="12" y="14" width="206" height="402" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-dasharray="5 4"/>
+  <text x="115" y="38" text-anchor="middle" font-size="13" font-weight="700" fill="#334155" font-family="system-ui,sans-serif">六大免配置客户端</text>
+
+  <rect x="242" y="14" width="212" height="402" rx="14" fill="#EFF6FF" stroke="#93C5FD"/>
+  <text x="348" y="38" text-anchor="middle" font-size="13" font-weight="700" fill="#1D4ED8" font-family="system-ui,sans-serif">公网安全入口层</text>
+
+  <rect x="478" y="14" width="318" height="402" rx="14" fill="#F8FAFC" stroke="#CBD5E1"/>
+  <text x="637" y="38" text-anchor="middle" font-size="13" font-weight="700" fill="#0F1D2E" font-family="system-ui,sans-serif">核心业务、协同与音视频引擎（内网）</text>
+
+  <rect x="820" y="14" width="208" height="402" rx="14" fill="#F0FDF4" stroke="#86EFAC"/>
+  <text x="924" y="38" text-anchor="middle" font-size="13" font-weight="700" fill="#15803D" font-family="system-ui,sans-serif">数据持久化与存储层</text>
+
+  <!-- 客户端节点 -->
+  <rect x="28" y="66" width="174" height="82" rx="10" fill="#FFFFFF" stroke="#4A90E2" stroke-width="1.5"/>
+  <text x="115" y="96" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0F1D2E" font-family="system-ui,sans-serif">Android / 鸿蒙 / iOS</text>
+  <text x="115" y="118" text-anchor="middle" font-size="11.5" fill="#475569" font-family="system-ui,sans-serif">原生手机客户端</text>
+  <text x="115" y="135" text-anchor="middle" font-size="11" fill="#2563EB" font-family="monospace">TCP :5100 + HTTPS :443</text>
+
+  <rect x="28" y="182" width="174" height="82" rx="10" fill="#FFFFFF" stroke="#4A90E2" stroke-width="1.5"/>
+  <text x="115" y="212" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0F1D2E" font-family="system-ui,sans-serif">Windows / macOS</text>
+  <text x="115" y="234" text-anchor="middle" font-size="11.5" fill="#475569" font-family="system-ui,sans-serif">Win10·11 / Win7 / M·Intel</text>
+  <text x="115" y="251" text-anchor="middle" font-size="11" fill="#2563EB" font-family="monospace">WSS /ws + HTTPS :443</text>
+
+  <rect x="28" y="298" width="174" height="82" rx="10" fill="#FFFFFF" stroke="#4A90E2" stroke-width="1.5"/>
+  <text x="115" y="328" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0F1D2E" font-family="system-ui,sans-serif">电脑网页版 &amp; 后台</text>
+  <text x="115" y="350" text-anchor="middle" font-size="11.5" fill="#475569" font-family="system-ui,sans-serif">聊天 / OA / 下载中心</text>
+  <text x="115" y="367" text-anchor="middle" font-size="11" fill="#2563EB" font-family="monospace">HTTPS :443 (HTTP/3)</text>
+
+  <!-- 网关层节点 -->
+  <rect x="258" y="66" width="180" height="108" rx="10" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8"/>
+  <text x="348" y="96" text-anchor="middle" font-size="14" font-weight="700" fill="#1E3A8A" font-family="system-ui,sans-serif">Caddy 自动 HTTPS</text>
+  <text x="348" y="118" text-anchor="middle" font-size="11.5" fill="#475569" font-family="monospace">:80/tcp · :443/tcp+udp</text>
+  <text x="348" y="138" text-anchor="middle" font-size="11" fill="#64748B" font-family="system-ui,sans-serif">自动证书 / 统一反代</text>
+  <text x="348" y="156" text-anchor="middle" font-size="11" fill="#64748B" font-family="system-ui,sans-serif">/download 静态发行站</text>
+
+  <rect x="258" y="198" width="180" height="90" rx="10" fill="#FFFFFF" stroke="#0EA5E9" stroke-width="1.6"/>
+  <text x="348" y="226" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0369A1" font-family="system-ui,sans-serif">WuKongIM v2</text>
+  <text x="348" y="246" text-anchor="middle" font-size="11.5" fill="#475569" font-family="monospace">TCP :5100 · WS :5200</text>
+  <text x="348" y="266" text-anchor="middle" font-size="11" fill="#64748B" font-family="system-ui,sans-serif">实时消息路由与持久化</text>
+
+  <rect x="258" y="310" width="180" height="84" rx="10" fill="#ECFDF5" stroke="#10B981" stroke-width="1.6"/>
+  <text x="348" y="336" text-anchor="middle" font-size="13.5" font-weight="700" fill="#065F46" font-family="system-ui,sans-serif">coturn &amp; LiveKit 媒体</text>
+  <text x="348" y="356" text-anchor="middle" font-size="10.8" fill="#047857" font-family="monospace">3478 · 7881/tcp</text>
+  <text x="348" y="374" text-anchor="middle" font-size="10.5" fill="#047857" font-family="monospace">UDP 49160-49600 / 50000-50200</text>
+
+  <!-- 核心服务层 -->
+  <rect x="496" y="66" width="282" height="68" rx="10" fill="#FFFFFF" stroke="#64748B" stroke-width="1.4"/>
+  <text x="512" y="92" font-size="13" font-weight="700" fill="#0F1D2E" font-family="system-ui,sans-serif">tsdd-server (:8090) &amp; web/manager</text>
+  <text x="512" y="114" font-size="11.5" fill="#475569" font-family="system-ui,sans-serif">IM 业务 API、网页聊天 (:18082) 与底层后台 (:18083)</text>
+
+  <rect x="496" y="154" width="282" height="78" rx="10" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.6"/>
+  <text x="512" y="180" font-size="13" font-weight="700" fill="#1D4ED8" font-family="system-ui,sans-serif">enpu-oa 微服务 (systemd :8096)</text>
+  <text x="512" y="200" font-size="11.5" fill="#334155" font-family="system-ui,sans-serif">账号同屏联动 / 部门树 / RBAC + 5级 DataScope</text>
+  <text x="512" y="218" font-size="11.5" fill="#334155" font-family="system-ui,sans-serif">12套内置审批 / 可视化设计器 / 全端版本发布</text>
+
+  <rect x="496" y="252" width="282" height="64" rx="10" fill="#FFFFFF" stroke="#8B5CF6" stroke-width="1.5"/>
+  <text x="512" y="278" font-size="13" font-weight="700" fill="#5B21B6" font-family="system-ui,sans-serif">enpu-rtc 信令网关 (systemd :8095)</text>
+  <text x="512" y="298" font-size="11.5" fill="#475569" font-family="system-ui,sans-serif">1v1/多人房间信令、LiveKit JWT 与 TURN 凭证签发</text>
+
+  <rect x="496" y="334" width="282" height="60" rx="10" fill="#ECFDF5" stroke="#10B981" stroke-width="1.5"/>
+  <text x="512" y="359" font-size="13" font-weight="700" fill="#065F46" font-family="system-ui,sans-serif">enpu-livekit SFU (控制面 :7880)</text>
+  <text x="512" y="379" font-size="11.5" fill="#047857" font-family="system-ui,sans-serif">25人多人语音/视频零转码转发与高清屏幕共享</text>
+
+  <!-- 数据层 -->
+  <rect x="836" y="72" width="176" height="88" rx="10" fill="#FFFFFF" stroke="#16A34A" stroke-width="1.6"/>
+  <text x="924" y="102" text-anchor="middle" font-size="13.5" font-weight="700" fill="#166534" font-family="system-ui,sans-serif">MySQL 8.0 (:3306)</text>
+  <text x="924" y="124" text-anchor="middle" font-size="11.5" fill="#475569" font-family="system-ui,sans-serif">IM 用户/群组 + OA 全表</text>
+  <text x="924" y="143" text-anchor="middle" font-size="11" fill="#15803D" font-family="system-ui,sans-serif">建议部署在高速 SSD</text>
+
+  <rect x="836" y="182" width="176" height="74" rx="10" fill="#FFFFFF" stroke="#16A34A" stroke-width="1.5"/>
+  <text x="924" y="210" text-anchor="middle" font-size="13.5" font-weight="700" fill="#166534" font-family="system-ui,sans-serif">Redis 7.2 (:6379)</text>
+  <text x="924" y="232" text-anchor="middle" font-size="11.5" fill="#475569" font-family="system-ui,sans-serif">高速会话缓存与限频</text>
+
+  <rect x="836" y="278" width="176" height="108" rx="10" fill="#FFFFFF" stroke="#16A34A" stroke-width="1.6"/>
+  <text x="924" y="308" text-anchor="middle" font-size="13.5" font-weight="700" fill="#166534" font-family="system-ui,sans-serif">MinIO (:9000) &amp; 备份</text>
+  <text x="924" y="330" text-anchor="middle" font-size="11.5" fill="#475569" font-family="system-ui,sans-serif">图片/文件/审批附件</text>
+  <text x="924" y="350" text-anchor="middle" font-size="11" fill="#15803D" font-family="system-ui,sans-serif">物理机挂载 4TB SAS RAID1</text>
+  <text x="924" y="368" text-anchor="middle" font-size="10.5" fill="#64748B" font-family="monospace">/data/enpu-miniodata</text>
+
+  <!-- 连线 -->
+  <line x1="202" y1="106" x2="256" y2="106" stroke="#4A90E2" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="202" y1="126" x2="256" y2="226" stroke="#4A90E2" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="202" y1="222" x2="256" y2="128" stroke="#4A90E2" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="202" y1="336" x2="256" y2="148" stroke="#4A90E2" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="202" y1="248" x2="256" y2="352" stroke="#10B981" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrDash)"/>
+
+  <line x1="438" y1="100" x2="494" y2="100" stroke="#4A90E2" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="438" y1="122" x2="494" y2="192" stroke="#4A90E2" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="438" y1="142" x2="494" y2="282" stroke="#4A90E2" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="438" y1="352" x2="494" y2="362" stroke="#10B981" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrDash)"/>
+
+  <line x1="778" y1="100" x2="834" y2="106" stroke="#4A90E2" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="778" y1="192" x2="834" y2="126" stroke="#4A90E2" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="778" y1="114" x2="834" y2="216" stroke="#4A90E2" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="778" y1="122" x2="834" y2="316" stroke="#4A90E2" stroke-width="1.5" marker-end="url(#arr)"/>
+</svg>
+</div>
+<h3 id="12-核心服务组件清单docker-容器-宿主机-systemd">1.2 核心服务组件清单（Docker 容器 + 宿主机 systemd）</h3>
+<div class="table-wrap"><table><thead><tr><th>运行形态</th><th>服务名称</th><th>本地监听端口</th><th>公网是否裸露</th><th>核心职责</th></tr></thead><tbody><tr><td><strong>Docker</strong></td><td><code>tsdd-mysql</code></td><td><code>127.0.0.1:3306</code></td><td>否</td><td>MySQL 8.0，存储 IM 用户/好友/群组与 <code>enpu_*</code> 组织/RBAC/审批/版本全表</td></tr><tr><td><strong>Docker</strong></td><td><code>tsdd-redis</code></td><td><code>127.0.0.1:6379</code></td><td>否</td><td>Redis 7.2，缓存、Token 会话与验证码</td></tr><tr><td><strong>Docker</strong></td><td><code>tsdd-minio</code></td><td><code>127.0.0.1:9000</code></td><td>否（经 Caddy 反代）</td><td>聊天图片、语音、文件与头像对象存储</td></tr><tr><td><strong>Docker</strong></td><td><code>tsdd-wukongim</code></td><td><code>0.0.0.0:5100</code> / <code>127.0.0.1:5200</code> / <code>5001</code></td><td>仅 <code>5100/tcp</code></td><td>WuKongIM v2 实时消息路由与持久化</td></tr><tr><td><strong>Docker</strong></td><td><code>tsdd-server</code></td><td><code>127.0.0.1:8090</code></td><td>否（经 Caddy 反代）</td><td>TangSengDaoDao 核心业务与底层管理 API</td></tr><tr><td><strong>Docker</strong></td><td><code>tsdd-web</code></td><td><code>127.0.0.1:18082</code></td><td>否（经 Caddy 反代）</td><td>方案 B 网页聊天端静态站点</td></tr><tr><td><strong>Docker</strong></td><td><code>tsdd-manager</code></td><td><code>127.0.0.1:18083</code></td><td>否（经 Caddy 反代）</td><td>TangSengDaoDao 底层系统策略管理后台</td></tr><tr><td><strong>systemd</strong></td><td><code>caddy</code></td><td><code>0.0.0.0:80</code> / <code>443</code></td><td><strong>是</strong></td><td>统一反向代理、自动 HTTPS 证书续期与下载站托管</td></tr><tr><td><strong>systemd</strong></td><td><code>enpu-oa</code></td><td><code>127.0.0.1:8096</code></td><td>否（经 Caddy 反代）</td><td>组织架构、IM 账号联动、RBAC、审批引擎与版本管理</td></tr><tr><td><strong>systemd</strong></td><td><code>enpu-rtc</code></td><td><code>127.0.0.1:8095</code></td><td>否（经 Caddy 反代）</td><td>1v1 与多人房间信令、LiveKit JWT 与 TURN 凭证签发</td></tr><tr><td><strong>systemd</strong></td><td><code>enpu-livekit</code></td><td><code>127.0.0.1:7880</code> / <code>0.0.0.0:7881</code></td><td><code>7881/tcp</code> + <code>50000-50200/udp</code></td><td>v1.5.0 自建 LiveKit SFU 多人音视频与屏幕共享转发</td></tr><tr><td><strong>systemd</strong></td><td><code>coturn</code></td><td><code>0.0.0.0:3478</code></td><td><code>3478</code> + <code>49160-49600/udp</code></td><td>1v1 与弱网 NAT 穿透 STUN/TURN 媒体中继</td></tr></tbody></table></div>
+<hr class="sec-divider" />
+<h2 id="二服务器硬件规划物理机磁盘阵列raid与网络端口规范">二、服务器硬件规划、物理机磁盘阵列（RAID）与网络端口规范</h2>
+<h3 id="21-服务器硬件档位对照表">2.1 服务器硬件档位对照表</h3>
+<div class="table-wrap"><table><thead><tr><th>档位</th><th>配置参考</th><th>承载能力与支持功能</th></tr></thead><tbody><tr><td><strong>入门测试版</strong></td><td>2 核 2G 内存 / 20GB SSD / 3M 带宽</td><td>50 人内文字/图片聊天、1v1 单聊音视频、审批与组织权限；<strong>内存占用约 85%，严禁开启多人视频会议</strong></td></tr><tr><td><strong>云服务器正式推荐</strong></td><td>4 核 8G 内存 / 50GB+ SSD / 10M~20M 独享带宽</td><td>50~500 人全功能流畅运行（<strong>完整开启 25 人高清语音/视频会议 + 桌面屏幕共享</strong>）</td></tr><tr><td><strong>企业本地物理机架服务器</strong></td><td>如 <strong>浪潮 NF5280M5</strong>（Xeon Silver 4210 10核20线程 / 32GB ECC / SSD + 4TB SAS×2 + EP400 阵列卡）</td><td>500~2000 人规模及多场 25 人高清会议并发绰绰有余，适合长期私有化托管</td></tr></tbody></table></div>
+<h3 id="22-本地物理机架服务器如浪潮-5280m5磁盘-raid-与挂载最佳实践">2.2 本地物理机架服务器（如浪潮 5280M5）磁盘 RAID 与挂载最佳实践</h3>
+<p>若采用「<strong>SSD + 双 4TB 企业级 SAS 机械盘 + RAID 卡</strong>」物理机部署，推荐按如下方案做好冷热数据分离与冗余保护：</p>
+<ol><li><strong>硬件 RAID 规划</strong>：<div class="sub-li">• <strong>热数据盘（系统 + 数据库 + 消息索引）</strong>：强烈建议配置 <strong>2 块 480GB SSD 组 RAID 1</strong>（若当前仅配 1 块 SSD，务必确保每日定时热备自动写入下方 SAS RAID 1 阵列中）。</div><div class="sub-li">• <strong>大容量数据与备份盘</strong>：将 2 块 <strong>4TB SAS 盘通过 EP400 阵列卡组 RAID 1</strong>（镜像冗余，实际可用约 3.6TB，任意损坏 1 块硬盘数据零丢失），格式化为 <code>ext4</code> 或 <code>xfs</code> 并永久挂载到 <code>/data</code>（写入 <code>/etc/fstab</code>）。</div></li><li><strong>目录冷热分离挂载（在首次执行 <code>install.sh</code> 之前建立软链或挂载点）</strong>：<div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code># 在大容量 SAS RAID 1 (/data) 创建对象存储与备份目录
+sudo mkdir -p /data/enpu-miniodata /data/enpu-backups /opt/tsdd
+sudo ln -sfn /data/enpu-miniodata /opt/tsdd/miniodata
+sudo ln -sfn /data/enpu-backups /opt/tsdd-backups</code></pre></div><div class="sub-li">• <strong>效果</strong>：MySQL、Redis、WuKongIM 高频随机读写全部落在高速 SSD 上；聊天图片/视频/文件附件（MinIO）与每日备份包全部自动落在 4TB SAS RAID 1 机械阵列上，既快又省空间。</div></li><li><strong>机房供电与环境要求</strong>：<div class="sub-li">• 若服务器为 <strong>800W 单电源</strong>，请务必为机柜配备 <strong>UPS 不间断电源</strong>（或加购第二块冗余电源模块），避免突然断电造成 MySQL 事务表损坏；</div><div class="sub-li">• 2U 机架服务器风扇噪音大，需放置于独立弱电间/机房并保证通风散热。</div></li></ol>
+<h3 id="23-公网-ip-与上行带宽要求">2.3 公网 IP 与上行带宽要求</h3>
+<ul><li><strong>公网 IP</strong>：本地机房部署必须向运营商申请 <strong>固定公网 IP</strong>（否则出差员工用手机 4G/5G 无法连接；注意国内普通家庭/商宽默认封禁 <code>80/443</code> 入站端口，正式环境需使用企业专线或云托管节点）。</li><li><strong>上行带宽测算（关键！）</strong>：多人视频会议与屏幕共享主要消耗服务器<strong>公网上行带宽</strong>（非下行）：<div class="sub-li">• 单聊 1v1 音视频：约 <code>0.5 ~ 1.5 Mbps</code>；</div><div class="sub-li">• 10~25 人高清视频会议 + 1080p 屏幕共享：建议稳定公网上行带宽 <strong>≥ 30 Mbps ~ 50 Mbps</strong>。</div></li></ul>
+<h3 id="24-云安全组-企业路由器端口映射必开清单">2.4 云安全组 / 企业路由器端口映射必开清单</h3>
+<div class="table-wrap"><table><thead><tr><th>端口</th><th>协议</th><th>方向</th><th>用途说明</th><th>必须开放</th></tr></thead><tbody><tr><td><code>80</code></td><td>TCP</td><td>入站</td><td>Let&#x27;s Encrypt 自动签发/续期 HTTPS 证书与 HTTP 跳 HTTPS</td><td><strong>必须</strong></td></tr><tr><td><code>443</code></td><td>TCP + UDP</td><td>入站</td><td>网页端、OA 后台、下载站、API、MinIO 文件、WSS 聊天与 HTTP/3</td><td><strong>必须</strong></td></tr><tr><td><code>5100</code></td><td>TCP</td><td>入站</td><td>Android / iOS 原生手机客户端长连接消息通道</td><td><strong>必须</strong></td></tr><tr><td><code>3478</code></td><td>TCP + UDP</td><td>入站</td><td><code>coturn</code> STUN/TURN 音视频穿透与中继</td><td><strong>音视频必须</strong></td></tr><tr><td><code>7881</code></td><td>TCP</td><td>入站</td><td>LiveKit SFU 多人会议 RTC over TCP 弱网穿透端口</td><td><strong>多人会议必须</strong></td></tr><tr><td><code>49160-49600</code></td><td>UDP</td><td>入站</td><td>WebRTC TURN 媒体中继动态端口段</td><td><strong>音视频必须</strong></td></tr><tr><td><code>50000-50200</code></td><td>UDP</td><td>入站</td><td>LiveKit SFU 多人语音、视频与屏幕共享直连媒体端口段</td><td><strong>多人会议必须</strong></td></tr><tr><td><code>22</code></td><td>TCP</td><td>入站</td><td>SSH 运维管理（强烈建议限制仅允许管理员固定 IP 访问）</td><td>按需</td></tr></tbody></table></div>
+<hr class="sec-divider" />
+<h2 id="三新服务器一键部署env-配置字典与底层-im-安全加固">三、新服务器一键部署、<code>.env</code> 配置字典与底层 IM 安全加固</h2>
+<h3 id="31-新服务器一键安装部署">3.1 新服务器一键安装部署</h3>
+<p>支持操作系统：<strong>Debian 11/12/13</strong> 或 <strong>Ubuntu 20.04/22.04/24.04 LTS</strong>（x86_64 / ARM64）。</p>
+<h4 id="场景-a企业正式域名部署生产推荐">场景 A：企业正式域名部署（生产推荐）</h4>
+<ol><li>先在 DNS 服务商添加 4 条 <strong>A 记录</strong> 指向服务器公网 IP：<div class="sub-li">• <code>im.enpu.com</code> → <code>&lt;公网 IP&gt;</code></div><div class="sub-li">• <code>api.im.enpu.com</code> → <code>&lt;公网 IP&gt;</code></div><div class="sub-li">• <code>admin.im.enpu.com</code> → <code>&lt;公网 IP&gt;</code></div><div class="sub-li">• <code>minio.im.enpu.com</code> → <code>&lt;公网 IP&gt;</code></div></li><li>验证 DNS 生效（<code>dig +short api.im.enpu.com</code>）后执行一键安装：<div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code>git clone https://github.com/vjhlv/tsdd-client-builds.git /opt/enpu-im
+cd /opt/enpu-im
+sudo bash server/install.sh \
+--domain im.enpu.com \
+--email ops@enpu.com \
+--sms-code 886699</code></pre></div></li></ol>
+<h4 id="场景-b无域名极速测试部署自动通过-sslipio-签发-https-证书">场景 B：无域名极速测试部署（自动通过 <code>sslip.io</code> 签发 HTTPS 证书）</h4>
+<div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code>git clone https://github.com/vjhlv/tsdd-client-builds.git /opt/enpu-im
+cd /opt/enpu-im
+sudo bash server/install.sh</code></pre></div>
+<h4 id="installsh-常用参数速查"><code>install.sh</code> 常用参数速查</h4>
+<div class="table-wrap"><table><thead><tr><th>参数</th><th>说明</th></tr></thead><tbody><tr><td><code>--domain &lt;DOMAIN&gt;</code></td><td>指定企业主域名（如 <code>im.enpu.com</code>）</td></tr><tr><td><code>--ip &lt;IPv4&gt;</code></td><td>当机器处于 NAT 内网后或无法探测公网 IP 时手动指定公网 IP</td></tr><tr><td><code>--email &lt;EMAIL&gt;</code></td><td>Let&#x27;s Encrypt 证书到期提醒邮箱</td></tr><tr><td><code>--admin-pwd &lt;PWD&gt;</code></td><td>自定义 <code>superAdmin</code> 密码（不传则自动生成 14 位随机强密码）</td></tr><tr><td><code>--sms-code &lt;CODE&gt;</code></td><td>内部测试万能注册验证码（默认 <code>886699</code>）</td></tr><tr><td><code>--install-dir &lt;DIR&gt;</code></td><td>指定数据与编排目录（默认 <code>/opt/tsdd</code>）</td></tr><tr><td><code>--skip-swap</code></td><td>跳过 2GB Swap 自动创建（32G 物理机可加此参数）</td></tr><tr><td><code>--force-reinit-env</code></td><td>强制重新生成 <code>.env</code>（<strong>慎用：已有生产数据库时禁止使用，会重置库密码</strong>）</td></tr></tbody></table></div>
+<h3 id="32-opttsddenv-核心参数字典与超管密码管理">3.2 <code>/opt/tsdd/.env</code> 核心参数字典与超管密码管理</h3>
+<div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code># 查看超级管理员当前密码
+sudo grep &#x27;^TS_ADMINPWD=&#x27; /opt/tsdd/.env</code></pre></div>
+<p>修改 <code>/opt/tsdd/.env</code> 后执行以下命令使改动生效：</p>
+<div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code>cd /opt/tsdd &amp;&amp; sudo docker compose up -d
+sudo systemctl restart enpu-oa enpu-rtc</code></pre></div>
+<div class="table-wrap"><table><thead><tr><th>配置项</th><th>作用说明</th></tr></thead><tbody><tr><td><code>TS_ADMINPWD</code></td><td>OA 管理中心（<code>/oa-web/</code>）与底层后台（<code>admin.*</code>）共用的 <code>superAdmin</code> 密码</td></tr><tr><td><code>TS_SMSCODE</code></td><td>内部注册验证码；关闭自由注册后可置空或改复杂随机码</td></tr><tr><td><code>WK_EXTERNAL_TCPADDR</code></td><td>下发给手机原生端的 TCP 长连接地址（<code>&lt;公网IP&gt;:5100</code>）</td></tr><tr><td><code>WK_EXTERNAL_WSSADDR</code></td><td>下发给网页/桌面端的 WebSocket 地址（<code>wss://&lt;主域名&gt;/ws</code>）</td></tr><tr><td><code>TS_MINIO_DOWNLOADURL</code></td><td>聊天图片/文件公网访问基地址（<code>https://minio.&lt;主域名&gt;</code>）</td></tr><tr><td><code>TURN_HOST</code> / <code>TURN_PORT</code> / <code>TURN_SECRET</code></td><td>自建 <code>coturn</code> 中继与动态 HMAC 密钥（修改后需同步更新 <code>/etc/turnserver.conf</code> 并重启 <code>coturn</code> 与 <code>enpu-rtc</code>）</td></tr><tr><td><code>LIVEKIT_API_KEY</code> / <code>LIVEKIT_API_SECRET</code> / <code>LIVEKIT_WS_URL</code></td><td>LiveKit SFU 多人会议鉴权密钥与反代地址（默认 <code>wss://api.&lt;主域名&gt;/livekit</code>）</td></tr><tr><td><code>RTC_MAX_PARTICIPANTS</code></td><td>单场群多人语音/视频会议人数上限（默认 <code>25</code>）</td></tr></tbody></table></div>
+<h3 id="33-底层-im-系统后台httpsadmin主域名上线安全加固">3.3 底层 IM 系统后台（<code>https://admin.&lt;主域名&gt;/</code>）上线安全加固</h3>
+<p>部署完成后，建议运维人员立即登录 <code>https://admin.&lt;主域名&gt;/</code>（账号 <code>superAdmin</code>）进入「系统设置 / 应用配置」完成以下加固：</p>
+<ol><li><strong>关闭公网自由注册</strong>：统一由人事在 OA 后台 <code>/oa-web/</code>「用户与组织权限」开号，杜绝外部陌生人注册进公司内网聊天系统；</li><li><strong>按需关闭「允许手机号搜好友」</strong>：防止外部遍历公司员工手机号（内部同事直接走 OA「企业通讯录」找人单聊）；</li><li><strong>配置消息撤回时限与群聊人数上限</strong>；</li><li><strong>命令行应急开号脚本</strong>（无浏览器时可用）：<div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code>sudo bash /opt/enpu-im/server/scripts/create-user.sh 13800000001 Enpu2026! 测试员工</code></pre></div></li></ol>
+<hr class="sec-divider" />
+<h2 id="四高配服务器整机平滑迁移与六端客户端云打包分发">四、高配服务器整机平滑迁移与六端客户端云打包分发</h2>
+<h3 id="41-整机平滑迁移步骤旧-2c2g-服务器-新高配服务器">4.1 整机平滑迁移步骤（旧 2C2G 服务器 → 新高配服务器）</h3>
+<ol><li><strong>旧服务器执行一键热备</strong>：<div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code>sudo bash /opt/enpu-im/server/backup.sh
+# 生成 /opt/tsdd-backups/enpu-im-backup-&lt;时间戳&gt;.tar.gz (权限 600)
+# 内含：MySQL 全库 SQL（IM + OA）、.env、miniodata/、wukongim/、tsdd/、oa_uploads/</code></pre></div></li><li><strong>新服务器初始化部署</strong>：<br/>先在新高配机执行一次 <code>sudo bash /opt/enpu-im/server/install.sh --domain &lt;新域名&gt;</code>（如使用物理机大容量 RAID 盘，请先按 <a href="#22-本地物理机架服务器如浪潮-5280m5磁盘-raid-与挂载最佳实践">2.2 节</a> 建好软链再运行安装脚本）。</li><li><strong>停止新机服务并还原数据</strong>：<div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code># 将备份包 scp 传至新机 /tmp/ 后执行：
+sudo systemctl stop enpu-oa enpu-rtc
+cd /opt/tsdd &amp;&amp; sudo docker compose down
+
+mkdir -p /tmp/enpu-restore
+tar -xzf /tmp/enpu-im-backup-*.tar.gz -C /tmp/enpu-restore
+tar -xzf /tmp/enpu-restore/data-dirs.tar.gz -C /opt/tsdd
+
+# 先单独拉起 MySQL 并导入全库 SQL
+cd /opt/tsdd &amp;&amp; sudo docker compose up -d mysql
+sleep 12
+set -a &amp;&amp; source /opt/tsdd/.env &amp;&amp; set +a
+docker exec -i tsdd-mysql mysql -uroot -p&quot;${MYSQL_ROOT_PASSWORD}&quot; &quot;${MYSQL_DATABASE}&quot; &lt; /tmp/enpu-restore/mysql-*.sql</code></pre></div></li><li><strong>刷新新域名配置并全链路验收</strong>：<div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code># 重新运行一次 install.sh（自动保留当前库密码并刷新域名、Caddy、LiveKit 与高配内存参数）
+sudo bash /opt/enpu-im/server/install.sh --domain &lt;新域名&gt;
+sudo bash /opt/enpu-im/server/healthcheck.sh</code></pre></div></li></ol>
+<h3 id="42-github-actions-一键重编六端安装包并刷新下载站">4.2 GitHub Actions 一键重编六端安装包并刷新下载站</h3>
+<p>换了新域名或发版后，无需本地安装 Android Studio / Xcode，通过仓库自带云流水线 10 分钟内即可编译全套六端安装包：</p>
+<ol><li>打开 GitHub 仓库 <strong>Actions</strong> → 左侧选择 <strong><code>Build Enpu Internal IM (Scheme B) Multi-Platform Clients</code></strong> → 点击 <strong><code>Run workflow</code></strong>：<div class="sub-li">• <strong><code>api_url</code></strong>：填入新服务器业务 API 根地址（例如 <code>https://api.im.enpu.com</code>，<strong>切勿带末尾 <code>/v1</code></strong>）；</div><div class="sub-li">• <strong><code>target</code></strong>：选 <code>all</code>（同时产出 Android <code>.apk</code>、iOS <code>.ipa</code>、Win10/11 <code>.exe</code>、Win7 <code>.exe</code>、macOS <code>arm64.dmg</code> 与 <code>x64.dmg</code>）。</div></li><li>将 Artifacts 中的 6 个安装包上传至新服务器 <code>/var/www/tsdd-download/</code>，运行以下命令自动计算体积、64 位 SHA-256 与离线矢量二维码并重绘下载页：<div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code>set -a &amp;&amp; source /opt/tsdd/.env &amp;&amp; set +a
+python3 /opt/enpu-im/server/scripts/render-download-page.py \
+--web-url &quot;${TS_EXTERNAL_WEBLOGINURL}&quot; \
+--download-dir /var/www/tsdd-download \
+--logo /opt/enpu-im/brand/enpu-logo-rounded.svg</code></pre></div></li></ol>
+<hr class="sec-divider" />
+<h2 id="五日常运维命令内存扩容调优定时备份与-top-8-排障手册">五、日常运维命令、内存扩容调优、定时备份与 Top 8 排障手册</h2>
+<h3 id="51-日常高频运维命令速查">5.1 日常高频运维命令速查</h3>
+<div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code># 1. 一键全链路健康巡检（容器、MySQL、API、OA、RTC、LiveKit、TCP 5100、WSS、HTTPS）
+sudo bash /opt/enpu-im/server/healthcheck.sh
+
+# 2. 查看 7 个容器状态与实时 CPU/内存占用
+docker ps --filter &quot;name=tsdd-&quot;
+docker stats --no-stream
+
+# 3. 查看宿主机核心服务状态
+sudo systemctl status caddy enpu-oa enpu-rtc enpu-livekit coturn --no-pager
+
+# 4. 实时追踪关键日志（Ctrl+C 退出）
+docker logs -f --tail 100 tsdd-server
+docker logs -f --tail 100 tsdd-wukongim
+sudo journalctl -u enpu-oa -f -n 80
+sudo journalctl -u enpu-rtc -u enpu-livekit -f -n 80
+sudo journalctl -u caddy -n 60 --no-pager
+
+# 5. 安全卸载本系统（带二次确认，仅清理恩普 IM 不影响同机其他业务）
+sudo bash /opt/enpu-im/server/uninstall.sh</code></pre></div>
+<h3 id="52-不同物理内存规格调优对照表">5.2 不同物理内存规格调优对照表</h3>
+<p>修改 <code>/opt/tsdd/docker-compose.yaml</code> 后执行 <code>cd /opt/tsdd &amp;&amp; sudo docker compose up -d</code> 生效（<code>install.sh</code> 会自动适配 2G / 4G / 8G+ 档位；32G 物理机可按最后一列进一步放宽）：</p>
+<div class="table-wrap"><table><thead><tr><th>参数</th><th>2GB（保守底线）</th><th>4GB（50~300 人）</th><th>8GB（300~1000 人）</th><th>32GB 物理机（如 5280M5）</th></tr></thead><tbody><tr><td>MySQL <code>--innodb_buffer_pool_size</code></td><td><code>128M</code></td><td><code>512M</code></td><td><code>2G</code></td><td><code>6G</code></td></tr><tr><td>MySQL <code>--max_connections</code></td><td><code>100</code></td><td><code>300</code></td><td><code>800</code></td><td><code>1500</code></td></tr><tr><td>Redis <code>--maxmemory</code></td><td><code>128mb</code></td><td><code>512mb</code></td><td><code>1gb</code></td><td><code>2gb</code></td></tr><tr><td>MinIO <code>GOMEMLIMIT</code></td><td><code>200MiB</code></td><td><code>512MiB</code></td><td><code>1GiB</code></td><td><code>2GiB</code></td></tr><tr><td>WuKongIM <code>GOMEMLIMIT</code></td><td><code>256MiB</code></td><td><code>768MiB</code></td><td><code>2GiB</code></td><td><code>4GiB</code></td></tr><tr><td>TSServer <code>GOMEMLIMIT</code></td><td><code>256MiB</code></td><td><code>512MiB</code></td><td><code>1GiB</code></td><td><code>2GiB</code></td></tr></tbody></table></div>
+<h3 id="53-定时自动热备与历史清理crontab">5.3 定时自动热备与历史清理（Crontab）</h3>
+<p>执行 <code>sudo crontab -e</code> 添加以下两条策略（每日凌晨 3 点热备，每周日清理 30 天前的旧备份防止撑满磁盘）：</p>
+<div class="code-box"><div class="code-head"><span>CRON</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code>0 3 * * * /bin/bash /opt/enpu-im/server/backup.sh &gt;/var/log/enpu-backup.log 2&gt;&amp;1
+30 4 * * 0 find /opt/tsdd-backups -name &quot;enpu-im-backup-*.tar.gz&quot; -mtime +30 -delete</code></pre></div>
+<h3 id="54-it-运维级-top-8-故障快速排查表">5.4 IT 运维级 Top 8 故障快速排查表</h3>
+<div class="table-wrap"><table><thead><tr><th>#</th><th>故障现象</th><th>排查命令与定位要点</th><th>解决方案</th></tr></thead><tbody><tr><td><strong>1</strong></td><td><strong>HTTPS 无法打开或证书签发失败</strong></td><td><code>ss -tlnp | grep -E &#x27;:80 |:443 &#x27;</code>；<code>journalctl -u caddy -n 80</code>；<code>dig +short api.&lt;域名&gt;</code></td><td>停掉抢占 80/443 的 nginx/apache；确认 4 条 DNS A 记录均指向正确公网 IP；放行云安全组/路由器 <code>80/tcp</code> 与 <code>443/tcp</code></td></tr><tr><td><strong>2</strong></td><td><strong>网页版正常，手机 App 一直「连接中」</strong></td><td><code>nc -zv &lt;公网IP&gt; 5100</code>；检查 <code>.env</code> 中 <code>WK_EXTERNAL_TCPADDR</code></td><td>手机原生端直连 <code>5100/tcp</code>（非 443），必须放行服务器安全组及公司出口防火墙 <code>5100/tcp</code></td></tr><tr><td><strong>3</strong></td><td><strong>1v1 音视频接通后无声/黑屏或秒断</strong></td><td><code>systemctl status coturn enpu-rtc</code>；检查 <code>/etc/turnserver.conf</code> 中的 <code>external-ip</code></td><td>放行 <code>3478/tcp+udp</code> 与 <code>49160-49600/udp</code>；若服务器在 NAT 后，确认 <code>turnserver.conf</code> 已配置 <code>external-ip=&lt;公网IP&gt;/&lt;内网IP&gt;</code></td></tr><tr><td><strong>4</strong></td><td><strong>群多人会议进不去或共享屏幕卡死</strong></td><td><code>systemctl status enpu-livekit</code>；<code>journalctl -u enpu-livekit -n 80</code></td><td>确认 <code>7881/tcp</code> 与 <code>50000-50200/udp</code> 已放行；确认 Caddy 已反代 <code>/livekit</code> 至 <code>127.0.0.1:7880</code>；核查公网上行带宽是否打满</td></tr><tr><td><strong>5</strong></td><td><strong>聊天发图片裂图或下载附件 404</strong></td><td><code>curl -I https://minio.&lt;域名&gt;/minio/health/live</code></td><td>确认 <code>tsdd-minio</code> 正常运行且 <code>.env</code> 中 <code>TS_MINIO_DOWNLOADURL</code> 与实际 HTTPS MinIO 域名一致</td></tr><tr><td><strong>6</strong></td><td><strong>OA 后台新建员工或改密提示 502</strong></td><td><code>journalctl -u enpu-oa -n 80</code>；核对 <code>tsdd-server</code> 是否在线</td><td><code>enpu-oa</code> 依赖本地 <code>http://127.0.0.1:8090</code> 与 <code>TS_ADMINPWD</code> 鉴权，确认 <code>tsdd-server</code> 运行正常且 <code>.env</code> 密码一致后重启 <code>enpu-oa</code></td></tr><tr><td><strong>7</strong></td><td><strong>物理机意外断电重启后部分服务未起来</strong></td><td><code>docker ps -a</code>；<code>systemctl status caddy enpu-oa enpu-rtc enpu-livekit coturn</code></td><td>执行 <code>cd /opt/tsdd &amp;&amp; docker compose up -d</code>，检查 <code>/data</code> RAID 分区挂载是否正常（<code>df -h</code>），再跑 <code>healthcheck.sh</code> 全面复核</td></tr><tr><td><strong>8</strong></td><td><strong>下载页不显示新上传的安装包或版本旧</strong></td><td>检查 <code>/var/www/tsdd-download/</code> 文件名与权限</td><td>核对 6 个文件名符合标准命名，重新执行 <code>render-download-page.py</code> 或在 OA 后台「版本与更新」重新保存触发刷新</td></tr></tbody></table></div>
+        </div>
+
+        <footer class="doc-footer">
+          <span>恩普内部通信（EnpuIM）官方配套手册</span>
+          <span>提示：点击任意截图可全屏放大 · 点击右上角可一键打印或另存为 PDF</span>
+        </footer>
+      </article>
+    </main>
+  </div>
+
+  <div class="lightbox" id="lightbox" onclick="closeLightbox()">
+    <button type="button" class="lightbox-close" aria-label="关闭预览" onclick="closeLightbox()">×</button>
+    <div class="lightbox-inner" onclick="event.stopPropagation()">
+      <img id="lightboxImg" src="" alt="" />
+      <div class="lightbox-cap" id="lightboxCap"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast">已复制到剪贴板</div>
+
+  <script>
+    function showToast(msg) {
+      var t = document.getElementById("toast");
+      t.textContent = msg;
+      t.classList.add("show");
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(function () { t.classList.remove("show"); }, 1800);
+    }
+
+    function copyCode(btn) {
+      var codeEl = btn.closest(".code-box").querySelector("pre code");
+      var text = codeEl ? codeEl.innerText : "";
+      if (!text) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { showToast("命令已复制到剪贴板"); });
+      } else {
+        var ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+        showToast("命令已复制到剪贴板");
+      }
+    }
+
+    function openLightbox(img) {
+      document.getElementById("lightboxImg").src = img.src;
+      document.getElementById("lightboxCap").textContent = img.alt || "";
+      document.getElementById("lightbox").classList.add("open");
+    }
+
+    function closeLightbox() {
+      document.getElementById("lightbox").classList.remove("open");
+    }
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") closeLightbox();
+    });
+
+    function toggleSidebar() {
+      document.getElementById("sidebar").classList.toggle("open");
+    }
+
+    function filterToc(kw) {
+      var q = (kw || "").trim().toLowerCase();
+      document.querySelectorAll("#tocList .toc-item").forEach(function (a) {
+        var hit = !q || a.textContent.toLowerCase().indexOf(q) !== -1;
+        a.classList.toggle("hidden", !hit);
+      });
+    }
+
+    // 点击目录后在移动端自动收起抽屉
+    document.querySelectorAll("#tocList .toc-item").forEach(function (a) {
+      a.addEventListener("click", function () {
+        document.getElementById("sidebar").classList.remove("open");
+      });
+    });
+
+    // 滚动自动高亮当前章节（ScrollSpy）
+    (function () {
+      var headings = Array.from(document.querySelectorAll(".doc-body h2[id], .doc-body h3[id]"));
+      var links = Array.from(document.querySelectorAll("#tocList .toc-item"));
+      if (!headings.length || !links.length) return;
+      function updateActive() {
+        var pos = window.scrollY + 110;
+        var current = headings[0].id;
+        for (var i = 0; i < headings.length; i++) {
+          if (headings[i].offsetTop <= pos) current = headings[i].id;
+        }
+        links.forEach(function (l) {
+          l.classList.toggle("active", l.getAttribute("href") === "#" + current);
+        });
+      }
+      window.addEventListener("scroll", updateActive, { passive: true });
+      updateActive();
+    })();
+  </script>
+</body>
+</html>
