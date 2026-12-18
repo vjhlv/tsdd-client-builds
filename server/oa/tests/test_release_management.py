@@ -141,3 +141,32 @@ def test_release_publish_rbac_force_update_and_delete_guard(client: TestClient, 
     draft_id = r_draft.json()["release"]["id"]
     r_del_ok = client.delete(f"/v1/oa/releases/{draft_id}", headers=admin_headers)
     assert r_del_ok.status_code == 200
+
+
+def test_hotfix_client_base_suppresses_reinstall_prompt(client: TestClient, admin_headers, monkeypatch):
+    """验证服务端热更新配置 OA_HOTFIX_CLIENT_BASE 后，基线客户端免重复弹窗，老客户端正常提示升级"""
+    r_pub = client.post(
+        "/v1/oa/releases",
+        headers=admin_headers,
+        json={
+            "version": "9.9.1",
+            "version_code": 991,
+            "title": "纯服务端与管理后台热更新",
+            "notes": ["管理后台升级，客户端免重装即时生效"],
+            "is_force": False,
+            "set_as_current": True,
+        },
+    )
+    assert r_pub.status_code == 200, r_pub.text
+
+    monkeypatch.setenv("OA_HOTFIX_CLIENT_BASE", "9.9.0:9.9.1")
+
+    r_base = client.get("/v1/oa/releases/check?platform=windows&current_version=9.9.0&version_code=990")
+    assert r_base.status_code == 200
+    assert r_base.json()["latest_version"] == "9.9.1"
+    assert r_base.json()["has_update"] is False
+
+    r_old = client.get("/v1/oa/releases/check?platform=windows&current_version=1.3.0&version_code=4")
+    assert r_old.status_code == 200
+    assert r_old.json()["has_update"] is True
+

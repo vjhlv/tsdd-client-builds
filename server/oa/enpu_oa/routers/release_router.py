@@ -9,6 +9,7 @@ import datetime
 import hashlib
 import json
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -386,6 +387,12 @@ def check_client_update(
         current_code=version_code,
         latest_code=cur_rel.version_code,
     )
+    hotfix_pair = os.environ.get("OA_HOTFIX_CLIENT_BASE", "").strip()
+    if need_update and ":" in hotfix_pair:
+        base_client_ver, hotfix_ver = [x.strip().lstrip("v") for x in hotfix_pair.split(":", 1)]
+        if base_client_ver and hotfix_ver and cur_rel.version == hotfix_ver:
+            if parse_semver_tuple(current_version) >= parse_semver_tuple(base_client_ver):
+                need_update = False
 
     all_rels = db.scalars(
         select(SysRelease).order_by(SysRelease.version_code.desc(), SysRelease.id.desc()).limit(15)
