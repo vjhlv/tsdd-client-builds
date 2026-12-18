@@ -196,9 +196,9 @@ def render_changelog_rows(releases: List[Dict], live_ver_num: str, latest_date: 
             "          </div>\n"
             "          <div>\n"
             f"            {title_html}\n"
-            f"            <ul class=\"rel-notes {list_tone}\">\n"
+            f"            <ol class=\"rel-notes {list_tone}\">\n"
             f"{notes_li}\n"
-            "            </ul>\n"
+            "            </ol>\n"
             "          </div>\n"
             "        </article>"
         )
@@ -900,27 +900,29 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
     .rel-notes {
       list-style: none;
+      counter-reset: relnote;
       max-width: 680px;
       display: flex;
       flex-direction: column;
       gap: 10px;
     }
     .rel-notes li {
+      counter-increment: relnote;
       font-size: 14px;
       color: var(--prose);
       line-height: 1.72;
-      padding-left: 18px;
+      padding-left: 22px;
       position: relative;
     }
     .rel-notes li::before {
-      content: "";
+      content: counter(relnote) ".";
       position: absolute;
-      left: 2px;
-      top: 9px;
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: var(--dot-color, #94A3B8);
+      left: 0;
+      top: 0;
+      font-weight: 700;
+      font-size: 13px;
+      color: var(--dot-color, #64748B);
+      font-variant-numeric: tabular-nums;
     }
     .rel-notes.amber { --dot-color: #D97706; }
     .rel-notes.emerald { --dot-color: #10B981; }

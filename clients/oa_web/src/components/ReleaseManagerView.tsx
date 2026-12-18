@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  BookOpen,
   CheckCircle2,
-  Copy,
   Download,
   Edit3,
   ExternalLink,
@@ -56,52 +56,6 @@ interface Props {
   userCtx: UserContextResponse;
   onVersionChanged?: (ver: string) => void;
   onToast: (msg: string) => void;
-}
-
-function buildWeChatNotice(rel: ReleaseItem, webUrl: string, portalUrl: string): string {
-  const safeWeb = webUrl || window.location.origin;
-  const safePortal = portalUrl || `${safeWeb}/download/`;
-  const bullets = (rel.notes || []).map((line, i) => `${i + 1}️⃣ ${line}`).join("\n");
-  const forceTip = rel.is_force
-    ? "\n⚠️ 本次包含重要更新，打开客户端时将自动提示升级，请各位同事及时完成更新。"
-    : "";
-  return [
-    `【恩普内部通信 · v${rel.version} 升级通知】`,
-    "各位领导、同事：",
-    `公司内部通信系统已正式升级至 v${rel.version}（${rel.title}），服务端及手机/电脑端均已同步更新上线：`,
-    "",
-    bullets,
-    forceTip,
-    "",
-    "🔗 立即体验与升级入口：",
-    `• 电脑网页版直连：${safeWeb}`,
-    `• 手机端（安卓/苹果）与桌面端新版下载：${safePortal}`,
-    `• 审批与组织管理中心：${safeWeb}/oa-web/`,
-  ]
-    .filter((x, idx, arr) => !(x === "" && arr[idx - 1] === ""))
-    .join("\n");
-}
-
-function copyText(text: string): Promise<boolean> {
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    return navigator.clipboard
-      .writeText(text)
-      .then(() => true)
-      .catch(() => false);
-  }
-  try {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(ta);
-    return Promise.resolve(ok);
-  } catch {
-    return Promise.resolve(false);
-  }
 }
 
 export const ReleaseManagerView: React.FC<Props> = ({
@@ -236,13 +190,8 @@ export const ReleaseManagerView: React.FC<Props> = ({
     }
   };
 
-  const handleCopyWeChat = async (rel: ReleaseItem) => {
-    const text = buildWeChatNotice(rel, data?.web_url || "", data?.portal_url || "");
-    const ok = await copyText(text);
-    onToast(ok ? `已复制 v${rel.version} 微信群汇报文案，可直接粘贴发送` : "复制失败，请检查浏览器剪贴板权限");
-  };
-
   const currentRel = data?.current;
+  const manualUrl = `${(data?.portal_url || "/download/").replace(/\/+$/, "")}/manual.html`;
 
   return (
     <div className="oa-container">
@@ -298,15 +247,15 @@ export const ReleaseManagerView: React.FC<Props> = ({
                 <ExternalLink size={14} /> 打开下载中心
               </a>
             )}
-            {currentRel && (
-              <button
-                type="button"
-                className="oa-btn oa-btn-sm"
-                onClick={() => handleCopyWeChat(currentRel)}
-              >
-                <Copy size={14} /> 复制微信群更新文案
-              </button>
-            )}
+            <a
+              className="oa-btn oa-btn-sm"
+              href={manualUrl}
+              target="_blank"
+              rel="noreferrer"
+              style={{ textDecoration: "none" }}
+            >
+              <BookOpen size={14} /> 使用手册
+            </a>
             <button type="button" className="oa-btn oa-btn-sm" onClick={loadData}>
               <RefreshCw size={14} /> 刷新状态
             </button>
@@ -422,14 +371,6 @@ export const ReleaseManagerView: React.FC<Props> = ({
                 </div>
 
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <button
-                    type="button"
-                    className="oa-btn oa-btn-sm"
-                    onClick={() => handleCopyWeChat(rel)}
-                    title="生成并复制适合发微信群的老板可读版文案"
-                  >
-                    <Copy size={13} /> 微信群文案
-                  </button>
                   {canManage && (
                     <button type="button" className="oa-btn oa-btn-sm" onClick={() => openEditModal(rel)}>
                       <Edit3 size={13} /> 编辑
@@ -447,13 +388,13 @@ export const ReleaseManagerView: React.FC<Props> = ({
                 </div>
               </div>
 
-              <ul style={{ margin: "6px 0 0 18px", padding: 0, color: "#334155", lineHeight: 1.75 }}>
+              <ol style={{ margin: "6px 0 0 20px", padding: 0, color: "#334155", lineHeight: 1.75, listStyleType: "decimal" }}>
                 {(rel.notes || []).map((line, i) => (
                   <li key={i} style={{ marginBottom: 4 }}>
                     {line}
                   </li>
                 ))}
-              </ul>
+              </ol>
             </div>
           ))}
         </div>

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  BookOpen,
   Building2,
   CheckSquare,
   GitBranch,
@@ -31,6 +32,20 @@ type NavTabKey = "approval" | "org" | "designer" | "admin" | "releases";
 function extractRawOrigin(apiBase: string): string {
   if (!apiBase || !apiBase.startsWith("http")) return "";
   return apiBase.endsWith("/v1/oa") ? apiBase.slice(0, -"/v1/oa".length) : apiBase;
+}
+
+function resolveManualUrl(apiBase: string): string {
+  try {
+    const raw = extractRawOrigin(apiBase) || window.location.origin;
+    const u = new URL(raw, window.location.origin);
+    let host = u.hostname;
+    if (host.startsWith("api.")) host = host.slice(4);
+    else if (host.startsWith("admin.")) host = host.slice(6);
+    const portPart = u.port ? `:${u.port}` : "";
+    return `${u.protocol}//${host}${portPart}/download/manual.html`;
+  } catch {
+    return "/download/manual.html";
+  }
 }
 
 export const App: React.FC = () => {
@@ -501,6 +516,17 @@ export const App: React.FC = () => {
               {primaryRoleName}
             </span>
           </div>
+
+          <a
+            className="oa-btn oa-btn-sm"
+            href={resolveManualUrl(apiRef.current.getAuth().apiBase)}
+            target="_blank"
+            rel="noreferrer"
+            title="打开图文版《管理员与全端软件安装使用手册》"
+            style={{ textDecoration: "none" }}
+          >
+            <BookOpen size={14} /> 使用手册
+          </a>
 
           <button
             type="button"
