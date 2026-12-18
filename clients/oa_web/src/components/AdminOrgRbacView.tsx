@@ -11,6 +11,8 @@ import {
   EyeOff,
   KeyRound,
   Lock,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   RefreshCw,
   Search,
@@ -206,6 +208,7 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
   const [syncingIm, setSyncingIm] = useState(false);
 
   // 子页签1：部门与员工筛选及弹窗状态
+  const [deptSidebarCollapsed, setDeptSidebarCollapsed] = useState(false);
   const [filterDeptId, setFilterDeptId] = useState<number>(0);
   const [memberKeyword, setMemberKeyword] = useState<string>("");
   const [memberStatusFilter, setMemberStatusFilter] = useState<number>(-1);
@@ -883,138 +886,152 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
 
       {/* ==================== 子页签1：部门与员工管理 ==================== */}
       {subTab === "org" && (
-        <div className="oa-split-layout" style={{ gridTemplateColumns: "340px minmax(0, 1fr)" }}>
-          {/* 左列：多级部门树增删改 */}
-          <div className="oa-card" style={{ alignSelf: "start" }}>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                paddingBottom: 10,
-                marginBottom: 12,
-                borderBottom: "1px solid #DCE6F0",
-              }}
-            >
-              <span style={{ fontWeight: 800, fontSize: 15 }}>企业部门架构</span>
-              <button
-                type="button"
-                className="oa-btn oa-btn-sm oa-btn-primary"
-                onClick={() => openCreateDeptModal(filterDeptId || flatDepts[0]?.id || 0)}
+        <div className={`oa-split-layout ${deptSidebarCollapsed ? "is-collapsed" : ""}`}>
+          {/* 左列：多级部门树增删改（支持一键折叠） */}
+          {!deptSidebarCollapsed && (
+            <div className="oa-card" style={{ alignSelf: "start" }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  paddingBottom: 10,
+                  marginBottom: 12,
+                  borderBottom: "1px solid #DCE6F0",
+                }}
               >
-                <Plus size={14} /> 新增部门
-              </button>
-            </div>
-
-            <div
-              onClick={() => setFilterDeptId(0)}
-              style={{
-                padding: "8px 10px",
-                borderRadius: 8,
-                marginBottom: 6,
-                cursor: "pointer",
-                fontWeight: 700,
-                background: filterDeptId === 0 ? "#EBF4FD" : "#F8FAFC",
-                color: filterDeptId === 0 ? "#2563EB" : "#172A3E",
-                display: "flex",
-                justifyContent: "space-between",
-              }}
-            >
-              <span>全部部门员工</span>
-              <span style={{ fontSize: 12 }}>{adminMembers.length} 人</span>
-            </div>
-
-            <div style={{ maxHeight: "calc(100vh - 280px)", overflowY: "auto" }}>
-              {flatDepts.map((d) => {
-                const isSel = filterDeptId === d.id;
-                return (
-                  <div
-                    key={d.id}
-                    onClick={() => setFilterDeptId(d.id)}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 6,
-                      padding: "8px 8px",
-                      paddingLeft: 8 + d.depth * 15,
-                      borderRadius: 8,
-                      marginBottom: 3,
-                      cursor: "pointer",
-                      background: isSel ? "#EBF4FD" : "transparent",
-                      border: isSel ? "1px solid #C5DDF8" : "1px solid transparent",
-                    }}
+                <span style={{ fontWeight: 800, fontSize: 15, whiteSpace: "nowrap" }}>企业部门架构</span>
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <button
+                    type="button"
+                    className="oa-btn oa-btn-sm oa-btn-primary"
+                    onClick={() => openCreateDeptModal(filterDeptId || flatDepts[0]?.id || 0)}
                   >
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div
-                        style={{
-                          fontWeight: isSel ? 700 : 600,
-                          fontSize: 13.5,
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 5,
-                        }}
-                      >
-                        <span
+                    <Plus size={14} /> 新增部门
+                  </button>
+                  <button
+                    type="button"
+                    className="oa-btn oa-btn-sm"
+                    style={{ padding: "5px 7px" }}
+                    title="收起部门树，展开全宽表格"
+                    onClick={() => setDeptSidebarCollapsed(true)}
+                  >
+                    <PanelLeftClose size={14} />
+                  </button>
+                </div>
+              </div>
+
+              <div
+                onClick={() => setFilterDeptId(0)}
+                style={{
+                  padding: "8px 10px",
+                  borderRadius: 8,
+                  marginBottom: 6,
+                  cursor: "pointer",
+                  fontWeight: 700,
+                  background: filterDeptId === 0 ? "#EBF4FD" : "#F8FAFC",
+                  color: filterDeptId === 0 ? "#2563EB" : "#172A3E",
+                  display: "flex",
+                  justifyContent: "space-between",
+                }}
+              >
+                <span>全部部门员工</span>
+                <span style={{ fontSize: 12 }}>{adminMembers.length} 人</span>
+              </div>
+
+              <div style={{ maxHeight: "calc(100vh - 280px)", overflowY: "auto" }}>
+                {flatDepts.map((d) => {
+                  const isSel = filterDeptId === d.id;
+                  return (
+                    <div
+                      key={d.id}
+                      onClick={() => setFilterDeptId(d.id)}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 6,
+                        padding: "8px 8px",
+                        paddingLeft: 8 + d.depth * 14,
+                        borderRadius: 8,
+                        marginBottom: 3,
+                        cursor: "pointer",
+                        background: isSel ? "#EBF4FD" : "transparent",
+                        border: isSel ? "1px solid #C5DDF8" : "1px solid transparent",
+                      }}
+                    >
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div
                           style={{
-                            whiteSpace: "nowrap",
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
+                            fontWeight: isSel ? 700 : 600,
+                            fontSize: 13.5,
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 5,
                           }}
                         >
-                          {d.name}
-                        </span>
-                        {d.status === 0 && (
-                          <span className="oa-tag oa-tag-CANCELED">已停用</span>
-                        )}
+                          <span
+                            style={{
+                              whiteSpace: "nowrap",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                            }}
+                          >
+                            {d.name}
+                          </span>
+                          {d.status === 0 && (
+                            <span className="oa-tag oa-tag-CANCELED">已停用</span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: 11.5, color: "#8798AD", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          主管：{d.leader_name || "未指定"} · 排序 {d.sort_order}
+                        </div>
                       </div>
-                      <div style={{ fontSize: 11.5, color: "#8798AD" }}>
-                        主管：{d.leader_name || "未指定"} · 排序 {d.sort_order}
-                      </div>
-                    </div>
 
-                    <div
-                      style={{ display: "inline-flex", gap: 4, flexShrink: 0 }}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        className="oa-btn oa-btn-sm"
-                        style={{ padding: "3px 6px" }}
-                        title="新增下级子部门"
-                        onClick={() => openCreateDeptModal(d.id)}
+                      <div
+                        style={{ display: "inline-flex", gap: 4, flexShrink: 0 }}
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        <Plus size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        className="oa-btn oa-btn-sm"
-                        style={{ padding: "3px 6px" }}
-                        title="编辑部门"
-                        onClick={() => openEditDeptModal(d)}
-                      >
-                        <Edit3 size={12} />
-                      </button>
-                      {d.parent_id > 0 && (
                         <button
                           type="button"
-                          className="oa-btn oa-btn-sm oa-btn-danger"
+                          className="oa-btn oa-btn-sm"
                           style={{ padding: "3px 6px" }}
-                          title="删除部门"
-                          onClick={() => handleDeleteDept(d)}
+                          title="新增下级子部门"
+                          onClick={() => openCreateDeptModal(d.id)}
                         >
-                          <Trash2 size={12} />
+                          <Plus size={12} />
                         </button>
-                      )}
+                        <button
+                          type="button"
+                          className="oa-btn oa-btn-sm"
+                          style={{ padding: "3px 6px" }}
+                          title="编辑部门"
+                          onClick={() => openEditDeptModal(d)}
+                        >
+                          <Edit3 size={12} />
+                        </button>
+                        {d.parent_id > 0 && (
+                          <button
+                            type="button"
+                            className="oa-btn oa-btn-sm oa-btn-danger"
+                            style={{ padding: "3px 6px" }}
+                            title="删除部门"
+                            onClick={() => handleDeleteDept(d)}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* 右列：员工档案与 IM 存量同步 */}
-          <div className="oa-card">
+          {/* 右列：员工档案与 IM 账号同屏管理（桌面流式表格 + 移动端卡片自适应） */}
+          <div className="oa-card" style={{ minWidth: 0 }}>
             <div
               style={{
                 display: "flex",
@@ -1027,13 +1044,23 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
                 borderBottom: "1px solid #DCE6F0",
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <div style={{ position: "relative", width: 230 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", flex: "1 1 320px" }}>
+                {deptSidebarCollapsed && (
+                  <button
+                    type="button"
+                    className="oa-btn"
+                    title="展开左侧企业部门架构"
+                    onClick={() => setDeptSidebarCollapsed(false)}
+                  >
+                    <PanelLeftOpen size={15} /> 部门树
+                  </button>
+                )}
+                <div style={{ position: "relative", flex: "1 1 220px", maxWidth: 300 }}>
                   <Search size={14} style={{ position: "absolute", left: 10, top: 11, color: "#8798AD" }} />
                   <input
                     className="oa-input"
                     style={{ paddingLeft: 31 }}
-                    placeholder="搜索姓名、工号、UID、手机号..."
+                    placeholder="搜索姓名、工号、恩普号、手机号..."
                     value={memberKeyword}
                     onChange={(e) => setMemberKeyword(e.target.value)}
                   />
@@ -1075,17 +1102,18 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
               </div>
             </div>
 
-            <div style={{ overflowX: "auto" }}>
-              <table className="oa-table">
+            {/* 桌面与平板横屏：流式舒展表格 */}
+            <div className="oa-desktop-table-wrap">
+              <table className="oa-table" style={{ minWidth: 1040 }}>
                 <thead>
                   <tr>
-                    <th>员工 / 工号 / 恩普号</th>
-                    <th>在职与聊天账号状态</th>
-                    <th>主部门 / 兼职部门</th>
-                    <th>职位 / 职级 / 直属上级</th>
-                    <th>岗位 / RBAC 角色</th>
-                    <th>登录手机号</th>
-                    <th style={{ width: 196 }}>账号与档案操作</th>
+                    <th style={{ minWidth: 195 }}>员工信息</th>
+                    <th style={{ minWidth: 168 }}>在职与聊天状态</th>
+                    <th style={{ minWidth: 165 }}>所属部门</th>
+                    <th style={{ minWidth: 160 }}>职位与上级</th>
+                    <th style={{ minWidth: 165 }}>岗位与角色</th>
+                    <th style={{ minWidth: 132 }}>登录手机号</th>
+                    <th className="oa-col-sticky-right" style={{ width: 224 }}>操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1102,51 +1130,61 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
                         style={{ opacity: m.employment_status === 3 || m.im_status === 0 ? 0.72 : 1 }}
                       >
                         <td>
-                          <div style={{ fontWeight: 700 }}>{m.real_name}</div>
-                          <div style={{ fontSize: 12, color: "#8798AD" }}>
-                            {m.emp_no} · {m.im_short_no ? `恩普号: ${m.im_short_no}` : `UID: ${m.uid.slice(0, 12)}`}
+                          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                            <span className="oa-avatar-badge">
+                              {(m.real_name || "?").slice(0, 1)}
+                            </span>
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontWeight: 700, fontSize: 14, color: "#172A3E", whiteSpace: "nowrap" }}>
+                                {m.real_name}
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: 12,
+                                  color: "#64748B",
+                                  whiteSpace: "nowrap",
+                                  fontVariantNumeric: "tabular-nums",
+                                }}
+                              >
+                                {m.emp_no} · {m.im_short_no ? `恩普号 ${m.im_short_no}` : `UID ${m.uid.slice(0, 10)}`}
+                              </div>
+                            </div>
                           </div>
                         </td>
                         <td>
-                          <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
-                            <div>
-                              {m.employment_status === 1 && (
-                                <span className="oa-tag oa-tag-APPROVED">正式</span>
-                              )}
-                              {m.employment_status === 2 && (
-                                <span className="oa-tag oa-tag-RETURNED">试用</span>
-                              )}
-                              {m.employment_status === 3 && (
-                                <span className="oa-tag oa-tag-REJECTED">离职</span>
-                              )}
-                            </div>
-                            <div>
-                              {m.im_bound ? (
-                                m.im_status === 0 ? (
-                                  <span className="oa-tag oa-tag-REJECTED" style={{ fontSize: 11 }}>
-                                    聊天已封禁
-                                  </span>
-                                ) : (
-                                  <span
-                                    className="oa-tag"
-                                    style={{ background: "#ECFDF5", color: "#059669", fontSize: 11 }}
-                                  >
-                                    IM 可登录
-                                  </span>
-                                )
+                          <div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "nowrap" }}>
+                            {m.employment_status === 1 && (
+                              <span className="oa-tag oa-tag-APPROVED">正式</span>
+                            )}
+                            {m.employment_status === 2 && (
+                              <span className="oa-tag oa-tag-RETURNED">试用</span>
+                            )}
+                            {m.employment_status === 3 && (
+                              <span className="oa-tag oa-tag-REJECTED">离职</span>
+                            )}
+                            {m.im_bound ? (
+                              m.im_status === 0 ? (
+                                <span className="oa-tag oa-tag-REJECTED">● 聊天已封禁</span>
                               ) : (
                                 <span
                                   className="oa-tag"
-                                  style={{ background: "#F1F5F9", color: "#64748B", fontSize: 11 }}
+                                  style={{ background: "#ECFDF5", color: "#059669" }}
                                 >
-                                  未开 IM 号
+                                  ● IM 可登录
                                 </span>
-                              )}
-                            </div>
+                              )
+                            ) : (
+                              <span
+                                className="oa-tag"
+                                style={{ background: "#F1F5F9", color: "#64748B" }}
+                              >
+                                ○ 未开 IM 号
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td>
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                             {m.depts.map((d) => (
                               <span
                                 key={d.dept_id}
@@ -1163,16 +1201,28 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
                             ))}
                           </div>
                         </td>
-                        <td style={{ fontSize: 12.5 }}>
-                          <div style={{ fontWeight: 600 }}>
-                            {m.job_title}（职级 L{m.rank_level}）
+                        <td style={{ fontSize: 13 }}>
+                          <div style={{ display: "inline-flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
+                            <span style={{ fontWeight: 600, color: "#172A3E" }}>{m.job_title}</span>
+                            <span
+                              style={{
+                                fontSize: 11,
+                                fontWeight: 600,
+                                color: "#52657A",
+                                background: "#F1F5F9",
+                                padding: "1px 6px",
+                                borderRadius: 5,
+                              }}
+                            >
+                              L{m.rank_level}
+                            </span>
                           </div>
-                          <div style={{ color: "#8798AD" }}>
+                          <div style={{ fontSize: 12, color: "#8798AD", whiteSpace: "nowrap", marginTop: 2 }}>
                             上级：{m.direct_leader_name || "无"}
                           </div>
                         </td>
                         <td>
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                             {m.posts.map((p) => (
                               <span
                                 key={`p_${p.id}`}
@@ -1193,7 +1243,14 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
                             ))}
                           </div>
                         </td>
-                        <td style={{ fontSize: 12.5 }}>
+                        <td
+                          style={{
+                            fontSize: 13,
+                            fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                            fontVariantNumeric: "tabular-nums",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
                           <div>{m.mobile || "-"}</div>
                           {m.hide_mobile === 1 && (
                             <span
@@ -1202,6 +1259,7 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
                                 alignItems: "center",
                                 gap: 3,
                                 fontSize: 11,
+                                fontFamily: "inherit",
                                 color: "#D97706",
                               }}
                             >
@@ -1209,8 +1267,8 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
                             </span>
                           )}
                         </td>
-                        <td>
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                        <td className="oa-col-sticky-right">
+                          <div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "nowrap" }}>
                             <button
                               type="button"
                               className="oa-btn oa-btn-sm"
@@ -1253,6 +1311,138 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
                   )}
                 </tbody>
               </table>
+            </div>
+
+            {/* 手机与极窄视口（<= 768px）：自适应员工卡片流 */}
+            <div className="oa-mobile-cards-wrap">
+              {filteredAdminMembers.length === 0 ? (
+                <div style={{ textAlign: "center", padding: 32, color: "#8798AD" }}>
+                  暂无匹配的员工与账号记录
+                </div>
+              ) : (
+                filteredAdminMembers.map((m) => (
+                  <div
+                    key={`mcard_${m.uid}`}
+                    className="oa-mobile-card"
+                    style={{ opacity: m.employment_status === 3 || m.im_status === 0 ? 0.76 : 1 }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                        <span className="oa-avatar-badge">{(m.real_name || "?").slice(0, 1)}</span>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 700, fontSize: 15, color: "#172A3E" }}>{m.real_name}</div>
+                          <div style={{ fontSize: 12, color: "#64748B" }}>
+                            {m.emp_no} · {m.im_short_no ? `恩普号 ${m.im_short_no}` : "未绑定恩普号"}
+                          </div>
+                        </div>
+                      </div>
+                      <div style={{ display: "inline-flex", gap: 4, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                        {m.employment_status === 1 && <span className="oa-tag oa-tag-APPROVED">正式</span>}
+                        {m.employment_status === 2 && <span className="oa-tag oa-tag-RETURNED">试用</span>}
+                        {m.employment_status === 3 && <span className="oa-tag oa-tag-REJECTED">离职</span>}
+                        {m.im_bound ? (
+                          m.im_status === 0 ? (
+                            <span className="oa-tag oa-tag-REJECTED">● 已封禁</span>
+                          ) : (
+                            <span className="oa-tag" style={{ background: "#ECFDF5", color: "#059669" }}>
+                              ● IM 可登录
+                            </span>
+                          )
+                        ) : (
+                          <span className="oa-tag" style={{ background: "#F1F5F9", color: "#64748B" }}>
+                            ○ 未开号
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="oa-mobile-card-grid">
+                      <div>
+                        <div style={{ fontSize: 11, color: "#8798AD", marginBottom: 3 }}>登录手机号</div>
+                        <div style={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>{m.mobile || "-"}</div>
+                      </div>
+                      <div>
+                        <div style={{ fontSize: 11, color: "#8798AD", marginBottom: 3 }}>职位 / 职级</div>
+                        <div style={{ fontWeight: 600 }}>
+                          {m.job_title} (L{m.rank_level})
+                        </div>
+                      </div>
+                      <div style={{ gridColumn: "1 / -1" }}>
+                        <div style={{ fontSize: 11, color: "#8798AD", marginBottom: 4 }}>部门与权限角色</div>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                          {m.depts.map((d) => (
+                            <span
+                              key={`md_${d.dept_id}`}
+                              className="oa-tag"
+                              style={{
+                                background: d.is_primary ? "#EBF4FD" : "#F1F5F9",
+                                color: d.is_primary ? "#2563EB" : "#475569",
+                              }}
+                            >
+                              {d.is_primary ? "主:" : "兼:"}
+                              {d.dept_name || deptNameMap.get(d.dept_id) || d.dept_id}
+                              {d.is_leader ? " ★主管" : ""}
+                            </span>
+                          ))}
+                          {m.roles.map((r) => (
+                            <span
+                              key={`mr_${r.id}`}
+                              className="oa-tag"
+                              style={{ background: "#EFF6FF", color: "#1D4ED8" }}
+                            >
+                              {r.name}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "flex-end",
+                        gap: 8,
+                        paddingTop: 8,
+                        borderTop: "1px solid #EEF2F6",
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="oa-btn oa-btn-sm"
+                        onClick={() => openEditMemberModal(m)}
+                      >
+                        <Edit3 size={12} /> 编辑
+                      </button>
+                      {m.im_bound && (
+                        <>
+                          <button
+                            type="button"
+                            className="oa-btn oa-btn-sm"
+                            onClick={() =>
+                              setResetPwdModal({
+                                uid: m.uid,
+                                real_name: m.real_name,
+                                mobile: m.mobile,
+                                new_password: "",
+                              })
+                            }
+                          >
+                            <KeyRound size={12} /> 改密
+                          </button>
+                          <button
+                            type="button"
+                            className={`oa-btn oa-btn-sm ${m.im_status === 0 ? "oa-btn-primary" : "oa-btn-danger"}`}
+                            disabled={togglingImUid === m.uid}
+                            onClick={() => handleToggleImStatus(m)}
+                          >
+                            <Ban size={12} /> {m.im_status === 0 ? "解封" : "封禁"}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>
@@ -1348,7 +1538,7 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
 
       {/* ==================== 子页签3：角色与权限矩阵（RBAC + DataScope） ==================== */}
       {subTab === "rbac" && (
-        <div className="oa-split-layout" style={{ gridTemplateColumns: "310px minmax(0, 1fr)" }}>
+        <div className="oa-split-layout">
           {/* 左侧：角色列表 */}
           <div className="oa-card" style={{ alignSelf: "start" }}>
             <div
@@ -1935,7 +2125,7 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
                 />
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+              <div className="oa-form-grid-2">
                 <div className="oa-field">
                   <label className="oa-label">上级部门</label>
                   <select
@@ -2000,7 +2190,7 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
                 </div>
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
+              <div className="oa-form-grid-3">
                 <div className="oa-field">
                   <label className="oa-label">显示排序</label>
                   <input
@@ -2220,7 +2410,7 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
                 )}
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
+              <div className="oa-form-grid-3">
                 <div className="oa-field">
                   <label className="oa-label">
                     员工姓名<span className="oa-req">*</span>
@@ -2252,7 +2442,7 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
                 </div>
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
+              <div className="oa-form-grid-3">
                 <div className="oa-field">
                   <label className="oa-label">入职日期</label>
                   <input
