@@ -2,6 +2,12 @@
 
 > 本文件与根目录 [`RELEASE.json`](./RELEASE.json) 保持同步，五端客户端构建、在线检查更新接口及下载中心更新记录均统一以 `RELEASE.json` 为单一权威数据源。
 
+## v1.5.1 (2026-12-18) · 本地物理服务器（Debian 13）部署演练加固、防攻击体系与硬件监控告警
+- 完整适配企业本地物理服务器（浪潮 NF5280M5 + Debian 13 Trixie）：从 `server/install.sh` 移除 Debian 13 已废弃的 `lsb-release` 并引入 `chrony` 时钟同步，新增企业机房 NAT 双 IP（`--lan-ip` + 自动探测本机内网 IP 生成 `external-ip=<公网IP>/<内网IP>`）、国内机房 LiveKit 离线二进制/加速代理兜底（`--livekit-bin` / `--github-proxy`）及免 root 演练模式（`--dry-run-render`）；新增上线前一键体检脚本 `server/scripts/preflight-check.sh`。
+- 五层纵深网络安全与防攻击加固：OA 管理后台 `POST /v1/oa/auth/admin-login` 新增防暴力破解滑动窗口限流（校验受信代理防伪造 `X-Forwarded-For`，5 分钟错密 5 次锁定 15 分钟返回 `HTTP 429` + `Retry-After` 并输出 `[SECURITY][ADMIN_LOGIN_FAIL]`）；`enpu-rtc` 新增无效 Token 限流与单 UID 最大 12 并发连接限制；`Caddyfile.template` 隐藏 `Server` 指纹、拦截 `/.env*`/`/.git*`/`/*.php` 等扫描探针并返回 `403`、限制 100MB 请求体且严格保护主站五端 `<iframe>` 兼容；新增 `server/scripts/optimize-and-harden-debian13.sh` 一键完成 25MB UDP 音视频缓冲、BBR、65535 文件句柄、`journald` 1GB 封顶、`fstrim.timer`、`DOCKER-USER` 防绕过与 `fail2ban` 联动封禁。
+- 数据防丢与物理机硬件告警巡检闭环：升级 `server/backup.sh` 为 `tar -czhf` 修复冷热分离 `/data` RAID1 软链空壳备份隐患，增加剩余空间预检、`.sha256` 校验及 `.env` 级 `BACKUP_NAS_DIR` / `BACKUP_REMOTE_SYNC_CMD` 3-2-1 异机同步；升级 `server/healthcheck.sh` 先 `--resolve` 验证本机 Caddy 再识别 Hairpin NAT 内网回流避免误报；新增 5 分钟硬件巡检守护脚本 `server/scripts/ops-watchdog.sh`，发现 RAID 降级、磁盘 ≥85%、UPS 切电池、核心服务宕机或证书临期时自动推送告警至管理员恩普聊天窗口。
+- 文档与构建闭环升级：新增《06 - 物理服务器（Debian 13）上线演练与网络安全方案》并更新《05 - IT 运维部署、迁移与排障手册》，升级 `server/scripts/build_html_manuals.py` 自动从 `RELEASE.json` 读取版本号并将三份手册全部编译为内嵌矢量 SVG 的单文件离线 HTML。
+
 ## v1.5.0 (2026-12-18) · 企业微信风多人语音视频会议与桌面屏幕共享（自建 LiveKit SFU · 待高配服务器上线）
 - 全面上线全平台私有化多人语音与视频会议（自建开源 LiveKit SFU 零转码转发架构），音视频流与屏幕共享画面全程留存企业自有服务器，支持最高 25 人同时参会并完整保留单聊 1v1 加密直连。
 - 对标企业微信群通话交互：群聊内可勾选同事发起群语音/群视频，支持全端来电振铃、多端一处接听自动止铃，以及群聊顶部「🔊 正在通话中 · 点击加入」实时状态横幅随时中途加入。

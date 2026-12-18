@@ -1,0 +1,1001 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>06 - 恩普内部通信（EnpuIM v1.5.1）物理服务器（Debian 13）上线演练与网络安全方案</title>
+  <style>
+    :root {
+      --primary: #4A90E2;
+      --primary-deep: #2563EB;
+      --primary-soft: #EFF6FF;
+      --ink: #0F1D2E;
+      --ink-2: #334155;
+      --muted: #64748B;
+      --bg: #F4F7FB;
+      --card: #FFFFFF;
+      --rule: #DCE6F0;
+      --sidebar-w: 288px;
+      --topbar-h: 60px;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--ink);
+      background: var(--bg);
+      line-height: 1.72;
+      font-size: 15px;
+    }
+    a { color: var(--primary-deep); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    /* 顶部栏 */
+    .topbar {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      height: var(--topbar-h);
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--rule);
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 22px;
+      gap: 14px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 15.5px;
+      color: var(--ink);
+      min-width: 0;
+    }
+    .brand-title {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ver-pill {
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--primary-soft);
+      color: var(--primary-deep);
+      border: 1px solid #BFDBFE;
+      flex-shrink: 0;
+    }
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 13px;
+      border-radius: 9px;
+      border: 1px solid var(--rule);
+      background: #FFFFFF;
+      color: var(--ink-2);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      text-decoration: none !important;
+    }
+    .btn:hover { background: #F8FAFC; border-color: #93C5FD; color: var(--primary-deep); }
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #FFFFFF;
+    }
+    .btn-primary:hover { background: var(--primary-deep); border-color: var(--primary-deep); color: #FFFFFF; }
+    .toc-toggle-btn { display: none; }
+
+    /* 主体双栏 */
+    .layout {
+      display: flex;
+      padding-top: var(--topbar-h);
+      min-height: 100vh;
+    }
+    .sidebar {
+      position: fixed;
+      top: var(--topbar-h);
+      left: 0;
+      bottom: 0;
+      width: var(--sidebar-w);
+      background: #FFFFFF;
+      border-right: 1px solid var(--rule);
+      display: flex;
+      flex-direction: column;
+      z-index: 30;
+    }
+    .toc-search-wrap {
+      padding: 14px 14px 10px;
+      border-bottom: 1px solid #EEF2F6;
+    }
+    .toc-search {
+      width: 100%;
+      padding: 8px 11px;
+      border: 1px solid var(--rule);
+      border-radius: 9px;
+      font-size: 13px;
+      background: #F8FAFC;
+      color: var(--ink);
+      outline: none;
+    }
+    .toc-search:focus { border-color: var(--primary); background: #FFFFFF; box-shadow: 0 0 0 3px rgba(74, 144, 226, 0.14); }
+    .toc-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px 10px 24px;
+    }
+    .toc-item {
+      display: block;
+      padding: 7px 10px;
+      margin-bottom: 2px;
+      border-radius: 8px;
+      font-size: 13.5px;
+      color: var(--ink-2);
+      font-weight: 600;
+      border-left: 3px solid transparent;
+      transition: all 0.14s ease;
+    }
+    .toc-item.lvl-3 {
+      padding-left: 22px;
+      font-size: 12.8px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+    .toc-item:hover { background: #F1F5F9; color: var(--primary-deep); text-decoration: none; }
+    .toc-item.active {
+      background: var(--primary-soft);
+      color: var(--primary-deep);
+      border-left-color: var(--primary);
+      font-weight: 700;
+    }
+    .toc-item.hidden { display: none; }
+
+    /* 正文卡片 */
+    .main-wrap {
+      margin-left: var(--sidebar-w);
+      flex: 1;
+      padding: 28px 34px 72px;
+      min-width: 0;
+    }
+    .doc-sheet {
+      max-width: 980px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--rule);
+      border-radius: 18px;
+      padding: 40px 48px 54px;
+      box-shadow: 0 12px 36px rgba(15, 29, 46, 0.05);
+    }
+    .hero-head {
+      padding-bottom: 22px;
+      margin-bottom: 26px;
+      border-bottom: 2px solid #EBF4FD;
+    }
+    .hero-head h1 {
+      margin: 0 0 10px;
+      font-size: 27px;
+      line-height: 1.32;
+      color: var(--ink);
+      letter-spacing: -0.01em;
+    }
+    .hero-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 18px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    .doc-body h2 {
+      margin: 36px 0 16px;
+      padding: 10px 14px;
+      border-left: 4px solid var(--primary);
+      background: linear-gradient(90deg, #EFF6FF 0%, rgba(239, 246, 255, 0) 100%);
+      border-radius: 0 10px 10px 0;
+      font-size: 20px;
+      color: var(--ink);
+      scroll-margin-top: calc(var(--topbar-h) + 18px);
+    }
+    .doc-body h3 {
+      margin: 26px 0 12px;
+      font-size: 16.5px;
+      color: #1E3A5F;
+      padding-bottom: 6px;
+      border-bottom: 1px dashed #E2E8F0;
+      scroll-margin-top: calc(var(--topbar-h) + 18px);
+    }
+    .doc-body h4 {
+      margin: 18px 0 10px;
+      font-size: 15px;
+      color: var(--ink);
+    }
+    .doc-body p { margin: 10px 0; color: var(--ink-2); }
+    .doc-body ul, .doc-body ol { margin: 10px 0 14px; padding-left: 24px; color: var(--ink-2); }
+    .doc-body li { margin: 7px 0; }
+    .sub-li { margin: 4px 0 4px 12px; color: var(--ink-2); font-size: 14.2px; }
+    .sec-divider { border: none; border-top: 1px solid #E2E8F0; margin: 28px 0; }
+
+    .doc-body code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: #F1F5F9;
+      color: #1D4ED8;
+      border: 1px solid #E2E8F0;
+    }
+
+    .callout {
+      margin: 14px 0 18px;
+      padding: 13px 16px;
+      border-radius: 11px;
+      background: #F4F9FF;
+      border: 1px solid #CBE0FA;
+      border-left: 4px solid var(--primary);
+      color: #1E3A5F;
+      font-size: 14px;
+    }
+    .ops-ref {
+      display: inline-block;
+      padding: 1px 8px;
+      border-radius: 6px;
+      background: #F1F5F9;
+      color: #475569;
+      font-size: 13px;
+    }
+
+    /* 表格 */
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+      margin: 16px 0 20px;
+      border: 1px solid var(--rule);
+      border-radius: 11px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.8px;
+    }
+    th {
+      background: #F4F8FD;
+      color: #1E3A5F;
+      font-weight: 700;
+      text-align: left;
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--rule);
+      white-space: nowrap;
+    }
+    td {
+      padding: 10px 14px;
+      border-bottom: 1px solid #EEF2F6;
+      color: var(--ink-2);
+      vertical-align: top;
+    }
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr:nth-child(even) { background: #FAFBFD; }
+
+    /* 代码块 */
+    .code-box {
+      margin: 14px 0 18px;
+      border-radius: 11px;
+      overflow: hidden;
+      border: 1px solid #1E293B;
+      background: #0F172A;
+    }
+    .code-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 14px;
+      background: #1E293B;
+      color: #94A3B8;
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+    }
+    .copy-code-btn {
+      padding: 3px 10px;
+      border-radius: 6px;
+      border: 1px solid #475569;
+      background: #334155;
+      color: #F8FAFC;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .copy-code-btn:hover { background: var(--primary); border-color: var(--primary); }
+    .code-box pre {
+      margin: 0;
+      padding: 14px 16px;
+      overflow-x: auto;
+      line-height: 1.55;
+    }
+    .code-box pre code {
+      background: transparent;
+      border: none;
+      padding: 0;
+      color: #E2E8F0;
+      font-size: 13px;
+    }
+
+    /* 高清截图卡片 */
+    .img-card {
+      margin: 18px 0 22px;
+      padding: 12px;
+      background: #F8FAFC;
+      border: 1px solid var(--rule);
+      border-radius: 14px;
+      box-shadow: 0 6px 20px rgba(15, 29, 46, 0.05);
+      page-break-inside: avoid;
+    }
+    .img-card img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 9px;
+      border: 1px solid #E2E8F0;
+      cursor: zoom-in;
+      transition: transform 0.16s ease, box-shadow 0.16s ease;
+    }
+    .img-card img:hover {
+      box-shadow: 0 8px 26px rgba(37, 99, 235, 0.15);
+    }
+    .img-card figcaption {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 9px;
+      padding: 0 4px;
+      font-size: 12.8px;
+      color: var(--muted);
+    }
+    .zoom-tip {
+      font-size: 11.5px;
+      color: var(--primary-deep);
+      background: var(--primary-soft);
+      padding: 2px 8px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+
+    /* 内联矢量图表 */
+    .diagram-card {
+      margin: 18px 0 22px;
+      padding: 16px;
+      background: #FFFFFF;
+      border: 1px solid var(--rule);
+      border-radius: 14px;
+      box-shadow: 0 6px 20px rgba(15, 29, 46, 0.04);
+      page-break-inside: avoid;
+    }
+    .diagram-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: #1E3A5F;
+      margin-bottom: 10px;
+    }
+    .diagram-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    /* 图片放大灯箱 */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      background: rgba(10, 19, 32, 0.88);
+      backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 28px;
+      z-index: 100;
+      cursor: zoom-out;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox-inner {
+      max-width: 95vw;
+      max-height: 92vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .lightbox img {
+      max-width: 94vw;
+      max-height: 84vh;
+      border-radius: 10px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+      background: #FFFFFF;
+    }
+    .lightbox-cap {
+      color: #E2E8F0;
+      font-size: 13.5px;
+    }
+    .lightbox-close {
+      position: fixed;
+      top: 18px;
+      right: 22px;
+      width: 38px;
+      height: 38px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      background: rgba(15, 29, 46, 0.8);
+      color: #FFFFFF;
+      font-size: 22px;
+      cursor: pointer;
+    }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 26px;
+      transform: translateX(-50%) translateY(10px);
+      background: #0F1D2E;
+      color: #F8FAFC;
+      padding: 9px 18px;
+      border-radius: 999px;
+      font-size: 13px;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.16s ease;
+      z-index: 120;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    .doc-footer {
+      margin-top: 36px;
+      padding-top: 18px;
+      border-top: 1px solid var(--rule);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    /* 移动端自适应 */
+    @media (max-width: 980px) {
+      .toc-toggle-btn { display: inline-flex; }
+      .sidebar {
+        transform: translateX(-100%);
+        transition: transform 0.2s ease;
+        box-shadow: 8px 0 30px rgba(15, 29, 46, 0.18);
+      }
+      .sidebar.open { transform: translateX(0); }
+      .main-wrap { margin-left: 0; padding: 16px 12px 48px; }
+      .doc-sheet { padding: 22px 18px 34px; border-radius: 14px; }
+      .hero-head h1 { font-size: 21px; }
+      .topbar { padding: 0 12px; }
+      .ver-pill { display: none; }
+    }
+
+    /* 一键打印 / 另存为 PDF 样式 */
+    @media print {
+      body { background: #FFFFFF; font-size: 12pt; }
+      .topbar, .sidebar, .lightbox, .toast, .copy-code-btn, .zoom-tip { display: none !important; }
+      .layout { padding-top: 0; display: block; }
+      .main-wrap { margin-left: 0; padding: 0; }
+      .doc-sheet { border: none; box-shadow: none; padding: 0; max-width: 100%; }
+      .img-card, .diagram-card, .code-box, .table-wrap { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <button type="button" class="btn toc-toggle-btn" onclick="toggleSidebar()">☰ 目录</button>
+      <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="bgB" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E7F2FE"/>
+    </linearGradient>
+    <linearGradient id="epBlue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#69B3FF"/>
+      <stop offset="100%" stop-color="#3B82D6"/>
+    </linearGradient>
+  </defs>
+  <rect x="1.25" y="1.25" width="117.5" height="117.5" rx="27" fill="url(#bgB)" stroke="#C8E1FA" stroke-width="2.5"/>
+  <rect x="16" y="16" width="88" height="88" rx="20" fill="none" stroke="#B6D7FA" stroke-width="2.5" stroke-dasharray="14 8"/>
+  <path d="M31 39h25a4 4 0 0 1 0 8H39v9h14a4 4 0 0 1 0 8H39v9h17a4 4 0 0 1 0 8H31a4 4 0 0 1-4-4V43a4 4 0 0 1 4-4z" fill="url(#epBlue)"/>
+  <path d="M68 39h14c9.4 0 16 6 16 14.5S91.4 68 82 68h-8v9a4 4 0 0 1-8 0V43a4 4 0 0 1 2-4zm6 8v13h8c4.8 0 8-2.6 8-6.5S86.8 47 82 47h-8z" fill="#3B82D6"/>
+  <circle cx="88" cy="78" r="5" fill="#7AC0FF"/>
+</svg>
+
+      <span class="brand-title">恩普内部通信 · 物理服务器（Debian 13）上线演练与网络安全方案</span>
+      <span class="ver-pill">v1.5.1</span>
+    </div>
+    <div class="top-actions">
+      
+      <button type="button" class="btn btn-primary" onclick="window.print()">🖨️ 打印 / 导出 PDF</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <div class="toc-search-wrap">
+        <input type="text" class="toc-search" id="tocSearch" placeholder="🔍 搜索章节关键词..." oninput="filterToc(this.value)" />
+      </div>
+      <nav class="toc-list" id="tocList">
+        <a class="toc-item lvl-2" href="#一本次物理机上线模拟演练总结揪出并已修复的-7-大真实隐患对照表">一、本次物理机上线模拟演练总结（揪出并已修复的 7 大真实隐患对照表）</a>
+<a class="toc-item lvl-2" href="#二浪潮-nf5280m5-硬件初始化与-debian-13-trixie-装机分区规范">二、浪潮 NF5280M5 硬件初始化与 Debian 13 (Trixie) 装机分区规范</a>
+<a class="toc-item lvl-3" href="#21-bios-电源策略与虚拟化检查">2.1 BIOS 电源策略与虚拟化检查</a>
+<a class="toc-item lvl-3" href="#22-ibmc-ipmi-带外管理口安全隔离规范">2.2 iBMC / IPMI 带外管理口安全隔离规范</a>
+<a class="toc-item lvl-3" href="#23-ep400-阵列卡硬盘规划冷热分离-镜像冗余">2.3 EP400 阵列卡硬盘规划（冷热分离 + 镜像冗余）</a>
+<a class="toc-item lvl-3" href="#24-debian-13-trixie-装机规范与分区命令">2.4 Debian 13 (Trixie) 装机规范与分区命令</a>
+<a class="toc-item lvl-3" href="#25-到货一键预检serverscriptspreflight-checksh">2.5 到货一键预检（server/scripts/preflight-check.sh）</a>
+<a class="toc-item lvl-2" href="#三debian-13-后系统调优与加固serverscriptsoptimize-and-harden-debian13sh">三、Debian 13 后系统调优与加固（server/scripts/optimize-and-harden-debian13.sh）</a>
+<a class="toc-item lvl-3" href="#31-逐项优化说明与核心参数字典">3.1 逐项优化说明与核心参数字典</a>
+<a class="toc-item lvl-3" href="#32-执行方式支持先---dry-run-预演再实机落地">3.2 执行方式（支持先 --dry-run 预演再实机落地）</a>
+<a class="toc-item lvl-2" href="#四企业本地机房三大网络架构方案含架构图与端口映射表">四、企业本地机房三大网络架构方案（含架构图与端口映射表）</a>
+<a class="toc-item lvl-3" href="#41-方案-a首选-企业固定公网-ip-出口防火墙端口映射-dmz">4.1 方案 A（首选 · 企业固定公网 IP + 出口防火墙端口映射 / DMZ）</a>
+<a class="toc-item lvl-3" href="#42-方案-b兜底-运营商封禁-80443-或动态公网-ip">4.2 方案 B（兜底 · 运营商封禁 80/443 或动态公网 IP）</a>
+<a class="toc-item lvl-3" href="#43-方案-c纯内网隔离-政企-vpn-专网模式">4.3 方案 C（纯内网隔离 / 政企 VPN 专网模式）</a>
+<a class="toc-item lvl-2" href="#五五层纵深安全与防攻击体系">五、五层纵深安全与防攻击体系</a>
+<a class="toc-item lvl-3" href="#51-第-1-层l3l4-最小端口暴露-docker-docker-user-防绕过">5.1 第 1 层：L3/L4 最小端口暴露 + Docker DOCKER-USER 防绕过</a>
+<a class="toc-item lvl-3" href="#52-第-2-层ssh-密钥登录与内网段隔离">5.2 第 2 层：SSH 密钥登录与内网段隔离</a>
+<a class="toc-item lvl-3" href="#53-第-3-层caddy-边缘网关防护与五端-iframe-兼容性铁律">5.3 第 3 层：Caddy 边缘网关防护与「五端 iframe 兼容性铁律」</a>
+<a class="toc-item lvl-3" href="#54-第-4-层应用层防爆破-宿主机-fail2ban-联动封禁">5.4 第 4 层：应用层防爆破 + 宿主机 fail2ban 联动封禁</a>
+<a class="toc-item lvl-3" href="#55-第-5-层大流量-ddos-应对建议与紧急处置-sop">5.5 第 5 层：大流量 DDoS 应对建议与紧急处置 SOP</a>
+<a class="toc-item lvl-2" href="#六最容易忽视的-6-大物理机实战盲区与到货-30-分钟极速割接-sop">六、最容易忽视的 6 大物理机实战盲区与到货 30 分钟极速割接 SOP</a>
+<a class="toc-item lvl-3" href="#61-盲区-1800w-单电源断电防护ups-自动优雅关机">6.1 盲区 1：800W 单电源断电防护（UPS 自动优雅关机）</a>
+<a class="toc-item lvl-3" href="#62-盲区-2raid1-静默坏盘无感知5-分钟巡检直推管理员聊天窗口">6.2 盲区 2：RAID1 静默坏盘无感知（5 分钟巡检直推管理员聊天窗口）</a>
+<a class="toc-item lvl-3" href="#63-盲区-3防同机柜火灾勒索病毒的-3-2-1-异机备份">6.3 盲区 3：防同机柜火灾/勒索病毒的 3-2-1 异机备份</a>
+<a class="toc-item lvl-3" href="#64-盲区-4国内机房断网慢速兜底livekit-离线包与镜像加速">6.4 盲区 4：国内机房断网/慢速兜底（LiveKit 离线包与镜像加速）</a>
+<a class="toc-item lvl-3" href="#65-盲区-5避开办公时间自动重启-机房物理散热">6.5 盲区 5：避开办公时间自动重启 &amp; 机房物理散热</a>
+<a class="toc-item lvl-3" href="#66-到货当日-30-分钟极速平滑割接上线-sop照单打钩">6.6 到货当日 30 分钟极速平滑割接上线 SOP（照单打钩）</a>
+      </nav>
+    </aside>
+
+    <main class="main-wrap">
+      <article class="doc-sheet">
+        <div class="hero-head">
+          <h1>06 - 恩普内部通信（EnpuIM v1.5.1）物理服务器（Debian 13）上线演练与网络安全方案</h1>
+          <div class="hero-meta">
+            <span>📘 单文件离线图文版（图片全部内嵌，离线秒开）</span>
+            <span>🕒 生成时间：2026-12-18 16:05 UTC+8</span>
+            <span>✅ 内嵌零外网依赖高清矢量架构图</span>
+          </div>
+        </div>
+
+        <div class="doc-body">
+          <blockquote class="callout"><strong>适用对象</strong>：企业 IT 运维工程师、网络与安全管理员、机房交付负责人<br/><strong>目标硬件基线</strong>：<strong>浪潮 NF5280M5</strong>（2U 机架式 / Intel Xeon Silver 4210 10核20线程 / 32GB ECC / 480GB SSD + 4TB SAS × 2 + EP400 阵列卡 / 800W 单电源）<br/><strong>目标操作系统</strong>：<strong>Debian 13 (Trixie) 64-bit Server</strong>（无桌面最小化安装）<br/><strong>示例约定（零真实生产泄密）</strong>：本文统一采用示例域名 <code>im.enpu.com</code>、RFC 5737 示例公网 IP <code>203.0.113.88</code> 与示例机房内网 IP <code>192.168.10.50</code>，实际交付时按贵司网络规划替换。<br/><strong>配套手册</strong>：业务后台与全端安装请查阅 <a href="./04-管理员与全端软件安装使用手册.html"><strong>《04 - 管理员与全端软件安装使用手册》</strong></a>；日常运维与迁移排障速查请查阅 <a href="./05-IT运维部署迁移与排障手册.html"><strong>《05 - IT 运维部署、迁移与排障手册》</strong></a>。</blockquote>
+<hr class="sec-divider" />
+<hr class="sec-divider" />
+<h2 id="一本次物理机上线模拟演练总结揪出并已修复的-7-大真实隐患对照表">一、本次物理机上线模拟演练总结（揪出并已修复的 7 大真实隐患对照表）</h2>
+<p>在物理机到货前，我们对浪潮 NF5280M5（32GB 内存 + 480G SSD + 4TB SAS×2 RAID1 + Debian 13）进行了端到端全链路自动化部署、NAT 双 IP 穿透、软链热备、防攻击压测与硬件故障混沌演练，提前揪出并根治了以下 <strong>7 大真实生产隐患</strong>：</p>
+<div class="table-wrap"><table><thead><tr><th>序号</th><th>隐患领域</th><th>演练暴露的真实问题</th><th>业务影响（不修的后果）</th><th>已落地的工程级修复方案</th></tr></thead><tbody><tr><td><strong>1</strong></td><td><strong>Debian 13 软件源兼容</strong></td><td>Debian 13 (Trixie) 已正式移除旧包 <code>lsb-release</code>；<code>install.sh</code> 原先在 <code>apt-get install</code> 中硬依赖 <code>lsb-release</code></td><td>到货执行一键安装脚本第 1 分钟即报 <code>Package &#x27;lsb-release&#x27; has no installation candidate</code> 直接中止</td><td>从 <code>server/install.sh</code> 彻底移除 <code>lsb-release</code>，补充 <code>chrony</code> 时钟同步与容错安装 <code>python3-segno || true</code>；<code>server/oa/requirements.txt</code> 保持 Python 3.11~3.13 兼容 <code>&gt;=</code> 区间并补齐 <code>segno&gt;=1.6.0</code></td></tr><tr><td><strong>2</strong></td><td><strong>RAID1 软链漏备份空壳</strong></td><td>物理机冷热分离时 <code>/opt/tsdd/miniodata</code> 软链指向 <code>/data/enpu-miniodata</code>，<code>backup.sh</code> 原 <code>tar -czf</code> 仅打包了软链指针而非真实附件</td><td>看似每天凌晨备份成功，实则备份包只有几 KB，一旦 SSD 故障还原时所有聊天图片与审批附件全部丢失</td><td>升级 <code>server/backup.sh</code> 为 <code>tar -czhf</code>（<code>-h</code> 解引用真实文件），新增备份前剩余空间检查、自动生成 <code>.sha256</code> 校验文件，以及 <code>.env</code> 级 <code>BACKUP_NAS_DIR</code> / <code>BACKUP_REMOTE_SYNC_CMD</code> 3-2-1 异机同步钩子</td></tr><tr><td><strong>3</strong></td><td><strong>企业 NAT 双 IP 音视频穿透</strong></td><td>本地物理机位于企业出口防火墙 NAT 后（网卡只有内网 IP <code>192.168.10.50</code>），原 <code>coturn</code> 仅配置单公网 IP</td><td>外网 4G/5G 同事与公司内网同事发起 1v1 音视频或弱网中继时黑屏、无声或接通秒断</td><td><code>server/install.sh</code> 新增 <code>--lan-ip</code> 与自动主网卡内网 IP 探测，当 <code>PUBLIC_IP != LAN_IP</code> 时自动生成 <code>COTURN_EXTERNAL_IP=&lt;公网IP&gt;/&lt;内网IP&gt;</code> 并写入 <code>turnserver.conf</code></td></tr><tr><td><strong>4</strong></td><td><strong>内网回流（Hairpin NAT）巡检误报</strong></td><td>部分企业路由器未开 Hairpin NAT，物理机在机房内直接 <code>curl https://im.enpu.com</code> 会被路由器丢弃</td><td>业务其实完全正常，但 <code>healthcheck.sh</code> 误判 HTTPS 服务宕机，误导值班运维反复重启服务</td><td>升级 <code>server/healthcheck.sh</code>：先用 <code>curl --resolve &quot;${DOMAIN}:443:127.0.0.1&quot;</code> 精确核验本机 Caddy 与证书链路，再附带探测公网回流；若仅回流不通则报 <code>[WARN]</code> 并明确指引开启 Hairpin NAT / 内网 Split-DNS</td></tr><tr><td><strong>5</strong></td><td><strong>OA 后台爆破与 RTC Token 防刷</strong></td><td><code>POST /v1/oa/auth/admin-login</code> 原先无错密锁定；<code>enpu-rtc</code> 对恶意高频无效 Token 每次都穿透查询底层 <code>TSDD_INTERNAL_API</code></td><td>暴露在公网的管理后台易遭字典暴力撞库；恶意脚本遍历 RTC Token 会放大拖垮内部业务 API</td><td>① OA 管理登录新增线程安全滑动窗口限流：严格校验受信代理防伪造 <code>X-Forwarded-For</code>，5 分钟错密 5 次锁定 15 分钟返回 <code>HTTP 429</code> + <code>Retry-After</code> 并输出 <code>[SECURITY][ADMIN_LOGIN_FAIL]</code>；② RTC 新增无效 Token 按 IP 限流（60 秒 15 次锁定 300 秒）与单 UID 最大 12 条并发 WebSocket 限制，输出 <code>[SECURITY][RTC_AUTH_FAIL]</code></td></tr><tr><td><strong>6</strong></td><td><strong>Caddy 安全头与五端 iframe 兼容坑</strong></td><td>网关默认暴露 <code>Server: Caddy</code> 指纹、未阻断 <code>/.env*</code> <code>/.git*</code> <code>/*.php</code> 扫描；同时若运维盲目全局加 <code>X-Frame-Options: DENY</code> 会炸毁五端内嵌页面</td><td>扫描器持续探测敏感路径；若误在主站加 <code>X-Frame-Options</code>，桌面端 Electron (<code>file://</code>) 与手机端 WebView 嵌入的 <code>/oa-web/</code> 与 <code>/rtc-web/</code> 会<strong>直接白屏</strong></td><td>在 <code>Caddyfile.template</code> 统一引入 <code>(enpu_security)</code>：隐藏 <code>Server</code>、拦截扫描探针返回 <code>403</code>、限制请求体 <code>100MB</code>、补齐 <code>nosniff</code> / <code>Referrer-Policy</code> / <code>Permissions-Policy</code>；<strong>明文红线禁止在主站（<code>im.enpu.com</code> 对应站点块）设置 <code>X-Frame-Options</code></strong>，仅在 API 站（<code>api.im.enpu.com</code> 对应站点块）加 <code>X-Frame-Options &quot;DENY&quot;</code></td></tr><tr><td><strong>7</strong></td><td><strong>UDP 25MB 调优与硬件 RAID/UPS 静默故障</strong></td><td>Linux 默认 UDP 缓冲区仅 <code>212KB</code>；物理机 800W 单电源断电或 4TB RAID1 坏掉 1 块盘时，操作系统不会主动通知管理员</td><td>25 人高清会议与屏幕共享出现花屏卡顿；RAID1 静默降级数月无人知晓，直到第二块盘损坏造成毁灭性丢数</td><td>新增 <code>server/scripts/optimize-and-harden-debian13.sh</code>（25MB UDP 缓冲/BBR/65535 文件句柄/<code>DOCKER-USER</code> 防绕过/<code>fail2ban</code>）与 <code>server/scripts/ops-watchdog.sh</code>（每 5 分钟巡检 RAID/磁盘/UPS/服务/证书，故障直接推送至管理员恩普聊天窗口）</td></tr></tbody></table></div>
+<hr class="sec-divider" />
+<h2 id="二浪潮-nf5280m5-硬件初始化与-debian-13-trixie-装机分区规范">二、浪潮 NF5280M5 硬件初始化与 Debian 13 (Trixie) 装机分区规范</h2>
+<h3 id="21-bios-电源策略与虚拟化检查">2.1 BIOS 电源策略与虚拟化检查</h3>
+<p>服务器上架通电后，按 <strong><code>Del</code></strong> 或 <strong><code>F2</code></strong> 进入浪潮 NF5280M5 BIOS，核对以下 4 项关键配置：</p>
+<ol><li><strong>来电自启（配合 UPS 必配）</strong>：<div class="sub-li">• 路径：<code>Power Management</code> / <code>Server Management</code> → <strong><code>Restore AC Power Loss</code></strong> 设为 <strong><code>Power On</code></strong>（或 <code>Last State</code>）。</div><div class="sub-li">• <strong>作用</strong>：当机房停电由 UPS 触发服务器优雅关机后，来电恢复供电时服务器自动开机并拉起全部 Docker 容器与 <code>systemd</code> 服务，无需人工半夜跑机房按电源键。</div></li><li><strong>CPU 性能与虚拟化</strong>：<div class="sub-li">• <code>Intel VT-x</code> / <code>VT-d</code> 保持 <strong><code>Enabled</code></strong>；</div><div class="sub-li">• <code>Power Policy</code> 建议设为 <strong><code>Performance</code></strong> 或 <code>Balanced Performance</code>，避免会议高峰期 CPU 降频抖动。</div></li><li><strong>引导模式</strong>：<div class="sub-li">• 推荐统一使用 <strong>UEFI</strong> 引导（原生支持 &gt;2TB GPT 磁盘分区，规避 Legacy MBR 的 2TB 限制）。</div></li><li><strong>风扇策略</strong>：<div class="sub-li">• 独立弱电间/机房保持默认 <code>Standard</code> 或 <code>Optimal</code> 自动温控，切勿强行降速导致 RAID 卡芯片过热。</div></li></ol>
+<h3 id="22-ibmc-ipmi-带外管理口安全隔离规范">2.2 iBMC / IPMI 带外管理口安全隔离规范</h3>
+<p>浪潮 NF5280M5 机身背面带有独立的 <strong>iBMC（IPMI）专用网口</strong>，可远程开关机、查看硬盘告警灯和挂载 ISO 装机。必须严格遵守以下安全红线：</p>
+<ul><li><strong>严禁将 iBMC 网口映射到公网或暴露在公网 IP 上</strong>（带外管理口历来是勒索攻击首要目标）。</li><li>接入公司独立运维管理 VLAN（例如 <code>192.168.10.250/24</code>，网关不放通外网出入口），仅允许 IT 运维工作站或内网跳板机访问。</li><li>首次开机立即修改 iBMC 默认密码（至少 14 位大小写+数字+符号），并在 iBMC 内开启硬盘/电源/风扇 SNMP 或邮件告警。</li></ul>
+<h3 id="23-ep400-阵列卡硬盘规划冷热分离-镜像冗余">2.3 EP400 阵列卡硬盘规划（冷热分离 + 镜像冗余）</h3>
+<p>开机自检出现 RAID 卡提示时按 <strong><code>Ctrl+R</code></strong> 或在 BIOS <code>Device Manager</code> 进入 <strong>EP400 阵列卡管理界面</strong>，按如下方案划分逻辑卷：</p>
+<div class="table-wrap"><table><thead><tr><th>逻辑卷</th><th>物理磁盘</th><th>RAID 级别</th><th>实际可用容量</th><th>文件系统与挂载点</th><th>承载业务数据与设计理由</th></tr></thead><tbody><tr><td><strong>VD0（系统与热数据盘）</strong></td><td><code>480GB SSD × 1</code></td><td><strong>Single Disk / JBOD</strong>（或单盘 RAID0）</td><td>约 <code>447 GB</code></td><td><code>ext4</code> → <code>/</code>（含 <code>/var/lib/docker</code>、<code>/opt/tsdd/mysqldata</code>）</td><td>承接 Debian 13 系统、Docker 镜像、MySQL 8.0、Redis 7.2、WuKongIM 高频随机 IOPS 读写；<strong>因单块 SSD 无硬件冗余，务必依赖每日凌晨热备落盘至下方 RAID1 阵列</strong>（后续预算允许时建议再加 1 块 480GB SSD 组 RAID1）</td></tr><tr><td><strong>VD1（大容量安全盘）</strong></td><td><code>4TB SAS × 2</code></td><td><strong>硬件 RAID 1（镜像）</strong></td><td>约 <code>3.63 TB</code></td><td><strong><code>XFS</code></strong> → <code>/data</code></td><td>承接 MinIO 聊天图片/语音/大文件附件（<code>/data/enpu-miniodata</code>）与每日全量热备（<code>/data/enpu-backups</code>）；任意损坏 1 块 4TB 硬盘业务零中断、数据零丢失；写入策略若有 BBU/超级电容开 <code>Write Back</code>，无电容务必设 <code>Write Through</code> 防断电丢缓存</td></tr></tbody></table></div>
+<h3 id="24-debian-13-trixie-装机规范与分区命令">2.4 Debian 13 (Trixie) 装机规范与分区命令</h3>
+<ol><li><strong>下载官方镜像</strong>：使用 <code>debian-13.x.x-amd64-netinst.iso</code>（或 DVD-1 ISO）通过 iBMC 虚拟光驱或 U 盘引导。</li><li><strong>网络配置</strong>：装机阶段直接配置机房固定内网静态 IP（如 <code>192.168.10.50/24</code>，网关 <code>192.168.10.1</code>，DNS <code>223.5.5.5 119.29.29.29</code>）。</li><li><strong>系统盘分区（480GB SSD）</strong>：<div class="sub-li">• <code>/boot/efi</code>：<code>512 MB</code>（EFI System Partition）</div><div class="sub-li">• <code>swap</code>：<code>4 GB</code>（32GB 内存配 4GB 应急交换空间即可）</div><div class="sub-li">• <code>/</code>：剩余全部空间（约 <code>442 GB</code>，格式 <code>ext4</code>，不单独拆小 <code>/var</code> 避免 Docker 镜像撑爆）</div></li><li><strong>软件包选择（Software selection）</strong>：<div class="sub-li">• <strong>仅勾选</strong>：<code>[x] SSH server</code> 与 <code>[x] standard system utilities</code>；</div><div class="sub-li">• <strong>取消勾选</strong>：所有桌面环境（GNOME/Xfce/KDE）和 Web/Print Server（防止抢占 80/443 端口）。</div></li><li><strong>装机后初始化 4TB RAID1 并建立冷热分离软链</strong>（在首次执行 <code>install.sh</code> <strong>之前</strong>执行）：</li></ol>
+<div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code># 1. 确认 4TB RAID1 块设备名称（示例为 /dev/sdb，请以 lsblk 实测结果为准，切勿格式化系统盘！）
+lsblk -o NAME,SIZE,MODEL,FSTYPE,MOUNTPOINT
+
+# 2. 创建 GPT 分区表并格式化为 XFS（适合海量 MinIO 附件与大备份包）
+sudo apt-get update &amp;&amp; sudo apt-get install -y xfsprogs parted
+sudo parted -s /dev/sdb mklabel gpt
+sudo parted -s /dev/sdb mkpart primary xfs 0% 100%
+sudo mkfs.xfs -f -L enpu_data /dev/sdb1
+
+# 3. 通过 UUID 永久写入 /etc/fstab（禁用 atime 提升磁盘性能，nofail 避免极端情况卡死开机）
+sudo mkdir -p /data
+DATA_UUID=$(sudo blkid -s UUID -o value /dev/sdb1)
+echo &quot;UUID=${DATA_UUID} /data xfs defaults,noatime,nofail 0 2&quot; | sudo tee -a /etc/fstab
+sudo mount -a
+df -h / /data
+
+# 4. 建立冷热分离软链（MinIO 附件与每日备份自动落盘至 4TB SAS RAID1）
+sudo mkdir -p /data/enpu-miniodata /data/enpu-backups /opt/tsdd
+sudo ln -sfn /data/enpu-miniodata /opt/tsdd/miniodata
+sudo ln -sfn /data/enpu-backups /opt/tsdd-backups
+ls -la /opt/tsdd/miniodata /opt/tsdd-backups</code></pre></div>
+<h3 id="25-到货一键预检serverscriptspreflight-checksh">2.5 到货一键预检（<code>server/scripts/preflight-check.sh</code>）</h3>
+<p>拉取仓库代码后，在正式安装前先跑一次体检脚本，确认系统版本、内存、<code>/data</code> 挂载、时钟、端口占用、内核 UDP 缓冲区与 DNS 解析全部就绪：</p>
+<div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code>git clone https://github.com/vjhlv/tsdd-client-builds.git /opt/enpu-im
+cd /opt/enpu-im
+
+# 实机上线前体检（替换为贵司真实域名、公网 IP 与内网 IP）
+sudo bash server/scripts/preflight-check.sh \
+  --domain im.enpu.com \
+  --public-ip 203.0.113.88 \
+  --lan-ip 192.168.10.50</code></pre></div>
+<blockquote class="callout"><strong>离线预演提示</strong>：在未拿到实体机前，也可以带 <code>--dry-run</code> 与 <code>MOCK_OS_ID=debian MOCK_OS_VERSION=13 MOCK_MEM_MB=32768 MOCK_CPU_CORES=20</code> 在任意终端提前验证检查逻辑。</blockquote>
+<hr class="sec-divider" />
+<h2 id="三debian-13-后系统调优与加固serverscriptsoptimize-and-harden-debian13sh">三、Debian 13 后系统调优与加固（<code>server/scripts/optimize-and-harden-debian13.sh</code>）</h2>
+<p>装好系统并完成基础验证后，执行仓库自带的一键调优与加固脚本 <code>server/scripts/optimize-and-harden-debian13.sh</code>。该脚本专门针对 <strong>Debian 13 + 32GB ECC 物理机 + 25 人 LiveKit 多人视频会议</strong>做了内核与服务级深度优化：</p>
+<h3 id="31-逐项优化说明与核心参数字典">3.1 逐项优化说明与核心参数字典</h3>
+<div class="table-wrap"><table><thead><tr><th>优化模块</th><th>落盘配置文件 / 服务</th><th>关键参数值</th><th>为什么要改（不改的风险）</th></tr></thead><tbody><tr><td><strong>25MB UDP 音视频缓冲区</strong></td><td><code>/etc/sysctl.d/99-enpu-im.conf</code></td><td><code>net.core.rmem_max = 26214400</code><br/><code>net.core.wmem_max = 26214400</code><br/><code>net.core.rmem_default = 1048576</code><br/><code>net.core.wmem_default = 1048576</code><br/><code>net.ipv4.udp_rmem_min = 16384</code><br/><code>net.ipv4.udp_wmem_min = 16384</code></td><td>Linux 默认 <code>rmem_max</code> 仅 <code>212KB</code>，25 人视频会议叠加 1080p 桌面屏幕共享瞬间爆发海量 UDP RTP 包，默认缓冲会直接丢包导致画面马赛克与声音断续；调至 <strong>25MB</strong> 对齐 LiveKit 官方生产建议</td></tr><tr><td><strong>TCP BBR 与网络抗洪</strong></td><td><code>/etc/sysctl.d/99-enpu-im.conf</code></td><td><code>net.core.default_qdisc = fq</code><br/><code>net.ipv4.tcp_congestion_control = bbr</code><br/><code>net.ipv4.tcp_syncookies = 1</code><br/><code>net.core.somaxconn = 8192</code><br/><code>net.ipv4.tcp_max_syn_backlog = 8192</code><br/><code>net.ipv4.conf.all.rp_filter = 1</code><br/><code>net.ipv4.conf.all.accept_redirects = 0</code></td><td>启用 Google <strong>BBR</strong> 显著提升外地出差 4G/5G 弱网下下载大文件与聊天连接稳定性；开启 <code>tcp_syncookies</code> 与反向路径校验 <code>rp_filter</code> 抵御 SYN Flood 与 IP 欺骗攻击</td></tr><tr><td><strong>内存与句柄扩容</strong></td><td><code>/etc/sysctl.d/99-enpu-im.conf</code><br/><code>/etc/security/limits.d/99-enpu-im.conf</code></td><td><code>vm.swappiness = 10</code><br/><code>fs.file-max = 2097152</code><br/><code>fs.inotify.max_user_watches = 524288</code><br/><code>* soft/hard nofile 65535</code></td><td><code>swappiness=10</code> 让 32GB ECC 内存优先驻留 MySQL InnoDB 缓冲池和 WuKongIM 索引，减少磁盘换页抖动；<code>nofile=65535</code> 支撑千级并发长连接与 RTC/LiveKit 媒体套接字（同步写入 <code>enpu-rtc.service</code> / <code>enpu-livekit.service</code> 的 <code>LimitNOFILE=65535</code>）</td></tr><tr><td><strong>系统日志容量封顶</strong></td><td><code>/etc/systemd/journald.conf.d/99-enpu-im.conf</code></td><td><code>SystemMaxUse=1G</code><br/><code>MaxRetentionSec=30day</code></td><td>防止高频访问或异常报错日志无限膨胀，长期运行后把 480GB SSD 根分区写满导致 MySQL 锁死</td></tr><tr><td><strong>SSD 寿命与性能</strong></td><td><code>fstrim.timer</code> (<code>systemd</code>)</td><td>每周自动对 SSD 执行 <code>fstrim</code></td><td>保持 480GB 系统盘 SSD 持续高写入 IOPS，延长闪存颗粒寿命</td></tr><tr><td><strong>精确时钟同步</strong></td><td><code>chrony</code> (<code>systemd</code>)</td><td>毫秒级 NTP 对时</td><td>防止服务器时钟漂移导致 <code>coturn</code> 临时 HMAC 凭证失效（音视频秒断）、LiveKit JWT 验签失败或 TLS 证书报未生效</td></tr><tr><td><strong>防火墙与防爆破联动</strong></td><td>UFW / <code>DOCKER-USER</code> + <code>/etc/fail2ban/jail.d/99-enpu-im.local</code></td><td>封死内部数据库/业务端口被 Docker 绕过；联动拦截 SSH、OA 后台与 RTC 恶意源 IP</td><td>详见 <a href="#五五层纵深安全与防攻击体系">第 5 章 五层纵深安全与防攻击体系</a></td></tr></tbody></table></div>
+<h3 id="32-执行方式支持先---dry-run-预演再实机落地">3.2 执行方式（支持先 <code>--dry-run</code> 预演再实机落地）</h3>
+<div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code>cd /opt/enpu-im
+
+# 1. 先演练审查即将生成的全部配置文件（免 root，不改宿主机任何配置）
+bash server/scripts/optimize-and-harden-debian13.sh \
+  --dry-run /tmp/enpu-harden-preview \
+  --ssh-port 22 \
+  --ssh-allow-cidr 192.168.10.0/24
+
+# 2. 确认无误后在物理机实机应用（--apply-firewall 将同步落盘 UFW 与 DOCKER-USER 规则）
+sudo bash server/scripts/optimize-and-harden-debian13.sh \
+  --apply-firewall \
+  --ssh-port 22 \
+  --ssh-allow-cidr 192.168.10.0/24
+
+# 3. 验收生效结果
+sysctl net.core.rmem_max net.ipv4.tcp_congestion_control vm.swappiness
+systemctl is-active chrony fstrim.timer fail2ban</code></pre></div>
+<hr class="sec-divider" />
+<h2 id="四企业本地机房三大网络架构方案含架构图与端口映射表">四、企业本地机房三大网络架构方案（含架构图与端口映射表）</h2>
+<p>企业本地机房的网络出口条件各不相同，下面提供 <strong>3 套经过验证的标准架构方案</strong>。请根据贵司宽带/专线是否拥有<strong>固定公网 IP</strong> 及<strong>是否开放 80/443 入站端口</strong>选择对应方案。</p>
+<div class="diagram-card">
+<div class="diagram-title">企业本地机房（浪潮 NF5280M5）三大网络架构方案拓扑对比</div>
+<svg class="diagram-svg" viewBox="0 0 1040 468" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="企业本地机房三大网络架构方案">
+  <defs>
+    <marker id="netArrBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="netArrGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+    </marker>
+    <marker id="netArrAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#D97706"/>
+    </marker>
+  </defs>
+
+  <!-- 方案 A -->
+  <rect x="12" y="12" width="1016" height="148" rx="14" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.5"/>
+  <rect x="26" y="22" width="114" height="22" rx="11" fill="#2563EB"/>
+  <text x="83" y="37" text-anchor="middle" font-size="11.5" font-weight="700" fill="#FFFFFF" font-family="system-ui,sans-serif">方案 A · 首选</text>
+  <text x="150" y="38" font-size="13.5" font-weight="700" fill="#1E3A8A" font-family="system-ui,sans-serif">固定公网 IP + 出口防火墙端口映射 + 内网 Split-DNS / Hairpin NAT</text>
+
+  <rect x="26" y="54" width="210" height="44" rx="9" fill="#FFFFFF" stroke="#60A5FA"/>
+  <text x="131" y="73" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0F1D2E" font-family="system-ui,sans-serif">外网出差员工（4G/5G）</text>
+  <text x="131" y="90" text-anchor="middle" font-size="11" fill="#2563EB" font-family="monospace">im.enpu.com -&gt; 203.0.113.88</text>
+
+  <rect x="26" y="106" width="210" height="44" rx="9" fill="#FFFFFF" stroke="#34D399"/>
+  <text x="131" y="125" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0F1D2E" font-family="system-ui,sans-serif">公司办公内网 / Wi-Fi</text>
+  <text x="131" y="142" text-anchor="middle" font-size="11" fill="#047857" font-family="monospace">Split-DNS -&gt; 192.168.10.50</text>
+
+  <rect x="330" y="58" width="248" height="86" rx="10" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.6"/>
+  <text x="454" y="83" text-anchor="middle" font-size="13" font-weight="700" fill="#1D4ED8" font-family="system-ui,sans-serif">企业出口防火墙 / 路由器</text>
+  <text x="454" y="103" text-anchor="middle" font-size="11" fill="#475569" font-family="monospace">DNAT: 80/443/5100/3478/7881</text>
+  <text x="454" y="122" text-anchor="middle" font-size="11" fill="#475569" font-family="monospace">UDP: 49160-49600 / 50000-50200</text>
+
+  <rect x="682" y="58" width="330" height="86" rx="10" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1.8"/>
+  <text x="847" y="83" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0F1D2E" font-family="system-ui,sans-serif">浪潮 NF5280M5（192.168.10.50）</text>
+  <text x="847" y="104" text-anchor="middle" font-size="11.5" fill="#334155" font-family="system-ui,sans-serif">双 IP NAT：203.0.113.88 / 192.168.10.50</text>
+  <text x="847" y="124" text-anchor="middle" font-size="11" fill="#15803D" font-family="system-ui,sans-serif">480G SSD 热库 + 4TB SAS×2 RAID1 附件与备份</text>
+
+  <line x1="236" y1="76" x2="328" y2="88" stroke="#2563EB" stroke-width="1.8" marker-end="url(#netArrBlue)"/>
+  <line x1="236" y1="128" x2="328" y2="116" stroke="#059669" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#netArrGreen)"/>
+  <line x1="578" y1="101" x2="680" y2="101" stroke="#2563EB" stroke-width="2" marker-end="url(#netArrBlue)"/>
+  <text x="629" y="92" text-anchor="middle" font-size="10.5" fill="#1E40AF" font-family="system-ui,sans-serif">精准映射</text>
+
+  <!-- 方案 B -->
+  <rect x="12" y="174" width="1016" height="136" rx="14" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.5"/>
+  <rect x="26" y="184" width="114" height="22" rx="11" fill="#D97706"/>
+  <text x="83" y="199" text-anchor="middle" font-size="11.5" font-weight="700" fill="#FFFFFF" font-family="system-ui,sans-serif">方案 B · 兜底</text>
+  <text x="150" y="200" font-size="13.5" font-weight="700" fill="#92400E" font-family="system-ui,sans-serif">运营商封 80/443 或无固定公网 IP：轻量云主机公网入口 + WireGuard 四层隧道</text>
+
+  <rect x="26" y="218" width="210" height="76" rx="10" fill="#FFFFFF" stroke="#F59E0B"/>
+  <text x="131" y="246" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0F1D2E" font-family="system-ui,sans-serif">全体公网 / 外网员工</text>
+  <text x="131" y="268" text-anchor="middle" font-size="11" fill="#B45309" font-family="monospace">免端口 HTTPS :443 / :5100</text>
+
+  <rect x="330" y="218" width="248" height="76" rx="10" fill="#FFFFFF" stroke="#D97706" stroke-width="1.6"/>
+  <text x="454" y="242" text-anchor="middle" font-size="13" font-weight="700" fill="#92400E" font-family="system-ui,sans-serif">轻量云主机 2C2G（公网入口）</text>
+  <text x="454" y="262" text-anchor="middle" font-size="11" fill="#475569" font-family="system-ui,sans-serif">隐藏机房真实宽带 IP · 抗直接扫描</text>
+  <text x="454" y="280" text-anchor="middle" font-size="11" fill="#B45309" font-family="monospace">wg0: 10.88.0.1/24 (:51820)</text>
+
+  <rect x="682" y="218" width="330" height="76" rx="10" fill="#FFFFFF" stroke="#D97706" stroke-width="1.6"/>
+  <text x="847" y="242" text-anchor="middle" font-size="13" font-weight="700" fill="#0F1D2E" font-family="system-ui,sans-serif">浪潮 NF5280M5（本地机房回源）</text>
+  <text x="847" y="262" text-anchor="middle" font-size="11" fill="#334155" font-family="system-ui,sans-serif">主动保活连云入口 · 全部计算与 4TB 存储留本地</text>
+  <text x="847" y="280" text-anchor="middle" font-size="11" fill="#B45309" font-family="monospace">wg0: 10.88.0.2/24</text>
+
+  <line x1="236" y1="256" x2="328" y2="256" stroke="#D97706" stroke-width="1.8" marker-end="url(#netArrAmber)"/>
+  <line x1="578" y1="256" x2="680" y2="256" stroke="#D97706" stroke-width="2.2" stroke-dasharray="6 3" marker-end="url(#netArrAmber)"/>
+  <text x="629" y="246" text-anchor="middle" font-size="10.5" font-weight="700" fill="#92400E" font-family="system-ui,sans-serif">WireGuard 隧道</text>
+
+  <!-- 方案 C -->
+  <rect x="12" y="324" width="1016" height="132" rx="14" fill="#F0FDF4" stroke="#86EFAC" stroke-width="1.5"/>
+  <rect x="26" y="334" width="114" height="22" rx="11" fill="#059669"/>
+  <text x="83" y="349" text-anchor="middle" font-size="11.5" font-weight="700" fill="#FFFFFF" font-family="system-ui,sans-serif">方案 C · 专网</text>
+  <text x="150" y="350" font-size="13.5" font-weight="700" fill="#065F46" font-family="system-ui,sans-serif">纯内网隔离 / 政企 SSL VPN 专网（公网零端口暴露）</text>
+
+  <rect x="26" y="368" width="286" height="72" rx="10" fill="#FFFFFF" stroke="#10B981"/>
+  <text x="169" y="394" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0F1D2E" font-family="system-ui,sans-serif">办公局域网 &amp; 外部 SSL VPN 客户端</text>
+  <text x="169" y="416" text-anchor="middle" font-size="11" fill="#047857" font-family="monospace">内网 DNS -&gt; 192.168.10.50</text>
+
+  <rect x="424" y="368" width="588" height="72" rx="10" fill="#FFFFFF" stroke="#059669" stroke-width="1.6"/>
+  <text x="718" y="394" text-anchor="middle" font-size="13" font-weight="700" fill="#065F46" font-family="system-ui,sans-serif">浪潮 NF5280M5（公网零映射 · 物理级安全隔离）</text>
+  <text x="718" y="416" text-anchor="middle" font-size="11.5" fill="#334155" font-family="system-ui,sans-serif">通过 Caddy DNS-01 自动续签全球信任泛域名证书，或企业内网私有 CA 签发</text>
+
+  <line x1="312" y1="404" x2="422" y2="404" stroke="#059669" stroke-width="1.8" marker-end="url(#netArrGreen)"/>
+  <text x="367" y="394" text-anchor="middle" font-size="10.5" fill="#065F46" font-family="system-ui,sans-serif">内网 / VPN 直达</text>
+</svg>
+</div>
+<h3 id="41-方案-a首选-企业固定公网-ip-出口防火墙端口映射-dmz">4.1 方案 A（首选 · 企业固定公网 IP + 出口防火墙端口映射 / DMZ）</h3>
+<p><strong>适用条件</strong>：企业已办理运营商固定公网 IP 专线（且 <code>80/443</code> 端口未被运营商封禁），推荐上行带宽 <strong>≥ 30~50 Mbps</strong>（支撑 25 人高清会议与屏幕共享）。</p>
+<h4 id="1企业出口防火墙-路由器端口映射清单">（1）企业出口防火墙 / 路由器端口映射清单</h4>
+<p>在企业防火墙（华为 USG / 深信服 / 飞塔 / 爱快 / RouterOS）配置以下精确的 <strong>目的地址转换（DNAT / 虚拟服务器）</strong>，目标内网主机固定为 <code>192.168.10.50</code>（<strong>严禁把整机所有端口裸奔 DMZ 暴露，更严禁映射 22/3306/6379/5001/7880/8090/8095/8096/9000</strong>）：</p>
+<div class="table-wrap"><table><thead><tr><th>公网端口</th><th>协议</th><th>内网目标地址:端口</th><th>对应服务</th><th>是否必需</th><th>说明</th></tr></thead><tbody><tr><td><code>80</code></td><td>TCP</td><td><code>192.168.10.50:80</code></td><td>Caddy ACME</td><td><strong>必须</strong></td><td>Let&#x27;s Encrypt HTTP-01 自动签发/续期证书及自动跳转 HTTPS</td></tr><tr><td><code>443</code></td><td>TCP + UDP</td><td><code>192.168.10.50:443</code></td><td>Caddy 统一入口</td><td><strong>必须</strong></td><td>网页端、OA 后台、下载站、API、MinIO、WSS 聊天与 HTTP/3</td></tr><tr><td><code>5100</code></td><td>TCP</td><td><code>192.168.10.50:5100</code></td><td>WuKongIM v2</td><td><strong>必须</strong></td><td>Android / iOS 原生手机端长连接消息通道</td></tr><tr><td><code>3478</code></td><td>TCP + UDP</td><td><code>192.168.10.50:3478</code></td><td><code>coturn</code></td><td><strong>音视频必须</strong></td><td>STUN/TURN 1v1 音视频穿透与中继控制端口</td></tr><tr><td><code>7881</code></td><td>TCP</td><td><code>192.168.10.50:7881</code></td><td><code>enpu-livekit</code></td><td><strong>多人会议必须</strong></td><td>LiveKit SFU 多人会议 RTC over TCP 弱网兜底端口</td></tr><tr><td><code>49160-49600</code></td><td>UDP</td><td><code>192.168.10.50:49160-49600</code></td><td><code>coturn</code> 媒体段</td><td><strong>音视频必须</strong></td><td>WebRTC TURN 媒体中继动态端口段（与 <code>turnserver.conf</code> 一致）</td></tr><tr><td><code>50000-50200</code></td><td>UDP</td><td><code>192.168.10.50:50000-50200</code></td><td><code>enpu-livekit</code> 媒体段</td><td><strong>多人会议必须</strong></td><td>LiveKit SFU 多人语音、视频与屏幕共享直连媒体端口段</td></tr></tbody></table></div>
+<h4 id="2双-ip-nat-自动穿透部署命令">（2）双 IP NAT 自动穿透部署命令</h4>
+<p>在公网 DNS 添加 4 条 A 记录（<code>im.enpu.com</code>、<code>api.im.enpu.com</code>、<code>admin.im.enpu.com</code>、<code>minio.im.enpu.com</code> → <code>203.0.113.88</code>）后，执行以下命令一键安装：</p>
+<div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code>cd /opt/enpu-im
+sudo bash server/install.sh \
+  --domain im.enpu.com \
+  --ip 203.0.113.88 \
+  --lan-ip 192.168.10.50 \
+  --email ops@enpu.com \
+  --skip-swap</code></pre></div>
+<ul><li>脚本会自动将 <code>LAN_IP=192.168.10.50</code> 写入 <code>/opt/tsdd/.env</code>，并把 <code>/etc/turnserver.conf</code> 中的 <code>external-ip</code> 自动配置为 <strong><code>203.0.113.88/192.168.10.50</code></strong>，确保内外网混合参会时 SDP 候选地址精确穿透。</li></ul>
+<h4 id="3公司内网访问必配hairpin-nat内网回流或内网-split-horizon-dns极其关键">（3）公司内网访问必配：Hairpin NAT（内网回流）或内网 Split-Horizon DNS（极其关键！）</h4>
+<blockquote class="callout"><strong>常见痛点</strong>：端口映射配好后，用手机 5G 流量测试一切正常，但回到公司连上办公 Wi-Fi 或网线却打不开 <code>https://im.enpu.com</code>！这是因为公司内网电脑把 <code>im.enpu.com</code> 解析到了公司自己的出口公网 IP <code>203.0.113.88</code>，如果路由器不支持或未开回流，数据包会被出口防火墙直接丢弃。</blockquote>
+<p>提供 <strong>两种标准解法</strong>（<strong>优先推荐做法 1：Split-Horizon DNS</strong>，内网音视频和传大文件可跑满千兆局域网且不占出口防火墙性能）：</p>
+<ul><li><strong>做法 1（强烈推荐）：公司内网 DNS 劫持（Split-Horizon DNS）</strong><div class="sub-li">• 在公司内网 DNS 服务器（如 <strong>Windows Server AD DNS</strong>、<strong>爱快/RouterOS 静态 DNS</strong>、<strong>华为/深信服 DNS 代理</strong> 或 <strong>dnsmasq</strong>）添加 4 条内网解析记录：</div><div class="sub-li">• <code>im.enpu.com</code> → <code>192.168.10.50</code></div><div class="sub-li">• <code>api.im.enpu.com</code> → <code>192.168.10.50</code></div><div class="sub-li">• <code>admin.im.enpu.com</code> → <code>192.168.10.50</code></div><div class="sub-li">• <code>minio.im.enpu.com</code> → <code>192.168.10.50</code></div><div class="sub-li">• <strong>效果</strong>：员工在公司连办公网时，所有文字、100MB 审批附件和 25 人视频会议全部走千兆局域网直连 <code>192.168.10.50</code>，丝滑零延迟；走出公司切 4G/5G 时自动走公网 DNS 访问 <code>203.0.113.88</code>，无缝切换且证书域名完全一致！</div><div class="sub-li">• <strong>验证命令</strong>（在办公电脑 CMD / 终端执行）：</div><div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code>nslookup im.enpu.com
+# 预期返回：Address: 192.168.10.50</code></pre></div></li><li><strong>做法 2（备选）：在出口防火墙开启 Hairpin NAT（NAT Loopback / 双向 NAT / 域内 NAT）</strong><div class="sub-li">• <strong>爱快 / OpenWrt / 华硕 / TP-Link 企业路由</strong>：在端口映射页面勾选「<strong>开启内网回流（NAT Loopback）</strong>」。</div><div class="sub-li">• <strong>华为 USG / 飞塔防火墙</strong>：除入向 DNAT 外，新增一条针对「源地址=<code>办公内网段</code>、目的地址=<code>192.168.10.50</code>」的源地址转换（Easy-IP / SNAT），使回包经防火墙正确转发回办公终端。</div></li></ul>
+<hr class="sec-divider" />
+<h3 id="42-方案-b兜底-运营商封禁-80443-或动态公网-ip">4.2 方案 B（兜底 · 运营商封禁 80/443 或动态公网 IP）</h3>
+<p><strong>适用条件</strong>：企业所在写字楼宽带/普通商宽默认封禁 <code>80/443</code> 入站端口，或者运营商只提供动态公网 IP / 仅大内网 NAT（无独立公网 IP）。</p>
+<p><strong>架构思路</strong>：保留现有 <strong>轻量云主机（2C2G）</strong> 作为纯公网流量入口，在云主机与本地浪潮 NF5280M5 之间建立加密 <strong>WireGuard 四层直通隧道</strong>（或 FRP）：</p>
+<ul><li><strong>免端口体验</strong>：员工依然访问标准 <code>https://im.enpu.com</code>，无需任何非标端口号；</li><li><strong>隐藏源站抗攻击</strong>：公网 DNS 仅指向云主机 IP，公司机房真实宽带 IP 完全不对外暴露，天然抵御针对企业宽带的直接扫描与攻击；</li><li><strong>计算与 4TB 存储留在机房</strong>：MySQL、WuKongIM、OA、MinIO 与 4TB RAID1 备份全部运行在公司本地浪潮物理机上，云主机仅做轻量加密转发。</li></ul>
+<h4 id="wireguard-隧道核心配置参考">WireGuard 隧道核心配置参考</h4>
+<div class="code-box"><div class="code-head"><span>INI</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code># ① 轻量云主机（公网入口）：/etc/wireguard/wg0.conf
+[Interface]
+Address = 10.88.0.1/24
+ListenPort = 51820
+PrivateKey = &lt;云主机私钥&gt;
+
+[Peer]
+# 浪潮物理机（支持动态公网 IP，物理机主动保活连向云主机）
+PublicKey = &lt;物理机公钥&gt;
+AllowedIPs = 10.88.0.2/32</code></pre></div>
+<div class="code-box"><div class="code-head"><span>INI</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code># ② 浪潮 NF5280M5（本地机房物理机）：/etc/wireguard/wg0.conf
+[Interface]
+Address = 10.88.0.2/24
+PrivateKey = &lt;物理机私钥&gt;
+
+[Peer]
+PublicKey = &lt;云主机公钥&gt;
+Endpoint = 203.0.113.88:51820
+AllowedIPs = 10.88.0.1/32
+PersistentKeepalive = 25</code></pre></div>
+<ul><li><strong>转发分工</strong>：<div class="sub-li">• 云主机侧 Caddy（或 <code>iptables</code>/<code>nftables</code> 四层 DNAT）将 <code>80/443</code>、<code>5100/tcp</code> 经 <code>10.88.0.2</code> 透明转发至浪潮物理机；</div><div class="sub-li">• <strong>音视频带宽说明</strong>：若云主机公网带宽较小（如 3~5Mbps），可将 <code>im</code>/<code>api</code>/<code>admin</code>/<code>minio</code> 和 <code>5100</code> 经云主机转发，或为云主机按需升配按量计费峰值带宽（20~50Mbps）以流畅承载多人视频会议。</div></li></ul>
+<hr class="sec-divider" />
+<h3 id="43-方案-c纯内网隔离-政企-vpn-专网模式">4.3 方案 C（纯内网隔离 / 政企 VPN 专网模式）</h3>
+<p><strong>适用条件</strong>：研发/涉密单位或工厂内网，要求聊天与审批数据<strong>完全物理隔离不开放任何公网入站端口</strong>，出差员工先拨入企业 SSL VPN / WireGuard VPN 再使用恩普内部通信。</p>
+<ol><li><strong>HTTPS 证书签发（不开放公网 80 端口）</strong>：<div class="sub-li">• <strong>推荐（DNS-01 自动续签真实公网证书）</strong>：为 Caddy 编译集成阿里云/腾讯云/Cloudflare DNS 插件，通过域名的 DNS TXT API 自动申请并续签受全球系统信任的 Let&#x27;s Encrypt 泛域名证书（<code>*.im.enpu.com</code>），手机与电脑端无需手动导入根证书。</div><div class="sub-li">• <strong>备选（完全断外网环境）</strong>：使用 <code>mkcert</code> 或企业 AD CS 内网私有 CA 签发内部证书，并在电脑组策略与员工手机端导入企业根证书。</div></li><li><strong>部署命令</strong>：执行 <code>install.sh --domain im.enpu.com --ip 192.168.10.50 --lan-ip 192.168.10.50 --skip-swap</code>，将内网 DNS 与 VPN 客户端 DNS 均指向 <code>192.168.10.50</code>。</li></ol>
+<hr class="sec-divider" />
+<h2 id="五五层纵深安全与防攻击体系">五、五层纵深安全与防攻击体系</h2>
+<p>为确保部署在企业机房的浪潮物理机即使接入公网也能抵御扫描、暴力破解、端口绕过与恶意刷接口，我们在演练中构建了 <strong>五层纵深防御架构</strong>：</p>
+<div class="diagram-card">
+<div class="diagram-title">恩普内部通信（EnpuIM）物理服务器五层纵深安全与防攻击防御体系</div>
+<svg class="diagram-svg" viewBox="0 0 1040 370" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="五层纵深安全与防攻击体系">
+<defs>
+<marker id="secArr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+<path d="M 0 1 L 10 5 L 0 9 z" fill="#64748B"/>
+</marker>
+</defs>
+<rect x="14" y="128" width="152" height="114" rx="12" fill="#0F172A" stroke="#334155" stroke-width="1.5"/>
+<text x="90" y="168" text-anchor="middle" font-size="13.5" font-weight="700" fill="#F8FAFC" font-family="system-ui,sans-serif">公网访问流量</text>
+<text x="90" y="192" text-anchor="middle" font-size="11.5" fill="#94A3B8" font-family="system-ui,sans-serif">正常员工 / 扫描器</text>
+<text x="90" y="212" text-anchor="middle" font-size="11.5" fill="#FCA5A5" font-family="system-ui,sans-serif">爆破撞库 / 恶意探测</text>
+<line x1="166" y1="185" x2="212" y2="185" stroke="#64748B" stroke-width="2" marker-end="url(#secArr)"/>
+<g><rect x="216" y="14" width="808" height="58" rx="11" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.5"/><rect x="230" y="29" width="44" height="28" rx="8" fill="#2563EB"/><text x="252" y="48" text-anchor="middle" font-size="12.5" font-weight="800" fill="#FFFFFF" font-family="system-ui,sans-serif">L1</text><text x="290" y="40" font-size="13.5" font-weight="700" fill="#0F1D2E" font-family="system-ui,sans-serif">L3/L4 防火墙 + DOCKER-USER</text><text x="290" y="60" font-size="11.8" fill="#334155" font-family="system-ui,sans-serif">仅开必要公网端口，内核级拦截 Docker 绕过</text><text x="1008" y="48" text-anchor="end" font-size="11.3" font-weight="600" fill="#2563EB" font-family="system-ui,sans-serif">封死 3306/6379/5001/7880/8090/8095/8096/9000</text></g>
+<g><rect x="216" y="84" width="808" height="58" rx="11" fill="#F0F9FF" stroke="#0284C7" stroke-width="1.5"/><rect x="230" y="99" width="44" height="28" rx="8" fill="#0284C7"/><text x="252" y="118" text-anchor="middle" font-size="12.5" font-weight="800" fill="#FFFFFF" font-family="system-ui,sans-serif">L2</text><text x="290" y="110" font-size="13.5" font-weight="700" fill="#0F1D2E" font-family="system-ui,sans-serif">SSH 运维零裸露隔离</text><text x="290" y="130" font-size="11.8" fill="#334155" font-family="system-ui,sans-serif">禁用口令登录，强制 ED25519 密钥认证</text><text x="1008" y="118" text-anchor="end" font-size="11.3" font-weight="600" fill="#0284C7" font-family="system-ui,sans-serif">仅允许管理内网段 / 跳板机访问，严禁映射 iBMC</text></g>
+<g><rect x="216" y="154" width="808" height="58" rx="11" fill="#F0FDF4" stroke="#059669" stroke-width="1.5"/><rect x="230" y="169" width="44" height="28" rx="8" fill="#059669"/><text x="252" y="188" text-anchor="middle" font-size="12.5" font-weight="800" fill="#FFFFFF" font-family="system-ui,sans-serif">L3</text><text x="290" y="180" font-size="13.5" font-weight="700" fill="#0F1D2E" font-family="system-ui,sans-serif">Caddy 边缘安全网关</text><text x="290" y="200" font-size="11.8" fill="#334155" font-family="system-ui,sans-serif">隐藏 Server / 拦截 .env .git .php 返回 403</text><text x="1008" y="188" text-anchor="end" font-size="11.3" font-weight="600" fill="#059669" font-family="system-ui,sans-serif">100MB 限流 · 主站严禁 X-Frame-Options 保五端 iframe</text></g>
+<g><rect x="216" y="224" width="808" height="58" rx="11" fill="#FFFBEB" stroke="#D97706" stroke-width="1.5"/><rect x="230" y="239" width="44" height="28" rx="8" fill="#D97706"/><text x="252" y="258" text-anchor="middle" font-size="12.5" font-weight="800" fill="#FFFFFF" font-family="system-ui,sans-serif">L4</text><text x="290" y="250" font-size="13.5" font-weight="700" fill="#0F1D2E" font-family="system-ui,sans-serif">应用防爆破 + fail2ban 联动</text><text x="290" y="270" font-size="11.8" fill="#334155" font-family="system-ui,sans-serif">OA 后台 5 次错密锁 15 分钟 (429) / RTC 防刷</text><text x="1008" y="258" text-anchor="end" font-size="11.3" font-weight="600" fill="#D97706" font-family="system-ui,sans-serif">受信代理校验防伪造 XFF · fail2ban 自动拉黑源 IP</text></g>
+<g><rect x="216" y="294" width="808" height="58" rx="11" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.5"/><rect x="230" y="309" width="44" height="28" rx="8" fill="#DC2626"/><text x="252" y="328" text-anchor="middle" font-size="12.5" font-weight="800" fill="#FFFFFF" font-family="system-ui,sans-serif">L5</text><text x="290" y="320" font-size="13.5" font-weight="700" fill="#0F1D2E" font-family="system-ui,sans-serif">DDoS 应急与数据兜底</text><text x="290" y="340" font-size="11.8" fill="#334155" font-family="system-ui,sans-serif">云入口隧道藏源 / 3-2-1 异机同步备份</text><text x="1008" y="328" text-anchor="end" font-size="11.3" font-weight="600" fill="#DC2626" font-family="system-ui,sans-serif">5 分钟 ops-watchdog 巡检 RAID/UPS 直推聊天告警</text></g>
+</svg>
+</div>
+<h3 id="51-第-1-层l3l4-最小端口暴露-docker-docker-user-防绕过">5.1 第 1 层：L3/L4 最小端口暴露 + Docker <code>DOCKER-USER</code> 防绕过</h3>
+<blockquote class="callout"><strong>最隐蔽的 Linux 安全大坑</strong>：很多运维在宿主机开了 UFW (<code>ufw default deny incoming</code>)，却不知道 <strong>Docker 启动容器映射端口时会直接向内核 <code>iptables PREROUTING/FORWARD</code> 链写入 <code>ACCEPT</code> 规则，从而彻底绕过 UFW</strong>！如果某个容器误映射了 <code>0.0.0.0:3306</code> 或 <code>0.0.0.0:9000</code>，公网就会直接扫到数据库！</blockquote>
+<p>我们的双保险策略：</p>
+<ol><li><strong>源头收敛</strong>：<code>docker-compose.yml</code> 中除 WuKongIM 手机长连接 <code>5100/tcp</code> 外，MySQL(<code>3306</code>)、Redis(<code>6379</code>)、MinIO(<code>9000</code>/<code>9001</code>)、WuKongIM API(<code>5001</code>/<code>5200</code>)、TSServer(<code>8090</code>)、Web(<code>18082</code>/<code>18083</code>) 全部强制绑定 <code>127.0.0.1</code>；</li><li><strong>内核防绕过</strong>：<code>optimize-and-harden-debian13.sh --apply-firewall</code>（支持 <code>--ext-if &lt;外网网卡名&gt;</code>，默认自动探测）在宿主机配置 UFW 最小入站规则的同时，落盘 <strong><code>/etc/enpu-im/apply-firewall.sh</code></strong>、<strong><code>/etc/nftables.d/99-enpu-im.nft</code></strong> 与开机自启 <strong><code>enpu-docker-user-firewall.service</code></strong>，通过 <code>DOCKER-USER</code> 链明确丢弃任何从外网物理网卡进入容器网络访问 <code>3306, 6379, 5001, 7880, 8090, 8091, 8095, 9000, 9001</code> 的数据包。</li></ol>
+<h3 id="52-第-2-层ssh-密钥登录与内网段隔离">5.2 第 2 层：SSH 密钥登录与内网段隔离</h3>
+<p>完成物理机装机后，立即执行以下 SSH 加固（务必先验证公钥可登录再关密码，防止把自己锁在外面）：</p>
+<div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code># 1. 在运维电脑生成并上传 SSH 公钥到物理机
+ssh-copy-id -i ~/.ssh/id_ed25519.pub ops@192.168.10.50
+
+# 2. 在物理机配置仅密钥登录并禁止 root 口令直连
+cat &lt;&lt;&#x27;EOF&#x27; | sudo tee /etc/ssh/sshd_config.d/99-enpu-ssh-harden.conf
+PermitRootLogin prohibit-password
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+MaxAuthTries 3
+LoginGraceTime 30
+EOF
+sudo sshd -t &amp;&amp; sudo systemctl reload ssh
+
+# 3. 防火墙层面仅放行内网运维段访问 22 端口（已在 optimize-and-harden-debian13.sh 中通过 --ssh-allow-cidr 自动化）</code></pre></div>
+<h3 id="53-第-3-层caddy-边缘网关防护与五端-iframe-兼容性铁律">5.3 第 3 层：Caddy 边缘网关防护与「五端 iframe 兼容性铁律」</h3>
+<p><code>server/caddy/Caddyfile.template</code> 已内置公共安全片段 <code>(enpu_security)</code> 并注入三大站点：</p>
+<ul><li><strong>隐藏指纹</strong>：<code>header -Server</code>，不向扫描器泄露服务器类型与版本号；</li><li><strong>安全响应头</strong>：<code>X-Content-Type-Options &quot;nosniff&quot;</code>、<code>Referrer-Policy &quot;strict-origin-when-cross-origin&quot;</code>、<code>Permissions-Policy &quot;camera=(self), microphone=(self), display-capture=(self), autoplay=(self)&quot;</code>（显式放行本域摄像头、麦克风与桌面屏幕共享权限）；</li><li><strong>扫描探针即时拦截</strong>：自动匹配 <code>/.env*</code>、<code>/.git*</code>、<code>/.svn*</code>、<code>/wp-admin*</code>、<code>/wp-login*</code>、<code>/phpmyadmin*</code>、<code>/*.php</code>、<code>/*.asp*</code> 直接返回 <code>HTTP 403</code>；</li><li><strong>请求体大小限制</strong>：<code>request_body { max_size 100MB }</code>，既满足日常审批附件与聊天文件上传，又防止超大请求体耗尽内存。</li></ul>
+<blockquote class="callout"><strong>极其关键的兼容性铁律（切勿误加！）</strong>：<br/><strong>严禁在主站站点块（如 <code>im.enpu.com</code>）设置 <code>X-Frame-Options: DENY</code> 或 <code>SAMEORIGIN</code>！</strong><br/>原因：Windows / macOS Electron 桌面端（运行在 <code>file://</code> 或本地源）以及 Android / iOS 原生 App 的 WebView 均通过 <code>&lt;iframe&gt;</code> 嵌套加载 <code>https://im.enpu.com/oa-web/</code>（工作台/审批/通讯录）与 <code>/rtc-web/</code>（多人会议室）。一旦主站下发 <code>X-Frame-Options</code>，桌面端与手机端工作台将立即白屏。仅 <code>api.im.enpu.com</code> 纯接口域名可安全附加 <code>X-Frame-Options &quot;DENY&quot;</code>。</blockquote>
+<h3 id="54-第-4-层应用层防爆破-宿主机-fail2ban-联动封禁">5.4 第 4 层：应用层防爆破 + 宿主机 <code>fail2ban</code> 联动封禁</h3>
+<ol><li><strong>OA 管理后台防暴力破解（<code>enpu-oa</code>）</strong>：<div class="sub-li">• <code>POST /v1/oa/auth/admin-login</code> 内置线程安全滑动窗口限流器：</div><div class="sub-li">• <strong>防 IP 伪造</strong>：仅当直连对端属于受信代理（默认 <code>127.0.0.1</code>、<code>::1</code>，可通过环境变量 <code>OA_TRUSTED_PROXIES</code> 扩展）时，才信任 <code>X-Forwarded-For</code> 第一跳 IP，彻底封堵攻击者伪造请求头绕过封禁；</div><div class="sub-li">• <strong>锁定策略</strong>：同一 IP 在 <code>OA_LOGIN_WINDOW_SECONDS</code>（默认 <code>300</code> 秒）内输错密码达 <code>OA_LOGIN_MAX_ATTEMPTS</code>（默认 <code>5</code> 次），自动锁定 <code>OA_LOGIN_LOCKOUT_SECONDS</code>（默认 <code>900</code> 秒 / 15 分钟），返回 <strong><code>HTTP 429 Too Many Requests</code></strong> 与 <code>Retry-After</code> 响应头；正确登录即自动清空该 IP 失败计数；</div><div class="sub-li">• <strong>结构化安全日志</strong>：输出 <code>[SECURITY][ADMIN_LOGIN_FAIL] ip=&lt;ip&gt; username=&lt;user&gt; locked=&lt;0|1&gt;</code>。</div></li><li><strong>RTC 音视频信令防刷（<code>enpu-rtc</code>）</strong>：<div class="sub-li">• 同一 IP 在 <code>60</code> 秒内无效 Token 鉴权失败达 <code>15</code> 次，本地直接返回 <code>HTTP 429</code> 锁定 <code>300</code> 秒（不再穿透打向 <code>tsdd-server</code>），并打印 <code>[SECURITY][RTC_AUTH_FAIL] ip=&lt;ip&gt;</code>；</div><div class="sub-li">• 单账号最大并发信令 WebSocket 连接数限制为 <code>RTC_MAX_CONNS_PER_UID=12</code>，防恶意连接耗尽内存。</div></li><li><strong>宿主机 <code>fail2ban</code> 自动内核级封禁</strong>：<div class="sub-li">• <code>optimize-and-harden-debian13.sh</code> 自动部署 <code>/etc/fail2ban/filter.d/enpu-oa-auth.conf</code>、<code>/etc/fail2ban/filter.d/enpu-rtc-auth.conf</code> 与 <code>/etc/fail2ban/jail.d/99-enpu-im.local</code>，实时监控 <code>systemd journal</code> 中的 <code>sshd</code>、<code>enpu-oa</code> 与 <code>enpu-rtc</code> 安全告警日志，达到阈值后直接在内核防火墙拉黑攻击者 IP。</div></li></ol>
+<h3 id="55-第-5-层大流量-ddos-应对建议与紧急处置-sop">5.5 第 5 层：大流量 DDoS 应对建议与紧急处置 SOP</h3>
+<p>若企业固定公网 IP 遭遇异常大流量攻击或 CC 刷接口：</p>
+<ol><li><strong>快速定位攻击源（30 秒内）</strong>：<div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code># 查看当前连接数 Top 15 的来源 IP
+ss -ntu | awk &#x27;NR&gt;1 {print $5}&#x27; | cut -d: -f1 | sort | uniq -c | sort -nr | head -n 15
+# 查看 fail2ban 当前已封禁 IP 列表
+sudo fail2ban-client status enpu-oa-auth
+sudo fail2ban-client status sshd</code></pre></div></li><li><strong>紧急止血（2 分钟内）</strong>：<div class="sub-li">• 在出口防火墙临时对异常境外 IP 段或单源 IP 实施黑洞丢弃；</div><div class="sub-li">• 若仅面向本地员工办公，可在出口防火墙临时启用地域访问控制（仅放行中国大陆 IP 段访问 <code>443</code>/<code>5100</code>）。</div></li><li><strong>长期隐藏源站架构升级</strong>：<div class="sub-li">• 若宽带频繁遭受流量型 DDoS，立即启用 <a href="#42-方案-b兜底-运营商封禁-80443-或动态公网-ip">4.2 节 方案 B</a>，将公网入口切换至带高防 IP / 清洗能力的轻量云主机，通过 WireGuard 隧道回源，并向运营商申请更换企业宽带公网 IP 以彻底隔离源站。</div></li></ol>
+<hr class="sec-divider" />
+<h2 id="六最容易忽视的-6-大物理机实战盲区与到货-30-分钟极速割接-sop">六、最容易忽视的 6 大物理机实战盲区与到货 30 分钟极速割接 SOP</h2>
+<p>云主机用户迁移到自购物理机时，最容易栽在硬件与机房基础设施细节上。以下 <strong>6 大实战盲区</strong> 请务必在上线当天逐项打钩落地：</p>
+<h3 id="61-盲区-1800w-单电源断电防护ups-自动优雅关机">6.1 盲区 1：800W 单电源断电防护（UPS 自动优雅关机）</h3>
+<p>浪潮 NF5280M5 若配置单块 <strong>800W 电源</strong>，市电闪断或物业跳闸会导致 MySQL InnoDB 脏页未刷盘、文件系统元数据损坏。</p>
+<ul><li><strong>硬件采购建议</strong>：在机柜内标配一台 <strong>1000VA ~ 2000VA 在线式/后备式 UPS</strong>（如山特 Castle / APC Smart-UPS，带 USB 通信口，成本约 ¥800~¥2,000；条件允许同时增配第二块 800W 冗余电源模块接双路市电）。</li><li><strong>Linux 自动联动关机配置（以 <code>apcupsd</code> 或 <code>nut</code> 为例）</strong>：<div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code># 安装 NUT 或 apcupsd（以 APC USB 为例）
+sudo apt-get install -y apcupsd
+# 在 /etc/apcupsd/apcupsd.conf 设置：UPSCABLE usb、UPSTYPE usb、TIMEOUT 300（市电断开 5 分钟仍未恢复则执行关机）
+# 关机前优先停止 Docker 与业务服务保护 MySQL 事务完整性：
+# 在 /etc/apcupsd/doshutdown 中加入：
+#   cd /opt/tsdd &amp;&amp; docker compose stop -t 25
+#   systemctl stop enpu-oa enpu-rtc enpu-livekit
+#   /sbin/poweroff</code></pre></div></li><li><strong>配合 BIOS <code>Restore AC Power Loss = Power On</code></strong>：断电时 5 分钟优雅落盘关机，来电后 2 分钟全栈自动恢复上线！</li></ul>
+<h3 id="62-盲区-2raid1-静默坏盘无感知5-分钟巡检直推管理员聊天窗口">6.2 盲区 2：RAID1 静默坏盘无感知（5 分钟巡检直推管理员聊天窗口）</h3>
+<p>硬件 RAID1 坏掉第 1 块 4TB SAS 盘时，业务完全正常不会报错；如果没人看机房告警灯，几个月后第 2 块盘也损坏时数据将全军覆没。</p>
+<ul><li><strong>自动化解决方案</strong>：利用仓库新增的 <strong><code>server/scripts/ops-watchdog.sh</code></strong>，通过 <code>cron</code> 每 5 分钟自动巡检：<div class="sub-li">• <code>/</code> 与 <code>/data</code> 磁盘占用率（<code>≥ 85%</code> 立即告警）；</div><div class="sub-li">• EP400 阵列卡 / 硬件 RAID1 状态与硬盘 SMART 健康度（兼容 <code>storcli64</code> / <code>storcli</code> / <code>megacli</code> / <code>mdadm</code> / <code>smartctl</code>）；</div><div class="sub-li">• UPS 电池供电状态（兼容 <code>upsc</code> / <code>apcaccess</code> 捕获 <code>OB</code> / <code>LOWBATT</code>）；</div><div class="sub-li">• 核心 7 个 Docker 容器及 <code>caddy</code> / <code>enpu-oa</code> / <code>enpu-rtc</code> / <code>enpu-livekit</code> / <code>coturn</code> 存活状态；</div><div class="sub-li">• HTTPS 证书剩余有效期（<code>&lt; 14</code> 天预警）。</div></li><li><strong>告警直达</strong>：检测到任何故障立即调用本机 WuKongIM <code>POST http://127.0.0.1:5001/message/send</code>，以系统通知号 <strong><code>u_enpu_approval</code></strong> 直接给管理员的恩普手机/电脑聊天窗口发红字提醒（支持 <code>--cooldown</code> 默认 <code>3600</code> 秒冷却防刷屏、<code>--disk-threshold</code> 默认 <code>85</code>、<code>--cert-warn-days</code> 默认 <code>14</code>，亦支持 <code>--webhook-url</code> 或环境变量 <code>ALERT_WEBHOOK_URL</code> 双通道通知）。</li></ul>
+<div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code># 1. 上线前先手工演练一次 RAID 告警推送，确认管理员恩普客户端秒收消息
+sudo bash /opt/enpu-im/server/scripts/ops-watchdog.sh \
+  --simulate-fault raid \
+  --admin-uids oa_super_admin
+
+# 2. 加入 root crontab 每 5 分钟静默巡检
+sudo crontab -e
+# 追加以下行：
+*/5 * * * * /bin/bash /opt/enpu-im/server/scripts/ops-watchdog.sh --admin-uids oa_super_admin &gt;/var/log/enpu-watchdog.log 2&gt;&amp;1</code></pre></div>
+<h3 id="63-盲区-3防同机柜火灾勒索病毒的-3-2-1-异机备份">6.3 盲区 3：防同机柜火灾/勒索病毒的 3-2-1 异机备份</h3>
+<p>RAID1 只能防<strong>单盘硬件损坏</strong>，防不了<strong>误删表、勒索病毒加密或机柜进水/起火</strong>。必须落实 <strong>3-2-1 备份原则</strong>（3 份数据、2 种介质、1 份异地/离线）：</p>
+<ol><li>在 <code>/opt/tsdd/.env</code> 中配置异机 NAS 目录或远程同步钩子（二选一或同时启用）：<div class="code-box"><div class="code-head"><span>ENV</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code># 方式 A：复制到已通过 SMB/NFS 挂载的异机群晖/威联通 NAS 目录
+BACKUP_NAS_DIR=/mnt/nas-enpu-backups
+
+# 方式 B：通过 rsync/rclone 自动推送到异机备份服务器或对象存储（变量 $BACKUP_ARCHIVE 与 $BACKUP_SHA256 由 backup.sh 注入）
+BACKUP_REMOTE_SYNC_CMD=&#x27;rsync -az --bwlimit=20000 &quot;$BACKUP_ARCHIVE&quot; &quot;$BACKUP_SHA256&quot; backup@192.168.10.200:/volume1/enpu-offsite/&#x27;</code></pre></div></li><li>每日凌晨 3:00 自动执行 <code>server/backup.sh</code>（自动解引用 <code>/data</code> 软链 + 校验空间 ≥2GB + 生成 <code>.sha256</code> 校验文件 + 触发异机同步）。</li><li><strong>季度恢复演练节奏</strong>：每季度最后一个周五，找一台测试机抽取最近一份 <code>.tar.gz</code> 校验 <code>sha256sum -c</code> 并跑一遍完整导入验收，确保备份真正可用。</li></ol>
+<h3 id="64-盲区-4国内机房断网慢速兜底livekit-离线包与镜像加速">6.4 盲区 4：国内机房断网/慢速兜底（LiveKit 离线包与镜像加速）</h3>
+<p>本地机房访问 GitHub Releases 或 Docker Hub 偶尔会出现下载缓慢甚至超时，建议在到货前提前做好 2 项离线准备：</p>
+<ol><li><strong>LiveKit 二进制离线预置</strong>：提前在能顺畅访问网络的机器下载 <code>livekit-server</code> Linux amd64 二进制，放入仓库 <code>server/dist/livekit-server</code>（或服务器 <code>/opt/tsdd/dist/livekit-server</code>），部署时 <code>install.sh</code> 会自动零下载秒级复用；亦可显式传参：<div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code># 方式 A：指定本地预下载的 livekit-server 二进制或 .tar.gz 压缩包
+sudo bash server/install.sh --domain im.enpu.com --ip 203.0.113.88 --lan-ip 192.168.10.50 \
+--livekit-bin /opt/enpu-im/server/dist/livekit-server
+
+# 方式 B：通过国内 GitHub 加速前缀下载
+sudo bash server/install.sh --domain im.enpu.com --ip 203.0.113.88 --lan-ip 192.168.10.50 \
+--github-proxy https://ghfast.top/</code></pre></div></li><li><strong>Docker 国内镜像加速</strong>：若拉取 <code>mysql:8.0</code> / <code>redis:7.2</code> / <code>minio</code> 缓慢，在 <code>/etc/docker/daemon.json</code> 配置企业镜像加速源并 <code>systemctl reload docker</code>（或提前用 <code>docker save</code> / <code>docker load</code> 离线导入）。</li></ol>
+<h3 id="65-盲区-5避开办公时间自动重启-机房物理散热">6.5 盲区 5：避开办公时间自动重启 &amp; 机房物理散热</h3>
+<ol><li><strong>禁止系统在白天办公时间偷偷自动重启</strong>：<div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code># 确保 unattended-upgrades 绝不自动重启宿主机（若已安装）
+if [ -f /etc/apt/apt.conf.d/50unattended-upgrades ]; then
+echo &#x27;Unattended-Upgrade::Automatic-Reboot &quot;false&quot;;&#x27; | sudo tee /etc/apt/apt.conf.d/99-enpu-no-autoreboot
+fi</code></pre></div><div class="sub-li">• 规定每月一次固定凌晨维护窗口（如每月首个周日 <code>02:00 ~ 04:00</code>）人工执行内核安全更新与重启。</div></li><li><strong>机房物理环境与噪音</strong>：<div class="sub-li">• 浪潮 NF5280M5 为 2U 高风压机架服务器，开机与高负载风扇噪音约 <code>55~65 dB</code>，<strong>切勿直接摆放在开放办公区</strong>，需放置于独立弱电间或 42U 标准机柜，保持前后风道通畅、室温 <code>18~25℃</code>、相对湿度 <code>40%~60%</code>。</div></li></ol>
+<hr class="sec-divider" />
+<h3 id="66-到货当日-30-分钟极速平滑割接上线-sop照单打钩">6.6 到货当日 30 分钟极速平滑割接上线 SOP（照单打钩）</h3>
+<div class="table-wrap"><table><thead><tr><th>阶段</th><th>时间点</th><th>核心操作步骤与命令</th><th>验收标准 / 回滚点</th></tr></thead><tbody><tr><td><strong>Step 0 · 降 TTL</strong></td><td><strong>割接前 24 小时</strong></td><td>登录域名 DNS 控制台，将 <code>im</code> / <code>api.im</code> / <code>admin.im</code> / <code>minio.im</code> 4 条 A 记录的 <strong>TTL 降至 <code>60 秒</code></strong></td><td>确认新 TTL 已生效（<code>dig im.enpu.com</code>），保障次日切服秒级切换与 3 分钟回滚</td></tr><tr><td><strong>Step 1 · 装机与软链</strong></td><td><strong>T + 0~10 min</strong></td><td>按 <a href="#二浪潮-nf5280m5-硬件初始化与-debian-13-trixie-装机分区规范">第 2 章</a> 完成 BIOS/RAID1/Debian 13 装机、挂载 <code>/data</code> 与建立 <code>/opt/tsdd/miniodata</code> <code>/opt/tsdd-backups</code> 软链；克隆 <code>/opt/enpu-im</code></td><td><code>df -h / /data</code> 正常，<code>preflight-check.sh</code> 关键项全 <code>[PASS]</code></td></tr><tr><td><strong>Step 2 · 调优与加固</strong></td><td><strong>T + 10~13 min</strong></td><td>执行 <code>sudo bash server/scripts/optimize-and-harden-debian13.sh --apply-firewall --ssh-port 22 --ssh-allow-cidr 192.168.10.0/24</code></td><td><code>sysctl net.core.rmem_max</code> 为 <code>26214400</code>，<code>bbr</code>、<code>fail2ban</code> 与 <code>DOCKER-USER</code> 已生效</td></tr><tr><td><strong>Step 3 · 新机基线安装</strong></td><td><strong>T + 13~18 min</strong></td><td>配好出口防火墙端口映射（<a href="#41-方案-a首选-企业固定公网-ip-出口防火墙端口映射-dmz">4.1 节</a>），执行：<br/><code>sudo bash server/install.sh --domain im.enpu.com --ip 203.0.113.88 --lan-ip 192.168.10.50 --email ops@enpu.com --skip-swap</code></td><td>7 个 Docker 容器与 5 个 <code>systemd</code> 服务全部 <code>running</code>；32GB 档位参数 <code>OA_WORKERS=3</code>、<code>MYSQL_INNODB_POOL=4096M</code> 自动生效</td></tr><tr><td><strong>Step 4 · 旧服停写热备</strong></td><td><strong>T + 18~22 min</strong></td><td>在工作群发 10 分钟停服维护通知 → 登录<strong>旧服务器</strong>停写并执行全量热备：<br/><code>sudo systemctl stop caddy enpu-oa enpu-rtc &amp;&amp; sudo bash /opt/enpu-im/server/backup.sh</code><br/>用 <code>scp</code> 将最新 <code>enpu-im-backup-*.tar.gz</code> 与 <code>.sha256</code> 传至新机 <code>/tmp/</code></td><td>新机执行 <code>sha256sum -c /tmp/enpu-im-backup-*.sha256</code> 校验 <code>OK</code></td></tr><tr><td><strong>Step 5 · 新机灌库与刷新</strong></td><td><strong>T + 22~27 min</strong></td><td>新机停服务解包还原（详见 <a href="./05-IT运维部署迁移与排障手册.html#41-整机平滑迁移步骤旧-2c2g-服务器--新高配服务器">《05 手册》4.1 节</a>），导入 MySQL 全库 SQL 后<strong>再次运行一遍 <code>install.sh</code></strong> 刷新双 IP / 域名 / 内存配额，并同步拷贝 <code>/var/www/tsdd-download/</code> 安装包重新运行 <code>render-download-page.py</code></td><td>历史聊天记录、组织架构、12 套审批台账、图片附件与下载页 100% 无损就位</td></tr><tr><td><strong>Step 6 · 切 DNS 验收与挂监控</strong></td><td><strong>T + 27~30 min</strong></td><td>① 切换公网 DNS 4 条 A 记录至 <code>203.0.113.88</code>（并配置内网 Split-DNS 至 <code>192.168.10.50</code>）；<br/>② 执行 <code>sudo bash /opt/enpu-im/server/healthcheck.sh</code> 全面验收；<br/>③ 实测：手机 5G + 办公 Wi-Fi 文字聊天、发图、OA 审批、<strong>多人视频会议 + 屏幕共享</strong>；<br/>④ 挂上每日 <code>backup.sh</code> 与每 5 分钟 <code>ops-watchdog.sh</code> crontab</td><td><strong>3 分钟回滚预案</strong>：保留旧服务器原样关停 <strong>72 小时</strong> 不销毁；若新机割接出现任何网络异常，只需把公网 DNS 改回旧 IP 并拉起旧服 <code>caddy</code>/<code>enpu-oa</code>/<code>enpu-rtc</code>，3 分钟内全员恢复如初</td></tr></tbody></table></div>
+        </div>
+
+        <footer class="doc-footer">
+          <span>恩普内部通信（EnpuIM）官方配套手册</span>
+          <span>提示：点击任意截图可全屏放大 · 点击右上角可一键打印或另存为 PDF</span>
+        </footer>
+      </article>
+    </main>
+  </div>
+
+  <div class="lightbox" id="lightbox" onclick="closeLightbox()">
+    <button type="button" class="lightbox-close" aria-label="关闭预览" onclick="closeLightbox()">×</button>
+    <div class="lightbox-inner" onclick="event.stopPropagation()">
+      <img id="lightboxImg" src="" alt="" />
+      <div class="lightbox-cap" id="lightboxCap"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast">已复制到剪贴板</div>
+
+  <script>
+    function showToast(msg) {
+      var t = document.getElementById("toast");
+      t.textContent = msg;
+      t.classList.add("show");
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(function () { t.classList.remove("show"); }, 1800);
+    }
+
+    function copyCode(btn) {
+      var codeEl = btn.closest(".code-box").querySelector("pre code");
+      var text = codeEl ? codeEl.innerText : "";
+      if (!text) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { showToast("命令已复制到剪贴板"); });
+      } else {
+        var ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+        showToast("命令已复制到剪贴板");
+      }
+    }
+
+    function openLightbox(img) {
+      document.getElementById("lightboxImg").src = img.src;
+      document.getElementById("lightboxCap").textContent = img.alt || "";
+      document.getElementById("lightbox").classList.add("open");
+    }
+
+    function closeLightbox() {
+      document.getElementById("lightbox").classList.remove("open");
+    }
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") closeLightbox();
+    });
+
+    function toggleSidebar() {
+      document.getElementById("sidebar").classList.toggle("open");
+    }
+
+    function filterToc(kw) {
+      var q = (kw || "").trim().toLowerCase();
+      document.querySelectorAll("#tocList .toc-item").forEach(function (a) {
+        var hit = !q || a.textContent.toLowerCase().indexOf(q) !== -1;
+        a.classList.toggle("hidden", !hit);
+      });
+    }
+
+    // 点击目录后在移动端自动收起抽屉
+    document.querySelectorAll("#tocList .toc-item").forEach(function (a) {
+      a.addEventListener("click", function () {
+        document.getElementById("sidebar").classList.remove("open");
+      });
+    });
+
+    // 滚动自动高亮当前章节（ScrollSpy）
+    (function () {
+      var headings = Array.from(document.querySelectorAll(".doc-body h2[id], .doc-body h3[id]"));
+      var links = Array.from(document.querySelectorAll("#tocList .toc-item"));
+      if (!headings.length || !links.length) return;
+      function updateActive() {
+        var pos = window.scrollY + 110;
+        var current = headings[0].id;
+        for (var i = 0; i < headings.length; i++) {
+          if (headings[i].offsetTop <= pos) current = headings[i].id;
+        }
+        links.forEach(function (l) {
+          l.classList.toggle("active", l.getAttribute("href") === "#" + current);
+        });
+      }
+      window.addEventListener("scroll", updateActive, { passive: true });
+      updateActive();
+    })();
+  </script>
+</body>
+</html>

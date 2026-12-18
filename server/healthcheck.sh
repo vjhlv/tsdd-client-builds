@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # 恩普内部通信 服务端全链路一键健康巡检脚本
+# 支持企业机房 NAT 双 IP 环境：优先 --resolve 127.0.0.1 精确校验本机 Caddy+TLS，
+# 再附加检测公网域名回流，区分服务宕机与路由器未开 Hairpin NAT / Split-DNS
 # ==============================================================================
 set -euo pipefail
 
@@ -8,8 +10,47 @@ INSTALL_DIR="${1:-/opt/tsdd}"
 ENV_FILE="${INSTALL_DIR}/.env"
 
 ok()   { printf "\033[1;32m[ OK ]\033[0m %s\n" "$*"; }
+warn() { printf "\033[1;33m[WARN]\033[0m %s\n" "$*"; WARN_COUNT=$((WARN_COUNT + 1)); }
 fail() { printf "\033[1;31m[FAIL]\033[0m %s\n" "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 FAIL_COUNT=0
+WARN_COUNT=0
+HAIRPIN_WARNED=0
+
+extract_host() {
+  local url="$1"
+  local rest="${url#*://}"
+  local hostport="${rest%%/*}"
+  printf "%s" "${hostport%%:*}"
+}
+
+check_https_endpoint() {
+  local url="$1"
+  local domain local_code direct_code
+  domain="$(extract_host "${url}")"
+
+  if [[ "${url}" == https://* && -n "${domain}" ]]; then
+    local_code="$(curl -fsS -o /dev/null -w '%{http_code}' --max-time 8 --resolve "${domain}:443:127.0.0.1" "${url}" 2>/dev/null || echo 000)"
+    if [[ "${local_code}" == "200" ]]; then
+      direct_code="$(curl -fsS -o /dev/null -w '%{http_code}' --max-time 5 "${url}" 2>/dev/null || echo 000)"
+      if [[ "${direct_code}" == "200" ]]; then
+        ok "HTTPS ${local_code} (本机 Caddy+TLS 与公网回流均正常) -> ${url}"
+      else
+        ok "HTTPS ${local_code} (本机 --resolve 127.0.0.1 Caddy+TLS 正常) -> ${url}"
+        warn "公网域名回流探测返回 HTTP ${direct_code} -> ${url}；服务本身运行正常，请在企业路由器开启 Hairpin NAT（内网回流）或配置内网 Split-DNS 指向本机内网 IP"
+        HAIRPIN_WARNED=1
+      fi
+    else
+      fail "HTTPS ${local_code} (本机 --resolve ${domain}:443:127.0.0.1 链路异常) -> ${url}"
+    fi
+  else
+    local_code="$(curl -fsS -o /dev/null -w '%{http_code}' --max-time 8 "${url}" 2>/dev/null || echo 000)"
+    if [[ "${local_code}" == "200" ]]; then
+      ok "HTTP ${local_code} -> ${url}"
+    else
+      fail "HTTP ${local_code} -> ${url}"
+    fi
+  fi
+}
 
 echo "=== 1. 系统服务与资源概览 ==="
 if systemctl is-active --quiet caddy; then ok "caddy 服务运行中"; else fail "caddy 服务未运行"; fi
@@ -19,6 +60,9 @@ if systemctl is-active --quiet enpu-livekit; then ok "enpu-livekit 多人音视�
 if systemctl is-active --quiet enpu-oa; then ok "enpu-oa 组织权限与审批工作流服务运行中"; else fail "enpu-oa 服务未运行"; fi
 free -h | awk 'NR<=3{print "  " $0}'
 df -h / | awk 'NR==2{print "  根分区磁盘: 已用 " $3 " / 共 " $2 " (" $5 ")"}'
+if [[ -d /data ]]; then
+  df -h /data | awk 'NR==2{print "  数据盘 /data: 已用 " $3 " / 共 " $2 " (" $5 ")"}'
+fi
 
 echo ""
 echo "=== 2. Docker 容器运行状态 ==="
@@ -93,7 +137,7 @@ else
 fi
 
 echo ""
-echo "=== 4. 公网 HTTPS 与 WSS 外部连通性检查 ==="
+echo "=== 4. HTTPS 网关与 WSS 连通性检查（先本机 --resolve 验链路，再探公网回流）==="
 if [[ -f "${ENV_FILE}" ]]; then
   set -a
   # shellcheck disable=SC1090
@@ -110,24 +154,37 @@ if [[ -f "${ENV_FILE}" ]]; then
     "${TS_EXTERNAL_BASEURL}/livekit" \
     "${TS_EXTERNAL_BASEURL}/v1/oa/health" \
     "${TS_MINIO_DOWNLOADURL}/minio/health/live"; do
-    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 "${url}" || echo 000)"
-    if [[ "${code}" == "200" ]]; then
-      ok "HTTPS ${code} -> ${url}"
-    else
-      fail "HTTPS ${code} -> ${url}"
-    fi
+    check_https_endpoint "${url}"
   done
 
   WSS_HTTP="${TS_EXTERNAL_WEBLOGINURL}/ws"
-  ws_code="$(curl --http1.1 -s -o /dev/null -w '%{http_code}' --max-time 4 \
+  WS_DOMAIN="$(extract_host "${WSS_HTTP}")"
+  ws_local_code="$(curl --http1.1 -s -o /dev/null -w '%{http_code}' --max-time 4 \
+    --resolve "${WS_DOMAIN}:443:127.0.0.1" \
     -H "Connection: Upgrade" -H "Upgrade: websocket" \
     -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" -H "Sec-WebSocket-Version: 13" \
     "${WSS_HTTP}" || true)"
-  ws_code="${ws_code:-000}"
-  if [[ "${ws_code}" == "101" ]]; then
-    ok "WSS 握手成功 (HTTP 101 Switching Protocols) -> ${WSS_HTTP}"
+  ws_local_code="${ws_local_code:-000}"
+  if [[ "${ws_local_code}" == "101" ]]; then
+    ws_direct_code="$(curl --http1.1 -s -o /dev/null -w '%{http_code}' --max-time 4 \
+      -H "Connection: Upgrade" -H "Upgrade: websocket" \
+      -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" -H "Sec-WebSocket-Version: 13" \
+      "${WSS_HTTP}" || true)"
+    ws_direct_code="${ws_direct_code:-000}"
+    if [[ "${ws_direct_code}" == "101" ]]; then
+      ok "WSS 握手成功 (HTTP 101，本机与公网回流均正常) -> ${WSS_HTTP}"
+    else
+      ok "WSS 握手成功 (HTTP 101，本机 --resolve 127.0.0.1 正常) -> ${WSS_HTTP}"
+      warn "WSS 公网域名回流握手返回 HTTP ${ws_direct_code} -> ${WSS_HTTP}；请开启路由器 Hairpin NAT（内网回流）或配置内网 Split-DNS"
+      HAIRPIN_WARNED=1
+    fi
   else
-    fail "WSS 握手异常 (HTTP ${ws_code}) -> ${WSS_HTTP}"
+    fail "WSS 本机握手异常 (HTTP ${ws_local_code}) -> ${WSS_HTTP}"
+  fi
+
+  if [[ "${HAIRPIN_WARNED}" -eq 1 ]]; then
+    echo ""
+    warn "汇总提示：本机 Caddy 证书与反代全链路健康，但机房内网直连公网域名未回流。请在边界路由器开启 Hairpin NAT，或在企业内网 DNS 添加 Split-DNS 记录将域名解析至 ${LAN_IP:-本机内网IP}。"
   fi
 else
   fail "未找到 ${ENV_FILE}，跳过公网域名检测"
@@ -135,9 +192,13 @@ fi
 
 echo ""
 if [[ "${FAIL_COUNT}" -eq 0 ]]; then
-  ok "全链路巡检全部通过！"
+  if [[ "${WARN_COUNT}" -gt 0 ]]; then
+    ok "核心服务全链路巡检通过（存在 ${WARN_COUNT} 条非致命 WARN 提示，请按建议优化网络回流）"
+  else
+    ok "全链路巡检全部通过！"
+  fi
   exit 0
 else
-  echo "巡检发现 ${FAIL_COUNT} 项异常，请结合 docker logs排查。"
+  echo "巡检发现 ${FAIL_COUNT} 项异常（另有 ${WARN_COUNT} 条 WARN），请结合 docker logs 与 journalctl 排查。"
   exit 1
 fi

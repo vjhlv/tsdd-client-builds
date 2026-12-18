@@ -1,3 +1,6 @@
+# 恩普内部通信（enpu-oa）后端 Python 依赖清单
+# 兼容 Python 3.11 ~ 3.13（含 Debian 13 Trixie 默认 Python 3.13 cp313 预编译 wheel）
+# 保持 >= 宽松版本区间，避免在 Debian 13 / 本地 .venv 下触发源码编译回退
 fastapi>=0.110.0
 uvicorn[standard]>=0.29.0
 sqlalchemy>=2.0.28
@@ -6,4 +9,5 @@ cryptography>=42.0.0
 httpx>=0.27.0
 pydantic>=2.6.0
 python-multipart>=0.0.9
+segno>=1.6.0
 pytest>=8.0.0

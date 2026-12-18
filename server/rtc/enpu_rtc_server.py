@@ -11,8 +11,10 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
+import math
 import mimetypes
 import os
 import time
@@ -61,6 +63,141 @@ SYSTEM_BOT_UIDS = {"u_enpu_approval", "fileHelper", "filehelper", "system", "u_1
 AUTH_CACHE: Dict[Tuple[str, str], Tuple[float, str]] = {}
 AUTH_CACHE_TTL = 60.0
 AUTH_CACHE_MAX_SIZE = 2048
+
+# 鉴权失败按 IP 轻量限流与单 UID 最大并发 WS 连接数配置
+RTC_AUTH_FAIL_WINDOW_SECONDS = int(os.environ.get("RTC_AUTH_FAIL_WINDOW_SECONDS", "60"))
+RTC_AUTH_FAIL_MAX_ATTEMPTS = int(os.environ.get("RTC_AUTH_FAIL_MAX_ATTEMPTS", "15"))
+RTC_AUTH_FAIL_LOCKOUT_SECONDS = int(os.environ.get("RTC_AUTH_FAIL_LOCKOUT_SECONDS", "300"))
+RTC_MAX_CONNS_PER_UID = int(os.environ.get("RTC_MAX_CONNS_PER_UID", "12"))
+RTC_AUTH_LIMITER_MAX_ENTRIES = 4096
+_RTC_DEFAULT_TRUSTED_PROXIES = ("127.0.0.1", "::1")
+
+# IP 鉴权失败记录: ip -> {"attempts": List[float], "locked_until": float, "last_seen": float}
+AUTH_FAIL_RECORDS: Dict[str, dict] = {}
+
+
+def _rtc_int_env(name: str, default: int, minimum: int = 1) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return max(minimum, default)
+    try:
+        return max(minimum, int(raw))
+    except ValueError:
+        return max(minimum, default)
+
+
+def _is_trusted_rtc_proxy(peer_host: str) -> bool:
+    host = (peer_host or "").strip()
+    if not host:
+        return False
+    trusted_items = list(_RTC_DEFAULT_TRUSTED_PROXIES)
+    extra = os.environ.get("RTC_TRUSTED_PROXIES", "").strip()
+    if extra:
+        trusted_items.extend(part.strip() for part in extra.split(",") if part.strip())
+
+    peer_ip = None
+    try:
+        peer_ip = ipaddress.ip_address(host)
+    except ValueError:
+        peer_ip = None
+
+    for item in trusted_items:
+        if host.lower() == item.lower():
+            return True
+        if peer_ip is not None and "/" in item:
+            try:
+                if peer_ip in ipaddress.ip_network(item, strict=False):
+                    return True
+            except ValueError:
+                continue
+        elif peer_ip is not None:
+            try:
+                if peer_ip == ipaddress.ip_address(item):
+                    return True
+            except ValueError:
+                continue
+    return False
+
+
+def extract_client_ip(request: web.Request) -> str:
+    """提取真实客户端 IP：仅当对端属于受信代理时采信 X-Forwarded-For / X-Real-IP"""
+    peer = (request.remote or "").strip()
+    if not peer:
+        return "unknown"
+    if _is_trusted_rtc_proxy(peer):
+        xff = request.headers.get("X-Forwarded-For", "").strip()
+        if xff:
+            first_hop = xff.split(",")[0].strip()
+            if first_hop:
+                return first_hop
+        x_real = request.headers.get("X-Real-IP", "").strip()
+        if x_real:
+            return x_real
+    return peer
+
+
+def reset_rtc_auth_limiter() -> None:
+    """清空 RTC 鉴权失败限流器状态（供单元测试使用）"""
+    AUTH_FAIL_RECORDS.clear()
+
+
+def _prune_rtc_auth_records(now: float, window: int) -> None:
+    cutoff = now - window
+    expired = []
+    for ip, rec in list(AUTH_FAIL_RECORDS.items()):
+        rec["attempts"] = [ts for ts in rec["attempts"] if ts >= cutoff]
+        if rec["locked_until"] <= now and not rec["attempts"]:
+            expired.append(ip)
+    for ip in expired:
+        AUTH_FAIL_RECORDS.pop(ip, None)
+
+    if len(AUTH_FAIL_RECORDS) >= RTC_AUTH_LIMITER_MAX_ENTRIES:
+        overflow = len(AUTH_FAIL_RECORDS) - RTC_AUTH_LIMITER_MAX_ENTRIES + max(1, RTC_AUTH_LIMITER_MAX_ENTRIES // 8)
+        oldest = sorted(AUTH_FAIL_RECORDS.items(), key=lambda kv: kv[1]["last_seen"])
+        for ip, _ in oldest[:overflow]:
+            AUTH_FAIL_RECORDS.pop(ip, None)
+
+
+def check_rtc_auth_locked(client_ip: str, now: Optional[float] = None) -> int:
+    ts = time.monotonic() if now is None else now
+    rec = AUTH_FAIL_RECORDS.get(client_ip)
+    if not rec:
+        return 0
+    if rec["locked_until"] > ts:
+        return max(1, int(math.ceil(rec["locked_until"] - ts)))
+    window = _rtc_int_env("RTC_AUTH_FAIL_WINDOW_SECONDS", RTC_AUTH_FAIL_WINDOW_SECONDS)
+    rec["attempts"] = [t for t in rec["attempts"] if t >= ts - window]
+    if not rec["attempts"]:
+        AUTH_FAIL_RECORDS.pop(client_ip, None)
+    return 0
+
+
+def record_rtc_auth_failure(client_ip: str, now: Optional[float] = None) -> Tuple[bool, int]:
+    ts = time.monotonic() if now is None else now
+    window = _rtc_int_env("RTC_AUTH_FAIL_WINDOW_SECONDS", RTC_AUTH_FAIL_WINDOW_SECONDS)
+    max_attempts = _rtc_int_env("RTC_AUTH_FAIL_MAX_ATTEMPTS", RTC_AUTH_FAIL_MAX_ATTEMPTS)
+    lockout = _rtc_int_env("RTC_AUTH_FAIL_LOCKOUT_SECONDS", RTC_AUTH_FAIL_LOCKOUT_SECONDS)
+
+    if client_ip not in AUTH_FAIL_RECORDS and len(AUTH_FAIL_RECORDS) >= RTC_AUTH_LIMITER_MAX_ENTRIES:
+        _prune_rtc_auth_records(ts, window)
+
+    rec = AUTH_FAIL_RECORDS.get(client_ip)
+    if rec is None:
+        rec = {"attempts": [], "locked_until": 0.0, "last_seen": ts}
+        AUTH_FAIL_RECORDS[client_ip] = rec
+
+    attempts = [t for t in rec["attempts"] if t >= ts - window]
+    attempts.append(ts)
+    rec["attempts"] = attempts
+    rec["last_seen"] = ts
+    if len(attempts) >= max_attempts:
+        rec["locked_until"] = ts + lockout
+        return True, lockout
+    return False, 0
+
+
+def clear_rtc_auth_failure(client_ip: str) -> None:
+    AUTH_FAIL_RECORDS.pop(client_ip, None)
 
 
 def _set_auth_cache(cache_key: Tuple[str, str], expires_at: float, user_name: str, now: float) -> None:
@@ -252,6 +389,50 @@ async def verify_token(session: aiohttp.ClientSession, token: str, uid: str = ""
     except Exception as exc:
         logger.warning("verify_token error for uid=%s: %s", uid, exc)
         return False, ""
+
+
+async def authenticate_request(
+    request: web.Request,
+    token: str,
+    uid: str = "",
+    headers: Optional[Dict[str, str]] = None,
+) -> Tuple[bool, str, Optional[web.Response]]:
+    """统一鉴权入口：内置按客户端 IP 失败限流，防止无效 Token 遍历放大压垮 TSDD_INTERNAL_API"""
+    resp_headers = dict(headers) if headers else cors_headers(request)
+    client_ip = extract_client_ip(request)
+    retry_after = check_rtc_auth_locked(client_ip)
+    if retry_after > 0:
+        logger.warning("[SECURITY][RTC_AUTH_FAIL] ip=%s locked=1", client_ip)
+        resp_headers["Retry-After"] = str(retry_after)
+        return (
+            False,
+            "",
+            web.json_response(
+                {"msg": "鉴权失败次数过多，请稍后再试", "code": "rate_limited"},
+                status=429,
+                headers=resp_headers,
+            ),
+        )
+
+    ok, verified_name = await verify_token(request.app["http_session"], token, uid=uid)
+    if not ok:
+        locked, lockout_sec = record_rtc_auth_failure(client_ip)
+        logger.warning("[SECURITY][RTC_AUTH_FAIL] ip=%s locked=%d", client_ip, 1 if locked else 0)
+        if locked:
+            resp_headers["Retry-After"] = str(lockout_sec)
+            return (
+                False,
+                "",
+                web.json_response(
+                    {"msg": "鉴权失败次数过多，请稍后再试", "code": "rate_limited"},
+                    status=429,
+                    headers=resp_headers,
+                ),
+            )
+        return False, "", web.json_response({"msg": "unauthorized"}, status=401, headers=resp_headers)
+
+    clear_rtc_auth_failure(client_ip)
+    return True, verified_name, None
 
 
 async def send_ws_json(ws: web.WebSocketResponse, payload: dict) -> bool:
@@ -720,9 +901,9 @@ async def handle_options(request: web.Request) -> web.Response:
 async def handle_iceservers(request: web.Request) -> web.Response:
     headers = cors_headers(request)
     uid, token = extract_auth_from_request(request)
-    ok, _ = await verify_token(request.app["http_session"], token, uid=uid)
-    if not ok:
-        return web.json_response({"msg": "unauthorized"}, status=401, headers=headers)
+    ok, _, err_resp = await authenticate_request(request, token, uid=uid, headers=headers)
+    if not ok and err_resp is not None:
+        return err_resp
     return web.json_response(make_turn_credentials(uid), headers=headers)
 
 
@@ -730,9 +911,9 @@ async def handle_group_members(request: web.Request) -> web.Response:
     headers = cors_headers(request)
     group_no = request.match_info.get("group_no", "").strip()
     uid, token = extract_auth_from_request(request)
-    ok, _ = await verify_token(request.app["http_session"], token, uid=uid)
-    if not ok:
-        return web.json_response({"msg": "unauthorized"}, status=401, headers=headers)
+    ok, _, err_resp = await authenticate_request(request, token, uid=uid, headers=headers)
+    if not ok and err_resp is not None:
+        return err_resp
     if not group_no:
         return web.json_response({"msg": "missing group_no"}, status=400, headers=headers)
 
@@ -753,9 +934,9 @@ async def handle_group_members(request: web.Request) -> web.Response:
 async def handle_rooms_active(request: web.Request) -> web.Response:
     headers = cors_headers(request)
     uid, token = extract_auth_from_request(request)
-    ok, _ = await verify_token(request.app["http_session"], token, uid=uid)
-    if not ok:
-        return web.json_response({"msg": "unauthorized"}, status=401, headers=headers)
+    ok, _, err_resp = await authenticate_request(request, token, uid=uid, headers=headers)
+    if not ok and err_resp is not None:
+        return err_resp
 
     cleanup_stale_rooms()
     channel_id = request.query.get("channel_id", "").strip()
@@ -793,9 +974,9 @@ async def handle_room_create(request: web.Request) -> web.Response:
     uid, token = extract_auth_from_request(request, body)
     if not uid:
         return web.json_response({"msg": "missing uid"}, status=400, headers=headers)
-    ok, verified_name = await verify_token(request.app["http_session"], token, uid=uid)
-    if not ok:
-        return web.json_response({"msg": "unauthorized"}, status=401, headers=headers)
+    ok, verified_name, err_resp = await authenticate_request(request, token, uid=uid, headers=headers)
+    if not ok and err_resp is not None:
+        return err_resp
 
     channel_id = str(body.get("channelId") or body.get("channel_id") or "").strip()
     if not channel_id:
@@ -920,9 +1101,9 @@ async def handle_room_join(request: web.Request) -> web.Response:
     uid, token = extract_auth_from_request(request, body)
     if not uid:
         return web.json_response({"msg": "missing uid"}, status=400, headers=headers)
-    ok, verified_name = await verify_token(request.app["http_session"], token, uid=uid)
-    if not ok:
-        return web.json_response({"msg": "unauthorized"}, status=401, headers=headers)
+    ok, verified_name, err_resp = await authenticate_request(request, token, uid=uid, headers=headers)
+    if not ok and err_resp is not None:
+        return err_resp
 
     cleanup_stale_rooms()
     room = ROOMS.get(room_id)
@@ -1004,9 +1185,9 @@ async def handle_room_invite(request: web.Request) -> web.Response:
         body = {}
 
     uid, token = extract_auth_from_request(request, body)
-    ok, verified_name = await verify_token(request.app["http_session"], token, uid=uid)
-    if not ok:
-        return web.json_response({"msg": "unauthorized"}, status=401, headers=headers)
+    ok, verified_name, err_resp = await authenticate_request(request, token, uid=uid, headers=headers)
+    if not ok and err_resp is not None:
+        return err_resp
 
     room = ROOMS.get(room_id)
     if not room:
@@ -1042,9 +1223,9 @@ async def handle_room_reject(request: web.Request) -> web.Response:
         body = {}
 
     uid, token = extract_auth_from_request(request, body)
-    ok, verified_name = await verify_token(request.app["http_session"], token, uid=uid)
-    if not ok:
-        return web.json_response({"msg": "unauthorized"}, status=401, headers=headers)
+    ok, verified_name, err_resp = await authenticate_request(request, token, uid=uid, headers=headers)
+    if not ok and err_resp is not None:
+        return err_resp
 
     conn_id = str(body.get("connId") or "").strip() or None
     reason = str(body.get("reason") or "rejected").strip()
@@ -1089,9 +1270,9 @@ async def handle_room_mute(request: web.Request) -> web.Response:
         body = {}
 
     uid, token = extract_auth_from_request(request, body)
-    ok, verified_name = await verify_token(request.app["http_session"], token, uid=uid)
-    if not ok:
-        return web.json_response({"msg": "unauthorized"}, status=401, headers=headers)
+    ok, verified_name, err_resp = await authenticate_request(request, token, uid=uid, headers=headers)
+    if not ok and err_resp is not None:
+        return err_resp
 
     room = ROOMS.get(room_id)
     if not room:
@@ -1137,9 +1318,9 @@ async def handle_room_leave(request: web.Request) -> web.Response:
         body = {}
 
     uid, token = extract_auth_from_request(request, body)
-    ok, _ = await verify_token(request.app["http_session"], token, uid=uid)
-    if not ok:
-        return web.json_response({"msg": "unauthorized"}, status=401, headers=headers)
+    ok, _, err_resp = await authenticate_request(request, token, uid=uid, headers=headers)
+    if not ok and err_resp is not None:
+        return err_resp
 
     room = ROOMS.get(room_id)
     if not room:
@@ -1441,16 +1622,42 @@ async def _schedule_room_participant_cleanup(app: web.Application, room_id: str,
 
 
 async def handle_ws(request: web.Request) -> web.StreamResponse:
+    headers = cors_headers(request)
     uid = request.query.get("uid", "").strip()
     token = request.query.get("token", "").strip() or request.headers.get("token", "").strip()
     device = request.query.get("device", "unknown").strip()[:32]
 
-    if not uid or not token:
-        return web.json_response({"msg": "missing uid or token"}, status=401)
+    client_ip = extract_client_ip(request)
+    retry_after = check_rtc_auth_locked(client_ip)
+    if retry_after > 0:
+        logger.warning("[SECURITY][RTC_AUTH_FAIL] ip=%s locked=1", client_ip)
+        headers["Retry-After"] = str(retry_after)
+        return web.json_response({"msg": "鉴权失败次数过多，请稍后再试", "code": "rate_limited"}, status=429, headers=headers)
 
-    ok, user_name = await verify_token(request.app["http_session"], token, uid=uid)
-    if not ok:
-        return web.json_response({"msg": "unauthorized"}, status=401)
+    if not uid or not token:
+        locked, lockout_sec = record_rtc_auth_failure(client_ip)
+        logger.warning("[SECURITY][RTC_AUTH_FAIL] ip=%s locked=%d", client_ip, 1 if locked else 0)
+        if locked:
+            headers["Retry-After"] = str(lockout_sec)
+            return web.json_response(
+                {"msg": "鉴权失败次数过多，请稍后再试", "code": "rate_limited"},
+                status=429,
+                headers=headers,
+            )
+        return web.json_response({"msg": "missing uid or token"}, status=401, headers=headers)
+
+    ok, user_name, err_resp = await authenticate_request(request, token, uid=uid, headers=headers)
+    if not ok and err_resp is not None:
+        return err_resp
+
+    max_conns = _rtc_int_env("RTC_MAX_CONNS_PER_UID", RTC_MAX_CONNS_PER_UID, minimum=1)
+    if len(CONNECTIONS.get(uid, {})) >= max_conns:
+        logger.warning("ws connection limit reached uid=%s current=%d max=%d", uid, len(CONNECTIONS.get(uid, {})), max_conns)
+        return web.json_response(
+            {"msg": "该账号并发信令连接数已达上限", "code": "too_many_connections"},
+            status=429,
+            headers=headers,
+        )
 
     ws = web.WebSocketResponse(heartbeat=25.0, max_msg_size=1024 * 512)
     await ws.prepare(request)

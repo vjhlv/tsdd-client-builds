@@ -13,10 +13,26 @@ import argparse
 import base64
 import datetime
 import html
+import json
 import mimetypes
 import re
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+
+
+def load_release_version(repo_root: Optional[Path] = None) -> str:
+    """从仓库根目录 RELEASE.json 读取单一权威版本号（返回形如 v1.5.1）"""
+    root = repo_root or Path(__file__).resolve().parent.parent.parent
+    release_file = root / "RELEASE.json"
+    if release_file.is_file():
+        try:
+            data = json.loads(release_file.read_text(encoding="utf-8"))
+            ver = str(data.get("current_version", "")).strip()
+            if ver:
+                return ver if ver.startswith("v") else f"v{ver}"
+        except Exception:
+            pass
+    return "v1.5.1"
 
 
 def github_slugify(text: str) -> str:
@@ -72,10 +88,11 @@ def make_ios_sideload_svg() -> str:
     return "\n".join(parts)
 
 
-def make_ops_architecture_svg() -> str:
-    """零 CDN 内联矢量 SVG：恩普内部通信 v1.5.0 全栈私有化部署与端口拓扑图"""
-    return """<div class="diagram-card">
-<div class="diagram-title">恩普内部通信（EnpuIM v1.5.0）全栈私有化服务与端口拓扑</div>
+def make_ops_architecture_svg(version_badge: str = "v1.5.1") -> str:
+    """零 CDN 内联矢量 SVG：恩普内部通信全栈私有化部署与端口拓扑图"""
+    safe_ver = html.escape(version_badge)
+    return f"""<div class="diagram-card">
+<div class="diagram-title">恩普内部通信（EnpuIM {safe_ver}）全栈私有化服务与端口拓扑</div>
 <svg class="diagram-svg" viewBox="0 0 1040 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="全栈服务拓扑">
   <defs>
     <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -186,6 +203,138 @@ def make_ops_architecture_svg() -> str:
 </div>"""
 
 
+def make_lan_network_plans_svg() -> str:
+    """零 CDN 内联矢量 SVG：企业本地机房三大网络架构方案对比拓扑图"""
+    return """<div class="diagram-card">
+<div class="diagram-title">企业本地机房（浪潮 NF5280M5）三大网络架构方案拓扑对比</div>
+<svg class="diagram-svg" viewBox="0 0 1040 468" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="企业本地机房三大网络架构方案">
+  <defs>
+    <marker id="netArrBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="netArrGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+    </marker>
+    <marker id="netArrAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#D97706"/>
+    </marker>
+  </defs>
+
+  <!-- 方案 A -->
+  <rect x="12" y="12" width="1016" height="148" rx="14" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.5"/>
+  <rect x="26" y="22" width="114" height="22" rx="11" fill="#2563EB"/>
+  <text x="83" y="37" text-anchor="middle" font-size="11.5" font-weight="700" fill="#FFFFFF" font-family="system-ui,sans-serif">方案 A · 首选</text>
+  <text x="150" y="38" font-size="13.5" font-weight="700" fill="#1E3A8A" font-family="system-ui,sans-serif">固定公网 IP + 出口防火墙端口映射 + 内网 Split-DNS / Hairpin NAT</text>
+
+  <rect x="26" y="54" width="210" height="44" rx="9" fill="#FFFFFF" stroke="#60A5FA"/>
+  <text x="131" y="73" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0F1D2E" font-family="system-ui,sans-serif">外网出差员工（4G/5G）</text>
+  <text x="131" y="90" text-anchor="middle" font-size="11" fill="#2563EB" font-family="monospace">im.enpu.com -&gt; 203.0.113.88</text>
+
+  <rect x="26" y="106" width="210" height="44" rx="9" fill="#FFFFFF" stroke="#34D399"/>
+  <text x="131" y="125" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0F1D2E" font-family="system-ui,sans-serif">公司办公内网 / Wi-Fi</text>
+  <text x="131" y="142" text-anchor="middle" font-size="11" fill="#047857" font-family="monospace">Split-DNS -&gt; 192.168.10.50</text>
+
+  <rect x="330" y="58" width="248" height="86" rx="10" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.6"/>
+  <text x="454" y="83" text-anchor="middle" font-size="13" font-weight="700" fill="#1D4ED8" font-family="system-ui,sans-serif">企业出口防火墙 / 路由器</text>
+  <text x="454" y="103" text-anchor="middle" font-size="11" fill="#475569" font-family="monospace">DNAT: 80/443/5100/3478/7881</text>
+  <text x="454" y="122" text-anchor="middle" font-size="11" fill="#475569" font-family="monospace">UDP: 49160-49600 / 50000-50200</text>
+
+  <rect x="682" y="58" width="330" height="86" rx="10" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1.8"/>
+  <text x="847" y="83" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0F1D2E" font-family="system-ui,sans-serif">浪潮 NF5280M5（192.168.10.50）</text>
+  <text x="847" y="104" text-anchor="middle" font-size="11.5" fill="#334155" font-family="system-ui,sans-serif">双 IP NAT：203.0.113.88 / 192.168.10.50</text>
+  <text x="847" y="124" text-anchor="middle" font-size="11" fill="#15803D" font-family="system-ui,sans-serif">480G SSD 热库 + 4TB SAS×2 RAID1 附件与备份</text>
+
+  <line x1="236" y1="76" x2="328" y2="88" stroke="#2563EB" stroke-width="1.8" marker-end="url(#netArrBlue)"/>
+  <line x1="236" y1="128" x2="328" y2="116" stroke="#059669" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#netArrGreen)"/>
+  <line x1="578" y1="101" x2="680" y2="101" stroke="#2563EB" stroke-width="2" marker-end="url(#netArrBlue)"/>
+  <text x="629" y="92" text-anchor="middle" font-size="10.5" fill="#1E40AF" font-family="system-ui,sans-serif">精准映射</text>
+
+  <!-- 方案 B -->
+  <rect x="12" y="174" width="1016" height="136" rx="14" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.5"/>
+  <rect x="26" y="184" width="114" height="22" rx="11" fill="#D97706"/>
+  <text x="83" y="199" text-anchor="middle" font-size="11.5" font-weight="700" fill="#FFFFFF" font-family="system-ui,sans-serif">方案 B · 兜底</text>
+  <text x="150" y="200" font-size="13.5" font-weight="700" fill="#92400E" font-family="system-ui,sans-serif">运营商封 80/443 或无固定公网 IP：轻量云主机公网入口 + WireGuard 四层隧道</text>
+
+  <rect x="26" y="218" width="210" height="76" rx="10" fill="#FFFFFF" stroke="#F59E0B"/>
+  <text x="131" y="246" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0F1D2E" font-family="system-ui,sans-serif">全体公网 / 外网员工</text>
+  <text x="131" y="268" text-anchor="middle" font-size="11" fill="#B45309" font-family="monospace">免端口 HTTPS :443 / :5100</text>
+
+  <rect x="330" y="218" width="248" height="76" rx="10" fill="#FFFFFF" stroke="#D97706" stroke-width="1.6"/>
+  <text x="454" y="242" text-anchor="middle" font-size="13" font-weight="700" fill="#92400E" font-family="system-ui,sans-serif">轻量云主机 2C2G（公网入口）</text>
+  <text x="454" y="262" text-anchor="middle" font-size="11" fill="#475569" font-family="system-ui,sans-serif">隐藏机房真实宽带 IP · 抗直接扫描</text>
+  <text x="454" y="280" text-anchor="middle" font-size="11" fill="#B45309" font-family="monospace">wg0: 10.88.0.1/24 (:51820)</text>
+
+  <rect x="682" y="218" width="330" height="76" rx="10" fill="#FFFFFF" stroke="#D97706" stroke-width="1.6"/>
+  <text x="847" y="242" text-anchor="middle" font-size="13" font-weight="700" fill="#0F1D2E" font-family="system-ui,sans-serif">浪潮 NF5280M5（本地机房回源）</text>
+  <text x="847" y="262" text-anchor="middle" font-size="11" fill="#334155" font-family="system-ui,sans-serif">主动保活连云入口 · 全部计算与 4TB 存储留本地</text>
+  <text x="847" y="280" text-anchor="middle" font-size="11" fill="#B45309" font-family="monospace">wg0: 10.88.0.2/24</text>
+
+  <line x1="236" y1="256" x2="328" y2="256" stroke="#D97706" stroke-width="1.8" marker-end="url(#netArrAmber)"/>
+  <line x1="578" y1="256" x2="680" y2="256" stroke="#D97706" stroke-width="2.2" stroke-dasharray="6 3" marker-end="url(#netArrAmber)"/>
+  <text x="629" y="246" text-anchor="middle" font-size="10.5" font-weight="700" fill="#92400E" font-family="system-ui,sans-serif">WireGuard 隧道</text>
+
+  <!-- 方案 C -->
+  <rect x="12" y="324" width="1016" height="132" rx="14" fill="#F0FDF4" stroke="#86EFAC" stroke-width="1.5"/>
+  <rect x="26" y="334" width="114" height="22" rx="11" fill="#059669"/>
+  <text x="83" y="349" text-anchor="middle" font-size="11.5" font-weight="700" fill="#FFFFFF" font-family="system-ui,sans-serif">方案 C · 专网</text>
+  <text x="150" y="350" font-size="13.5" font-weight="700" fill="#065F46" font-family="system-ui,sans-serif">纯内网隔离 / 政企 SSL VPN 专网（公网零端口暴露）</text>
+
+  <rect x="26" y="368" width="286" height="72" rx="10" fill="#FFFFFF" stroke="#10B981"/>
+  <text x="169" y="394" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0F1D2E" font-family="system-ui,sans-serif">办公局域网 &amp; 外部 SSL VPN 客户端</text>
+  <text x="169" y="416" text-anchor="middle" font-size="11" fill="#047857" font-family="monospace">内网 DNS -&gt; 192.168.10.50</text>
+
+  <rect x="424" y="368" width="588" height="72" rx="10" fill="#FFFFFF" stroke="#059669" stroke-width="1.6"/>
+  <text x="718" y="394" text-anchor="middle" font-size="13" font-weight="700" fill="#065F46" font-family="system-ui,sans-serif">浪潮 NF5280M5（公网零映射 · 物理级安全隔离）</text>
+  <text x="718" y="416" text-anchor="middle" font-size="11.5" fill="#334155" font-family="system-ui,sans-serif">通过 Caddy DNS-01 自动续签全球信任泛域名证书，或企业内网私有 CA 签发</text>
+
+  <line x1="312" y1="404" x2="422" y2="404" stroke="#059669" stroke-width="1.8" marker-end="url(#netArrGreen)"/>
+  <text x="367" y="394" text-anchor="middle" font-size="10.5" fill="#065F46" font-family="system-ui,sans-serif">内网 / VPN 直达</text>
+</svg>
+</div>"""
+
+
+def make_five_layer_security_svg() -> str:
+    """零 CDN 内联矢量 SVG：五层纵深网络安全与防攻击防御体系"""
+    layers = [
+        ("L1", "L3/L4 防火墙 + DOCKER-USER", "仅开必要公网端口，内核级拦截 Docker 绕过", "封死 3306/6379/5001/7880/8090/8095/8096/9000", "#EFF6FF", "#2563EB"),
+        ("L2", "SSH 运维零裸露隔离", "禁用口令登录，强制 ED25519 密钥认证", "仅允许管理内网段 / 跳板机访问，严禁映射 iBMC", "#F0F9FF", "#0284C7"),
+        ("L3", "Caddy 边缘安全网关", "隐藏 Server / 拦截 .env .git .php 返回 403", "100MB 限流 · 主站严禁 X-Frame-Options 保五端 iframe", "#F0FDF4", "#059669"),
+        ("L4", "应用防爆破 + fail2ban 联动", "OA 后台 5 次错密锁 15 分钟 (429) / RTC 防刷", "受信代理校验防伪造 XFF · fail2ban 自动拉黑源 IP", "#FFFBEB", "#D97706"),
+        ("L5", "DDoS 应急与数据兜底", "云入口隧道藏源 / 3-2-1 异机同步备份", "5 分钟 ops-watchdog 巡检 RAID/UPS 直推聊天告警", "#FEF2F2", "#DC2626"),
+    ]
+    parts = [
+        '<div class="diagram-card">',
+        '<div class="diagram-title">恩普内部通信（EnpuIM）物理服务器五层纵深安全与防攻击防御体系</div>',
+        '<svg class="diagram-svg" viewBox="0 0 1040 370" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="五层纵深安全与防攻击体系">',
+        '<defs>',
+        '<marker id="secArr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">',
+        '<path d="M 0 1 L 10 5 L 0 9 z" fill="#64748B"/>',
+        '</marker>',
+        '</defs>',
+        '<rect x="14" y="128" width="152" height="114" rx="12" fill="#0F172A" stroke="#334155" stroke-width="1.5"/>',
+        '<text x="90" y="168" text-anchor="middle" font-size="13.5" font-weight="700" fill="#F8FAFC" font-family="system-ui,sans-serif">公网访问流量</text>',
+        '<text x="90" y="192" text-anchor="middle" font-size="11.5" fill="#94A3B8" font-family="system-ui,sans-serif">正常员工 / 扫描器</text>',
+        '<text x="90" y="212" text-anchor="middle" font-size="11.5" fill="#FCA5A5" font-family="system-ui,sans-serif">爆破撞库 / 恶意探测</text>',
+        '<line x1="166" y1="185" x2="212" y2="185" stroke="#64748B" stroke-width="2" marker-end="url(#secArr)"/>',
+    ]
+    y0, h, gap = 14, 58, 12
+    for idx, (tag, title, line1, line2, bg, accent) in enumerate(layers):
+        y = y0 + idx * (h + gap)
+        parts.append(
+            f'<g>'
+            f'<rect x="216" y="{y}" width="808" height="{h}" rx="11" fill="{bg}" stroke="{accent}" stroke-width="1.5"/>'
+            f'<rect x="230" y="{y + 15}" width="44" height="28" rx="8" fill="{accent}"/>'
+            f'<text x="252" y="{y + 34}" text-anchor="middle" font-size="12.5" font-weight="800" fill="#FFFFFF" font-family="system-ui,sans-serif">{tag}</text>'
+            f'<text x="290" y="{y + 26}" font-size="13.5" font-weight="700" fill="#0F1D2E" font-family="system-ui,sans-serif">{html.escape(title)}</text>'
+            f'<text x="290" y="{y + 46}" font-size="11.8" fill="#334155" font-family="system-ui,sans-serif">{html.escape(line1)}</text>'
+            f'<text x="1008" y="{y + 34}" text-anchor="end" font-size="11.3" font-weight="600" fill="{accent}" font-family="system-ui,sans-serif">{html.escape(line2)}</text>'
+            f'</g>'
+        )
+    parts.append("</svg>")
+    parts.append("</div>")
+    return "\n".join(parts)
+
+
 def embed_image_as_data_uri(md_dir: Path, rel_src: str) -> str:
     """将本地图片编码为 data:image/...;base64,... 内联串"""
     clean_src = rel_src.strip().split("?")[0]
@@ -227,9 +376,10 @@ def split_table_row(line: str) -> List[str]:
 
 
 class MarkdownHtmlCompiler:
-    def __init__(self, md_dir: Path, portal_mode: bool = False) -> None:
+    def __init__(self, md_dir: Path, portal_mode: bool = False, version_badge: str = "v1.5.1") -> None:
         self.md_dir = md_dir
         self.portal_mode = portal_mode
+        self.version_badge = version_badge
         self.toc: List[Dict[str, str]] = []
         self.used_ids: Dict[str, int] = {}
         self.doc_title: str = "恩普内部通信使用手册"
@@ -282,11 +432,12 @@ class MarkdownHtmlCompiler:
             href = m.group(2).strip()
             # 去掉外层加粗标记在链接内重新渲染
             inner_html = self.render_inline(label)
-            if href.endswith(".md"):
-                if self.portal_mode and ("05-" in href or "03-" in href or "IT运维" in href):
+            base_href, frag = (href.split("#", 1) + [""])[:2]
+            if base_href.endswith(".md"):
+                if self.portal_mode and ("05-" in base_href or "06-" in base_href or "03-" in base_href or "IT运维" in base_href or "物理服务器" in base_href):
                     return _stash(f'<span class="ops-ref">{inner_html}（请联系公司 IT 运维查阅）</span>')
-                if "04-" in href or "05-" in href:
-                    href = href[:-3] + ".html"
+                if "04-" in base_href or "05-" in base_href or "06-" in base_href:
+                    href = base_href[:-3] + ".html" + (f"#{frag}" if frag else "")
             if href.startswith(("http://", "https://")):
                 return _stash(
                     f'<a href="{html.escape(href)}" target="_blank" rel="noopener">{inner_html}</a>'
@@ -343,8 +494,12 @@ class MarkdownHtmlCompiler:
                 if lang == "mermaid":
                     if "Sideloadly" in raw_code or "iPhone" in raw_code:
                         out.append(make_ios_sideload_svg())
+                    elif "PLAN_A" in raw_code or "WireGuard" in raw_code or "Hairpin" in raw_code:
+                        out.append(make_lan_network_plans_svg())
+                    elif "DOCKER-USER" in raw_code or "fail2ban" in raw_code or "五层" in raw_code:
+                        out.append(make_five_layer_security_svg())
                     else:
-                        out.append(make_ops_architecture_svg())
+                        out.append(make_ops_architecture_svg(self.version_badge))
                 else:
                     lang_badge = lang.upper() if lang else "CODE"
                     out.append(
@@ -1153,10 +1308,11 @@ def build_manual_html(
     out_html_path: Path,
     logo_path: Optional[Path] = None,
     web_url: str = "https://im.enpu.com",
-    version_badge: str = "v1.5.0",
+    version_badge: Optional[str] = None,
     portal_mode: bool = False,
 ) -> Tuple[Path, int]:
     """将指定 Markdown 手册编译为自包含单文件离线带图 HTML，返回 (输出路径, 内嵌图片数)"""
+    resolved_ver = version_badge or load_release_version()
     md_text = md_path.read_text(encoding="utf-8")
 
     # 线上下载站模式自动替换示例域名为服务器真实主域名
@@ -1168,7 +1324,11 @@ def build_manual_html(
         md_text = md_text.replace("https://<主域名>", clean_web_url)
         md_text = md_text.replace("im.enpu.com", real_host)
 
-    compiler = MarkdownHtmlCompiler(md_dir=md_path.parent, portal_mode=portal_mode)
+    compiler = MarkdownHtmlCompiler(
+        md_dir=md_path.parent,
+        portal_mode=portal_mode,
+        version_badge=resolved_ver,
+    )
     body_html = compiler.compile(md_text)
 
     if logo_path and logo_path.is_file():
@@ -1197,20 +1357,21 @@ def build_manual_html(
 
     short_title = compiler.doc_title
     if len(short_title) > 26:
-        short_title = short_title.replace("（EnpuIM v1.5.0）", " · ").replace("05 - ", "")
+        short_title = re.sub(r"（EnpuIM v[\d.]+）", " · ", short_title)
+        short_title = re.sub(r"^(04|05|06)\s*-\s*", "", short_title)
 
     now_str = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y-%m-%d %H:%M")
     img_note = (
         f"内嵌高清实景截图：{compiler.embedded_image_count} 张（含矢量流程图）"
         if compiler.embedded_image_count > 0
-        else "内嵌高清矢量全栈拓扑图"
+        else "内嵌零外网依赖高清矢量架构图"
     )
 
     rendered = HTML_SHELL
     replacements = {
         "__DOC_TITLE__": html.escape(compiler.doc_title),
         "__SHORT_TITLE__": html.escape(short_title),
-        "__VERSION_BADGE__": html.escape(version_badge),
+        "__VERSION_BADGE__": html.escape(resolved_ver),
         "__LOGO_SVG__": logo_svg,
         "__PORTAL_ACTIONS__": portal_actions,
         "__TOC_ITEMS__": toc_html,
@@ -1228,15 +1389,17 @@ def build_manual_html(
 
 def main() -> None:
     repo_root = Path(__file__).resolve().parent.parent.parent
+    default_ver = load_release_version(repo_root)
     parser = argparse.ArgumentParser(description="生成恩普内部通信单文件离线带图 HTML 手册")
     parser.add_argument("--web-url", default="https://im.enpu.com", help="替换文档示例域名的主网址")
-    parser.add_argument("--version", default="v1.5.0", help="顶部版本徽章")
+    parser.add_argument("--version", default=default_ver, help=f"顶部版本徽章（默认自动读取 RELEASE.json: {default_ver}）")
     parser.add_argument("--portal-out", default="", help="仅生成下载中心在线版 manual.html 到指定路径")
     args = parser.parse_args()
 
     logo_path = repo_root / "brand" / "enpu-logo-rounded.svg"
     admin_md = repo_root / "docs" / "04-管理员与全端软件安装使用手册.md"
     ops_md = repo_root / "docs" / "05-IT运维部署迁移与排障手册.md"
+    phys_md = repo_root / "docs" / "06-物理服务器Debian13上线演练与网络安全方案.md"
 
     if args.portal_out:
         out_p, cnt = build_manual_html(
@@ -1253,6 +1416,7 @@ def main() -> None:
     targets = [
         (admin_md, repo_root / "docs" / "04-管理员与全端软件安装使用手册.html"),
         (ops_md, repo_root / "docs" / "05-IT运维部署迁移与排障手册.html"),
+        (phys_md, repo_root / "docs" / "06-物理服务器Debian13上线演练与网络安全方案.html"),
     ]
     for src_md, dst_html in targets:
         out_p, cnt = build_manual_html(

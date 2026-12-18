@@ -1,8 +1,8 @@
 {
-  "current_version": "1.5.0",
-  "version_code": 10,
+  "current_version": "1.5.1",
+  "version_code": 11,
   "release_date": "2026-12-18",
-  "hero_tagline": "内置多人音视频会议与屏幕共享、全屏流式自适应管理后台、在线图文手册、员工账号一屏通管与自定义审批分类",
+  "hero_tagline": "内置多人音视频会议与屏幕共享、全屏流式自适应管理后台、物理服务器 Debian 13 五层安全加固、硬件 RAID/UPS 告警监控与 3-2-1 异机备份",
   "is_force": false,
   "packages": {
     "android": "EnpuIM-Android.apk",
@@ -13,6 +13,19 @@
     "macos_intel": "EnpuIM-macOS-x64.dmg"
   },
   "releases": [
+    {
+      "version": "1.5.1",
+      "version_code": 11,
+      "date": "2026-12-18",
+      "title": "本地物理服务器（Debian 13）部署演练加固、防攻击体系与硬件监控告警",
+      "is_force": false,
+      "notes": [
+        "完整适配企业本地物理服务器（浪潮 NF5280M5 + Debian 13 Trixie）：修复 Debian 13 移除旧包导致安装中断的问题，新增机房双 IP NAT 自动穿透（--lan-ip）、LiveKit 离线包/国内加速兜底与免 root 预演模式，并新增上线前一键体检脚本（preflight-check.sh）。",
+        "构建五层纵深网络安全与防攻击体系：OA 管理后台登录新增防暴力破解限流（5 次错密自动锁定 15 分钟并返回 429）及受信代理校验，音视频信令接口新增防刷与单账号并发上限；Caddy 边缘网关隐藏服务器指纹并拦截敏感路径扫描，同时严格保障桌面与手机端内嵌工作台兼容；新增 Debian 13 一键内核与安全加固脚本（25MB UDP 会议缓冲、BBR、DOCKER-USER 防绕过与 fail2ban 联动封禁）。",
+        "升级数据防丢与硬件自愈巡检能力：修复冷热分离 RAID1 软链备份空壳隐患（tar -h 真实解引用附件）、新增备份前空间预检、SHA-256 校验与 3-2-1 异机 NAS/远程自动同步；新增物理机 5 分钟守护脚本（ops-watchdog.sh），发现 RAID 降级、磁盘满载、UPS 断电切电池、服务异常或证书临期时自动推送告警至管理员恩普聊天窗口。",
+        "沉淀交付全新单文件离线图文蓝图《06 - 物理服务器（Debian 13）上线演练与网络安全方案》，覆盖 BIOS/EP400 分区、三大机房组网（含内网 Split-DNS/Hairpin 回流与云入口 WireGuard 隧道）及到货 30 分钟极速割接 SOP，并同步刷新三份离线 HTML 手册与统一版本源自动读取。"
+      ]
+    },
     {
       "version": "1.5.0",
       "version_code": 10,

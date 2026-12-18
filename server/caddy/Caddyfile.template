@@ -3,7 +3,27 @@
 	email __ACME_EMAIL__
 }
 
+# 公共安全加固片段（移除指纹、基础响应头、屏蔽敏感扫描路径与合理请求体上限）
+# 极其关键的兼容性铁律：严禁在此公共片段或下方 Web 主站点设置 X-Frame-Options（如 DENY/SAMEORIGIN）！
+# 原因：桌面端 Electron（file://）与移动端 WebView 均通过 <iframe> 嵌入 /oa-web/ 与 /rtc-web/，
+# 若响应含 X-Frame-Options 将直接导致五端 OA 审批与多人会议页面白屏！
+(enpu_security) {
+	header -Server
+	header X-Content-Type-Options "nosniff"
+	header Referrer-Policy "strict-origin-when-cross-origin"
+	header Permissions-Policy "camera=(self), microphone=(self), display-capture=(self), autoplay=(self)"
+
+	@blocked_probes path /.env* /.git* /.svn* /wp-admin* /wp-login* /phpmyadmin* /*.php /*.asp*
+	respond @blocked_probes 403
+
+	request_body {
+		max_size 100MB
+	}
+}
+
+# Web 主站点：刻意不配置防内嵌响应头，确保桌面端 Electron 与移动端 WebView 正常通过 <iframe> 加载 /oa-web/ 和 /rtc-web/
 __WEB_DOMAIN__ {
+	import enpu_security
 	encode zstd gzip
 
 	redir /download /download/ 308
@@ -52,6 +72,7 @@ __WEB_DOMAIN__ {
 }
 
 __ADMIN_DOMAIN__ {
+	import enpu_security
 	encode zstd gzip
 
 	handle /v1/oa/* {
@@ -73,6 +94,8 @@ __ADMIN_DOMAIN__ {
 }
 
 __API_DOMAIN__ {
+	import enpu_security
+	header X-Frame-Options "DENY"
 	encode zstd gzip
 
 	handle_path /_dicebear/* {
@@ -117,5 +140,7 @@ __API_DOMAIN__ {
 }
 
 __MINIO_DOMAIN__ {
+	header -Server
+	header X-Content-Type-Options "nosniff"
 	reverse_proxy 127.0.0.1:9000
 }

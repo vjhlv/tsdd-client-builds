@@ -2,7 +2,8 @@
 # 恩普内部通信 自建 coturn STUN/TURN 媒体中继配置（动态 HMAC-SHA1 鉴权）
 listening-port=__TURN_PORT__
 listening-ip=0.0.0.0
-external-ip=__EXTERNAL_IP__
+# 公网直连服务器填写：公网IP；企业机房路由器 NAT 映射场景填写：公网IP/内网IP（由 install.sh 自动渲染）
+external-ip=__COTURN_EXTERNAL_IP__
 min-port=49160
 max-port=49600
 

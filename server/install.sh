@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # 恩普内部通信（方案B · 雾光淡蓝）服务端一键幂等安装与配置脚本
-# 适用系统：Debian 11/12/13、Ubuntu 20.04/22.04/24.04（推荐 2C2G+）
+# 适用系统：Debian 12/13 (Bookworm/Trixie)、Ubuntu 22.04/24.04（支持 2C2G 云机至 32G+ 企业机房物理机）
 #
 # 使用示例：
 #   1) 零域名自动 HTTPS 模式（自动使用 sslip.io 免费签发 Let's Encrypt 证书）：
 #      sudo bash server/install.sh
 #
-#   2) 自定义企业域名模式（需先将 im / api.im / admin.im / minio.im 解析到本机公网 IP）：
-#      sudo bash server/install.sh --domain im.enpu.com --email ops@enpu.com
+#   2) 企业机房物理机 NAT 双 IP + 自定义域名模式：
+#      sudo bash server/install.sh --ip 203.0.113.88 --lan-ip 192.168.10.50 --domain im.enpu.com --email ops@enpu.com
+#
+#   3) 免 root 纯配置渲染演练模式（可在开发机/CI 无 Docker 环境下验证全部配置产物）：
+#      MOCK_MEM_MB=32768 bash server/install.sh --dry-run-render /tmp/enpu-render \
+#        --ip 203.0.113.88 --lan-ip 192.168.10.50 --web-domain im.enpu.test \
+#        --api-domain api.im.enpu.test --ws-domain ws.im.enpu.test --email ops@enpu.test
 # ==============================================================================
 set -euo pipefail
 
@@ -18,10 +23,19 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 INSTALL_DIR="/opt/tsdd"
 DOWNLOAD_DIR="/var/www/tsdd-download"
 PUBLIC_IP=""
+LAN_IP=""
 BASE_DOMAIN=""
+WEB_DOMAIN_OVERRIDE=""
+API_DOMAIN_OVERRIDE=""
+WS_DOMAIN_OVERRIDE=""
+ADMIN_DOMAIN_OVERRIDE=""
+MINIO_DOMAIN_OVERRIDE=""
 ACME_EMAIL="ops@enpu.local"
 SMS_CODE="886699"
 ADMIN_PWD=""
+LIVEKIT_BIN_PATH=""
+GITHUB_PROXY=""
+DRY_RUN_RENDER_DIR=""
 SKIP_SWAP=0
 FORCE_REINIT_ENV=0
 
@@ -30,31 +44,58 @@ ok()   { printf "\033[1;32m[  OK  ]\033[0m %s\n" "$*"; }
 warn() { printf "\033[1;33m[ WARN ]\033[0m %s\n" "$*"; }
 err()  { printf "\033[1;31m[ FAIL ]\033[0m %s\n" "$*" >&2; exit 1; }
 
+normalize_path() {
+  local p="${1:-}"
+  if [[ -n "${p}" && "${p}" =~ ^[A-Za-z]:[\\/] ]] && command -v cygpath >/dev/null 2>&1; then
+    cygpath -u "${p}"
+  else
+    printf "%s" "${p}"
+  fi
+}
+
 usage() {
   cat <<'EOF'
 用法: sudo bash server/install.sh [选项]
 
 选项:
-  --ip <IPv4>            指定服务器公网 IPv4（不传则自动探测）
-  --domain <DOMAIN>      指定主域名，如 im.enpu.com（不传则自动使用 <ip>.sslip.io）
-  --email <EMAIL>        Let's Encrypt 证书通知邮箱（默认 ops@enpu.local）
-  --install-dir <DIR>    服务端运行目录（默认 /opt/tsdd）
-  --sms-code <CODE>      注册测试万能验证码（默认 886699）
-  --admin-pwd <PWD>      指定管理后台 superAdmin 密码（默认自动随机生成）
-  --skip-swap            跳过 2GB Swap 自动创建
-  --force-reinit-env     强制重新生成 .env（警告：会重置数据库/MinIO 密码！）
-  -h, --help             显示帮助信息
+  --ip <IPv4>                指定服务器公网 IPv4（不传则自动探测）
+  --lan-ip <IPv4>            指定服务器内网 IPv4（机房 NAT 场景，不传则自动探测主网卡 IPv4）
+  --domain <DOMAIN>          指定主域名，如 im.enpu.com（不传则自动使用 <ip>.sslip.io）
+  --web-domain <DOMAIN>      独立指定网页端主域名（覆盖 --domain 推导值）
+  --api-domain <DOMAIN>      独立指定业务 API 域名（覆盖 api.<domain>）
+  --ws-domain <DOMAIN>       独立指定 WebSocket 域名（默认同网页端域名）
+  --admin-domain <DOMAIN>    独立指定管理后台域名（覆盖 admin.<domain>）
+  --minio-domain <DOMAIN>    独立指定对象存储域名（覆盖 minio.<domain>）
+  --email <EMAIL>            Let's Encrypt 证书通知邮箱（默认 ops@enpu.local）
+  --install-dir <DIR>        服务端运行目录（默认 /opt/tsdd）
+  --sms-code <CODE>          注册测试万能验证码（默认 886699）
+  --admin-pwd <PWD>          指定管理后台 superAdmin 密码（默认自动随机生成）
+  --livekit-bin <PATH>       指定离线 LiveKit 二进制或 .tar.gz 包路径（优先于在线下载）
+  --github-proxy <PREFIX>    指定 GitHub 下载加速代理前缀（如 https://gh-proxy.com/）
+  --dry-run-render <DIR>     免 root 纯配置渲染演练模式：将渲染结果输出至 <DIR> 后立即退出
+  --skip-swap                跳过 2GB Swap 自动创建
+  --force-reinit-env         强制重新生成 .env（警告：会重置数据库/MinIO 密码！）
+  -h, --help                 显示帮助信息
 EOF
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --ip)               PUBLIC_IP="${2:-}"; shift 2 ;;
+    --lan-ip)           LAN_IP="${2:-}"; shift 2 ;;
     --domain)           BASE_DOMAIN="${2:-}"; shift 2 ;;
+    --web-domain)       WEB_DOMAIN_OVERRIDE="${2:-}"; shift 2 ;;
+    --api-domain)       API_DOMAIN_OVERRIDE="${2:-}"; shift 2 ;;
+    --ws-domain)        WS_DOMAIN_OVERRIDE="${2:-}"; shift 2 ;;
+    --admin-domain)     ADMIN_DOMAIN_OVERRIDE="${2:-}"; shift 2 ;;
+    --minio-domain)     MINIO_DOMAIN_OVERRIDE="${2:-}"; shift 2 ;;
     --email)            ACME_EMAIL="${2:-}"; shift 2 ;;
     --install-dir)      INSTALL_DIR="${2:-}"; shift 2 ;;
     --sms-code)         SMS_CODE="${2:-}"; shift 2 ;;
     --admin-pwd)        ADMIN_PWD="${2:-}"; shift 2 ;;
+    --livekit-bin)      LIVEKIT_BIN_PATH="${2:-}"; shift 2 ;;
+    --github-proxy)     GITHUB_PROXY="${2:-}"; shift 2 ;;
+    --dry-run-render)   DRY_RUN_RENDER_DIR="${2:-}"; shift 2 ;;
     --skip-swap)        SKIP_SWAP=1; shift ;;
     --force-reinit-env) FORCE_REINIT_ENV=1; shift ;;
     -h|--help)          usage; exit 0 ;;
@@ -62,11 +103,33 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ "${EUID}" -eq 0 ]] || err "请使用 root 权限或 sudo 运行本脚本！"
+IS_DRY_RUN=0
+if [[ -n "${DRY_RUN_RENDER_DIR}" ]]; then
+  IS_DRY_RUN=1
+  DRY_RUN_RENDER_DIR="$(normalize_path "${DRY_RUN_RENDER_DIR}")"
+fi
+
+if [[ "${IS_DRY_RUN}" -eq 0 ]]; then
+  [[ "${EUID}" -eq 0 ]] || err "请使用 root 权限或 sudo 运行本脚本（配置渲染演练可使用 --dry-run-render <输出目录>）！"
+fi
 
 rand_alnum() {
   local len="${1:-20}"
-  python3 -c "import secrets, string, sys; a = string.ascii_letters + string.digits; print(''.join(secrets.choice(a) for _ in range(int(sys.argv[1]))))" "${len}"
+  local out=""
+  if command -v python3 >/dev/null 2>&1; then
+    out="$(python3 -c "import secrets, string, sys; a = string.ascii_letters + string.digits; print(''.join(secrets.choice(a) for _ in range(int(sys.argv[1]))))" "${len}" 2>/dev/null || true)"
+  fi
+  if [[ "${#out}" -ne "${len}" ]] && command -v python >/dev/null 2>&1; then
+    out="$(python -c "import secrets, string, sys; a = string.ascii_letters + string.digits; print(''.join(secrets.choice(a) for _ in range(int(sys.argv[1]))))" "${len}" 2>/dev/null || true)"
+  fi
+  if [[ "${#out}" -ne "${len}" ]] && command -v openssl >/dev/null 2>&1; then
+    out="$(openssl rand -hex "${len}" 2>/dev/null | cut -c1-"${len}" || true)"
+  fi
+  if [[ "${#out}" -ne "${len}" ]]; then
+    out="$(dd if=/dev/urandom bs=64 count=2 2>/dev/null | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-"${len}" || true)"
+  fi
+  [[ "${#out}" -eq "${len}" ]] || err "无法生成长度为 ${len} 的随机密钥"
+  printf "%s" "${out}"
 }
 
 detect_public_ip() {
@@ -81,12 +144,45 @@ detect_public_ip() {
   return 1
 }
 
+detect_lan_ip() {
+  local ip=""
+  if command -v ip >/dev/null 2>&1; then
+    ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}' || true)"
+    if [[ "${ip}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] && [[ ! "${ip}" =~ ^127\. ]] && [[ ! "${ip}" =~ ^172\.17\. ]]; then
+      echo "${ip}"
+      return 0
+    fi
+  fi
+  if command -v hostname >/dev/null 2>&1; then
+    local cand
+    for cand in $(hostname -I 2>/dev/null || true); do
+      if [[ "${cand}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] && [[ ! "${cand}" =~ ^127\. ]] && [[ ! "${cand}" =~ ^172\.17\. ]]; then
+        echo "${cand}"
+        return 0
+      fi
+    done
+  fi
+  return 1
+}
+
+detect_host_mem_mb() {
+  if [[ -n "${MOCK_MEM_MB:-}" && "${MOCK_MEM_MB}" =~ ^[0-9]+$ ]]; then
+    echo "${MOCK_MEM_MB}"
+    return 0
+  fi
+  if [[ -r /proc/meminfo ]]; then
+    awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 2048
+    return 0
+  fi
+  echo 2048
+}
+
 ensure_swap() {
   if [[ "${SKIP_SWAP}" -eq 1 ]]; then
     return 0
   fi
   local mem_mb swap_active
-  mem_mb="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
+  mem_mb="$(detect_host_mem_mb)"
   swap_active="$(swapon --show --noheadings 2>/dev/null | wc -l || echo 0)"
   if [[ "${mem_mb}" -le 2600 && "${swap_active}" -eq 0 ]]; then
     log "检测到物理内存 ${mem_mb}MB 且未启用 Swap，自动创建 2GB /swapfile 防止高负载 OOM..."
@@ -100,10 +196,13 @@ ensure_swap() {
 }
 
 install_dependencies() {
-  log "检查基础系统工具、Docker、Docker Compose v2 与 Caddy..."
+  log "检查基础系统工具、Docker、Docker Compose v2、chrony 与 Caddy..."
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
-  apt-get install -y -qq ca-certificates curl gnupg lsb-release openssl python3 python3-venv python3-pip python3-aiohttp coturn tar >/dev/null
+  # Debian 13 (Trixie) 兼容包集：使用 /etc/os-release 替代旧版发行版查询包，内置 chrony 时钟同步
+  apt-get install -y -qq ca-certificates curl gnupg chrony openssl python3 python3-venv python3-pip python3-aiohttp coturn tar >/dev/null
+  # 尝试安装系统级二维码库 python3-segno（部分镜像源无此包时不中断，由 OA venv 自动安装）
+  apt-get install -y -qq python3-segno >/dev/null 2>&1 || true
 
   if ! command -v docker >/dev/null 2>&1; then
     log "安装 Docker 引擎..."
@@ -131,39 +230,195 @@ install_dependencies() {
     fi
   fi
   systemctl enable caddy >/dev/null 2>&1 || true
-  ok "Docker、Compose v2、Caddy、coturn 与 python3-aiohttp 就绪"
+  systemctl enable --now chrony >/dev/null 2>&1 || true
+  ok "Docker、Compose v2、Caddy、coturn、chrony 与 python3-aiohttp 就绪"
 }
 
-# 1. 检测公网 IP 与域名规划
+extract_or_copy_livekit() {
+  local src="$1"
+  local dst="/usr/local/bin/livekit-server"
+  if [[ "${src}" == *.tar.gz || "${src}" == *.tgz ]]; then
+    tar -xzf "${src}" -C /usr/local/bin livekit-server
+  else
+    cp -f "${src}" "${dst}"
+  fi
+  chmod 755 "${dst}"
+}
+
+install_livekit_binary() {
+  local lk_version="1.8.4"
+  local dst="/usr/local/bin/livekit-server"
+
+  # 1) 优先使用 --livekit-bin 指定的离线二进制或压缩包
+  if [[ -n "${LIVEKIT_BIN_PATH}" ]]; then
+    local resolved_bin
+    resolved_bin="$(normalize_path "${LIVEKIT_BIN_PATH}")"
+    [[ -f "${resolved_bin}" ]] || err "--livekit-bin 指定的文件不存在：${resolved_bin}"
+    log "使用 --livekit-bin 离线安装 LiveKit SFU：${resolved_bin}"
+    extract_or_copy_livekit "${resolved_bin}"
+    ok "LiveKit SFU 二进制已安装至 ${dst}"
+    return 0
+  fi
+
+  # 2) 宿主机已安装则直接复用
+  if [[ -x "${dst}" ]]; then
+    return 0
+  fi
+
+  # 3) 自动检索国内机房预置离线二进制/归档
+  local cand
+  for cand in \
+    "${SCRIPT_DIR}/dist/livekit-server" \
+    "${SCRIPT_DIR}/dist/livekit-server.tar.gz" \
+    "${INSTALL_DIR}/dist/livekit-server" \
+    "${INSTALL_DIR}/dist/livekit-server.tar.gz" \
+    "/opt/tsdd/dist/livekit-server" \
+    "/opt/tsdd/dist/livekit-server.tar.gz"; do
+    if [[ -f "${cand}" ]]; then
+      log "命中本地离线预置包，直接安装 LiveKit SFU：${cand}"
+      extract_or_copy_livekit "${cand}"
+      ok "LiveKit SFU 二进制已安装至 ${dst}"
+      return 0
+    fi
+  done
+
+  # 4) 在线下载（支持 --github-proxy 代理加速与超时回退提示）
+  local arch_raw lk_arch lk_url lk_tmp download_ok=0
+  arch_raw="$(uname -m)"
+  case "${arch_raw}" in
+    x86_64|amd64) lk_arch="amd64" ;;
+    aarch64|arm64) lk_arch="arm64" ;;
+    *) warn "未知 CPU 架构 ${arch_raw}，默认尝试 amd64 下载 livekit-server"; lk_arch="amd64" ;;
+  esac
+  lk_url="https://github.com/livekit/livekit/releases/download/v${lk_version}/livekit_${lk_version}_linux_${lk_arch}.tar.gz"
+  lk_tmp="/var/tmp/livekit_${lk_version}.tar.gz"
+
+  if [[ -n "${GITHUB_PROXY}" ]]; then
+    local proxy_prefix="${GITHUB_PROXY%/}/"
+    local proxy_url="${proxy_prefix}${lk_url}"
+    log "通过代理下载 LiveKit SFU v${lk_version} (${lk_arch}): ${proxy_url}"
+    if curl -fsSL --connect-timeout 15 --max-time 90 -o "${lk_tmp}" "${proxy_url}"; then
+      download_ok=1
+    else
+      warn "代理下载 LiveKit 失败，回退尝试直连 GitHub..."
+    fi
+  fi
+
+  if [[ "${download_ok}" -eq 0 ]]; then
+    log "直连下载 LiveKit SFU v${lk_version} (${lk_arch})..."
+    if curl -fsSL --connect-timeout 15 --max-time 90 -o "${lk_tmp}" "${lk_url}"; then
+      download_ok=1
+    fi
+  fi
+
+  if [[ "${download_ok}" -eq 1 ]]; then
+    tar -xzf "${lk_tmp}" -C /usr/local/bin livekit-server
+    chmod 755 "${dst}"
+    rm -f "${lk_tmp}"
+    ok "LiveKit SFU 二进制已安装至 ${dst}"
+  else
+    rm -f "${lk_tmp}"
+    warn "自动下载 LiveKit SFU 失败（国内机房访问 GitHub 可能超时）。可使用 --github-proxy <前缀> 重试，或将离线二进制放置于 ${SCRIPT_DIR}/dist/livekit-server（或通过 --livekit-bin <路径> 指定）后重新执行。"
+  fi
+}
+
+render_caddyfile() {
+  local target_file="$1"
+  sed \
+    -e "s|__ACME_EMAIL__|${ACME_EMAIL}|g" \
+    -e "s|__WEB_DOMAIN__|${WEB_DOMAIN}|g" \
+    -e "s|__ADMIN_DOMAIN__|${ADMIN_DOMAIN}|g" \
+    -e "s|__API_DOMAIN__|${API_DOMAIN}|g" \
+    -e "s|__MINIO_DOMAIN__|${MINIO_DOMAIN}|g" \
+    "${SCRIPT_DIR}/caddy/Caddyfile.template" > "${target_file}"
+}
+
+render_turnserver_conf() {
+  local target_file="$1"
+  sed \
+    -e "s|__TURN_PORT__|${TURN_PORT}|g" \
+    -e "s|__COTURN_EXTERNAL_IP__|${COTURN_EXTERNAL_IP}|g" \
+    -e "s|__EXTERNAL_IP__|${COTURN_EXTERNAL_IP}|g" \
+    -e "s|__TURN_SECRET__|${TURN_SECRET}|g" \
+    -e "s|__TURN_REALM__|${BASE_DOMAIN}|g" \
+    "${SCRIPT_DIR}/rtc/turnserver.conf.template" > "${target_file}"
+}
+
+render_livekit_yaml() {
+  local target_file="$1"
+  sed \
+    -e "s|__LIVEKIT_PORT__|${LIVEKIT_PORT}|g" \
+    -e "s|__LIVEKIT_TCP_PORT__|${LIVEKIT_TCP_PORT}|g" \
+    -e "s|__LIVEKIT_UDP_START__|${LIVEKIT_UDP_START}|g" \
+    -e "s|__LIVEKIT_UDP_END__|${LIVEKIT_UDP_END}|g" \
+    -e "s|__EXTERNAL_IP__|${PUBLIC_IP}|g" \
+    -e "s|__RTC_MAX_PARTICIPANTS__|${RTC_MAX_PARTICIPANTS}|g" \
+    -e "s|__LIVEKIT_API_KEY__|${LIVEKIT_API_KEY}|g" \
+    -e "s|__LIVEKIT_API_SECRET__|${LIVEKIT_API_SECRET}|g" \
+    "${SCRIPT_DIR}/rtc/livekit.yaml.template" > "${target_file}"
+}
+
+# 1. 检测公网 IP、机房内网 LAN_IP 与域名规划
 if [[ -z "${PUBLIC_IP}" ]]; then
+  if [[ "${IS_DRY_RUN}" -eq 1 ]]; then
+    err "--dry-run-render 模式请显式传入 --ip <公网IP>"
+  fi
   PUBLIC_IP="$(detect_public_ip)" || err "无法自动探测公网 IPv4，请通过 --ip <公网IP> 显式指定"
 fi
-if [[ -z "${BASE_DOMAIN}" ]]; then
-  BASE_DOMAIN="${PUBLIC_IP//./-}.sslip.io"
-  log "未指定自定义域名，启用零域名自动 HTTPS 模式：${BASE_DOMAIN}"
+
+if [[ -z "${LAN_IP}" ]]; then
+  LAN_IP="$(detect_lan_ip || true)"
+  if [[ -z "${LAN_IP}" ]]; then
+    LAN_IP="${PUBLIC_IP}"
+  fi
 fi
 
-WEB_DOMAIN="${BASE_DOMAIN}"
-ADMIN_DOMAIN="admin.${BASE_DOMAIN}"
-API_DOMAIN="api.${BASE_DOMAIN}"
-MINIO_DOMAIN="minio.${BASE_DOMAIN}"
+if [[ "${PUBLIC_IP}" != "${LAN_IP}" ]]; then
+  COTURN_EXTERNAL_IP="${PUBLIC_IP}/${LAN_IP}"
+else
+  COTURN_EXTERNAL_IP="${PUBLIC_IP}"
+fi
+
+if [[ -z "${BASE_DOMAIN}" ]]; then
+  if [[ -n "${WEB_DOMAIN_OVERRIDE}" ]]; then
+    BASE_DOMAIN="${WEB_DOMAIN_OVERRIDE}"
+  else
+    BASE_DOMAIN="${PUBLIC_IP//./-}.sslip.io"
+    log "未指定自定义域名，启用零域名自动 HTTPS 模式：${BASE_DOMAIN}"
+  fi
+fi
+
+WEB_DOMAIN="${WEB_DOMAIN_OVERRIDE:-${BASE_DOMAIN}}"
+ADMIN_DOMAIN="${ADMIN_DOMAIN_OVERRIDE:-admin.${BASE_DOMAIN}}"
+API_DOMAIN="${API_DOMAIN_OVERRIDE:-api.${BASE_DOMAIN}}"
+MINIO_DOMAIN="${MINIO_DOMAIN_OVERRIDE:-minio.${BASE_DOMAIN}}"
+WS_DOMAIN="${WS_DOMAIN_OVERRIDE:-${WEB_DOMAIN}}"
 
 log "目标部署规划："
 log "  公网 IP   : ${PUBLIC_IP}"
+log "  内网 IP   : ${LAN_IP}（coturn external-ip: ${COTURN_EXTERNAL_IP}）"
 log "  网页端    : https://${WEB_DOMAIN}"
 log "  审批工作台: https://${WEB_DOMAIN}/oa-web/"
 log "  下载中心  : https://${WEB_DOMAIN}/download/"
 log "  管理后台  : https://${ADMIN_DOMAIN}"
 log "  业务 API  : https://${API_DOMAIN}"
+log "  WSS 通道  : wss://${WS_DOMAIN}/ws"
 log "  对象存储  : https://${MINIO_DOMAIN}"
 log "  TCP 通道  : ${PUBLIC_IP}:5100"
 
-ensure_swap
-install_dependencies
+if [[ "${IS_DRY_RUN}" -eq 0 ]]; then
+  ensure_swap
+  install_dependencies
+fi
 
-# 2. 初始化目录与 .env
-mkdir -p "${INSTALL_DIR}" "${INSTALL_DIR}/web-dist" "${INSTALL_DIR}/manager-dist" "${INSTALL_DIR}/tsdd/configs" "${DOWNLOAD_DIR}"
-ENV_FILE="${INSTALL_DIR}/.env"
+# 2. 初始化目录与 .env 变量计算
+if [[ "${IS_DRY_RUN}" -eq 1 ]]; then
+  mkdir -p "${DRY_RUN_RENDER_DIR}" "${DRY_RUN_RENDER_DIR}/caddy" "${DRY_RUN_RENDER_DIR}/rtc" "${DRY_RUN_RENDER_DIR}/oa"
+  ENV_FILE="${DRY_RUN_RENDER_DIR}/.env"
+else
+  mkdir -p "${INSTALL_DIR}" "${INSTALL_DIR}/web-dist" "${INSTALL_DIR}/manager-dist" "${INSTALL_DIR}/tsdd/configs" "${DOWNLOAD_DIR}"
+  ENV_FILE="${INSTALL_DIR}/.env"
+fi
 
 MYSQL_ROOT_PASSWORD=""
 MYSQL_DATABASE="im"
@@ -185,7 +440,7 @@ OA_BOT_UID="u_enpu_approval"
 OA_BOT_NAME="审批通知"
 
 # 按宿主机物理内存自动计算容器资源配额与并发进程数（兼容 2C2G、4G/8G 云机及 16G/32G 物理机）
-HOST_MEM_MB="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 2048)"
+HOST_MEM_MB="$(detect_host_mem_mb)"
 if [[ "${HOST_MEM_MB}" -gt 14000 ]]; then
   MYSQL_INNODB_POOL="4096M"
   MYSQL_MAX_CONN="1000"
@@ -220,12 +475,16 @@ else
   OA_WORKERS="1"
 fi
 
-if [[ -f "${ENV_FILE}" && "${FORCE_REINIT_ENV}" -eq 0 ]]; then
+if [[ "${IS_DRY_RUN}" -eq 0 && -f "${ENV_FILE}" && "${FORCE_REINIT_ENV}" -eq 0 ]]; then
   log "检测到已有 ${ENV_FILE}，保留现有数据库、MinIO、JWT 与管理员凭据并更新域名配置..."
+  SAVED_LAN_IP="${LAN_IP}"
+  SAVED_COTURN_EXTERNAL_IP="${COTURN_EXTERNAL_IP}"
   set -a
   # shellcheck disable=SC1090
   source "${ENV_FILE}"
   set +a
+  LAN_IP="${SAVED_LAN_IP}"
+  COTURN_EXTERNAL_IP="${SAVED_COTURN_EXTERNAL_IP}"
   ADMIN_PWD="${ADMIN_PWD:-${TS_ADMINPWD:-}}"
   SMS_CODE="${TS_SMSCODE:-${SMS_CODE}}"
 fi
@@ -250,6 +509,8 @@ OA_BOT_NAME="${OA_BOT_NAME:-审批通知}"
 
 cat > "${ENV_FILE}" <<EOF
 EXTERNAL_IP=${PUBLIC_IP}
+LAN_IP=${LAN_IP}
+COTURN_EXTERNAL_IP=${COTURN_EXTERNAL_IP}
 MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
 MYSQL_DATABASE=${MYSQL_DATABASE}
 MINIO_ROOT_USER=${MINIO_ROOT_USER}
@@ -266,8 +527,8 @@ WK_WHITELISTOFFOFPERSON=false
 WK_JWT_SECRET=${WK_JWT_SECRET}
 WK_EXTERNAL_IP=${PUBLIC_IP}
 WK_EXTERNAL_TCPADDR=${PUBLIC_IP}:5100
-WK_EXTERNAL_WSADDR=wss://${WEB_DOMAIN}/ws
-WK_EXTERNAL_WSSADDR=wss://${WEB_DOMAIN}/ws
+WK_EXTERNAL_WSADDR=wss://${WS_DOMAIN}/ws
+WK_EXTERNAL_WSSADDR=wss://${WS_DOMAIN}/ws
 
 # TangSengDaoDao 业务配置
 TS_MODE=release
@@ -314,8 +575,25 @@ OA_LISTEN_PORT=${OA_LISTEN_PORT}
 OA_BOT_UID=${OA_BOT_UID}
 OA_BOT_NAME=${OA_BOT_NAME}
 EOF
-chmod 600 "${ENV_FILE}"
-ok "已生成 ${ENV_FILE}（权限 600）"
+chmod 600 "${ENV_FILE}" 2>/dev/null || true
+ok "已生成 ${ENV_FILE}（内存档位 ${HOST_MEM_MB}MB -> OA_WORKERS=${OA_WORKERS}, MYSQL_INNODB_POOL=${MYSQL_INNODB_POOL}）"
+
+# 免 root 纯配置渲染演练模式：输出全部核心配置模板并安全退出
+if [[ "${IS_DRY_RUN}" -eq 1 ]]; then
+  render_caddyfile "${DRY_RUN_RENDER_DIR}/caddy/Caddyfile"
+  render_turnserver_conf "${DRY_RUN_RENDER_DIR}/rtc/turnserver.conf"
+  render_livekit_yaml "${DRY_RUN_RENDER_DIR}/rtc/livekit.yaml"
+  sed "s|/opt/tsdd|${INSTALL_DIR}|g" "${SCRIPT_DIR}/rtc/enpu-rtc.service" > "${DRY_RUN_RENDER_DIR}/rtc/enpu-rtc.service"
+  sed "s|/opt/tsdd|${INSTALL_DIR}|g" "${SCRIPT_DIR}/rtc/enpu-livekit.service" > "${DRY_RUN_RENDER_DIR}/rtc/enpu-livekit.service"
+  if [[ -f "${SCRIPT_DIR}/oa/enpu-oa.service" ]]; then
+    sed \
+      -e "s|__INSTALL_DIR__|${INSTALL_DIR}|g" \
+      -e "s|__OA_LISTEN_PORT__|${OA_LISTEN_PORT}|g" \
+      "${SCRIPT_DIR}/oa/enpu-oa.service" > "${DRY_RUN_RENDER_DIR}/oa/enpu-oa.service"
+  fi
+  ok "纯渲染演练完成，全部配置文件已写入：${DRY_RUN_RENDER_DIR}"
+  exit 0
+fi
 
 # 3. 部署恩普方案B（雾光淡蓝）预编译网页端与管理后台
 if [[ -f "${SCRIPT_DIR}/dist/enpu-web-dist.tar.gz" ]]; then
@@ -394,40 +672,11 @@ if [[ -f "${SCRIPT_DIR}/rtc/enpu_rtc_server.py" ]]; then
     warn "未检测到预编译多人会议室前端产物 (${SCRIPT_DIR}/rtc/web_dist/index.html)"
   fi
 
-  # 6b. 安装并启动开源 LiveKit SFU 服务器 (Go 单二进制，Apache 2.0)
-  LIVEKIT_VERSION="1.8.4"
-  if [[ ! -x /usr/local/bin/livekit-server ]]; then
-    ARCH_RAW="$(uname -m)"
-    case "${ARCH_RAW}" in
-      x86_64|amd64) LK_ARCH="amd64" ;;
-      aarch64|arm64) LK_ARCH="arm64" ;;
-      *) warn "未知 CPU 架构 ${ARCH_RAW}，默认尝试 amd64 下载 livekit-server"; LK_ARCH="amd64" ;;
-    esac
-    LK_URL="https://github.com/livekit/livekit/releases/download/v${LIVEKIT_VERSION}/livekit_${LIVEKIT_VERSION}_linux_${LK_ARCH}.tar.gz"
-    log "下载并安装 LiveKit SFU v${LIVEKIT_VERSION} (${LK_ARCH})..."
-    LK_TMP="/var/tmp/livekit_${LIVEKIT_VERSION}.tar.gz"
-    if curl -fsSL --max-time 90 -o "${LK_TMP}" "${LK_URL}"; then
-      tar -xzf "${LK_TMP}" -C /usr/local/bin livekit-server
-      chmod 755 /usr/local/bin/livekit-server
-      rm -f "${LK_TMP}"
-      ok "LiveKit SFU 二进制已安装至 /usr/local/bin/livekit-server"
-    else
-      rm -f "${LK_TMP}"
-      warn "自动下载 LiveKit SFU 失败，可手动上传 livekit-server 至 /usr/local/bin/livekit-server 后重启 enpu-livekit"
-    fi
-  fi
+  # 6b. 安装并启动开源 LiveKit SFU 服务器 (Go 单二进制，支持离线与代理兜底)
+  install_livekit_binary
 
   if [[ -f "${SCRIPT_DIR}/rtc/livekit.yaml.template" ]]; then
-    sed \
-      -e "s|__LIVEKIT_PORT__|${LIVEKIT_PORT}|g" \
-      -e "s|__LIVEKIT_TCP_PORT__|${LIVEKIT_TCP_PORT}|g" \
-      -e "s|__LIVEKIT_UDP_START__|${LIVEKIT_UDP_START}|g" \
-      -e "s|__LIVEKIT_UDP_END__|${LIVEKIT_UDP_END}|g" \
-      -e "s|__EXTERNAL_IP__|${PUBLIC_IP}|g" \
-      -e "s|__RTC_MAX_PARTICIPANTS__|${RTC_MAX_PARTICIPANTS}|g" \
-      -e "s|__LIVEKIT_API_KEY__|${LIVEKIT_API_KEY}|g" \
-      -e "s|__LIVEKIT_API_SECRET__|${LIVEKIT_API_SECRET}|g" \
-      "${SCRIPT_DIR}/rtc/livekit.yaml.template" > "${INSTALL_DIR}/rtc/livekit.yaml"
+    render_livekit_yaml "${INSTALL_DIR}/rtc/livekit.yaml"
     chmod 600 "${INSTALL_DIR}/rtc/livekit.yaml"
   fi
 
@@ -454,12 +703,7 @@ if [[ -f "${SCRIPT_DIR}/rtc/enpu_rtc_server.py" ]]; then
   if [[ -f /etc/default/coturn ]]; then
     sed -i 's/^#\?TURNSERVER_ENABLED=.*/TURNSERVER_ENABLED=1/' /etc/default/coturn
   fi
-  sed \
-    -e "s|__TURN_PORT__|${TURN_PORT}|g" \
-    -e "s|__EXTERNAL_IP__|${PUBLIC_IP}|g" \
-    -e "s|__TURN_SECRET__|${TURN_SECRET}|g" \
-    -e "s|__TURN_REALM__|${BASE_DOMAIN}|g" \
-    "${SCRIPT_DIR}/rtc/turnserver.conf.template" > /etc/turnserver.conf
+  render_turnserver_conf /etc/turnserver.conf
   chmod 640 /etc/turnserver.conf
   chown root:turnserver /etc/turnserver.conf 2>/dev/null || true
   systemctl enable coturn >/dev/null 2>&1 || true
@@ -479,13 +723,13 @@ if [[ -f "${SCRIPT_DIR}/rtc/enpu_rtc_server.py" ]]; then
     sleep 1
   done
   if [[ "${RTC_READY}" -eq 1 ]]; then
-    ok "coturn (:${TURN_PORT}) 与 enpu-rtc (:${RTC_LISTEN_PORT}) 运行就绪"
+    ok "coturn (:${TURN_PORT}, external-ip=${COTURN_EXTERNAL_IP}) 与 enpu-rtc (:${RTC_LISTEN_PORT}) 运行就绪"
   else
     warn "enpu-rtc 未在 15 秒内响应，请检查 journalctl -u enpu-rtc -n 50"
   fi
 fi
 
-# 6b. 配置并启动企业组织架构、RBAC 与自定义审批流微服务 (enpu-oa)
+# 6c. 配置并启动企业组织架构、RBAC 与自定义审批流微服务 (enpu-oa)
 if [[ -f "${SCRIPT_DIR}/oa/main.py" ]]; then
   log "部署企业组织架构、RBAC 权限与审批工作流引擎 (enpu-oa) -> ${INSTALL_DIR}/oa ..."
   mkdir -p "${INSTALL_DIR}/oa" "${INSTALL_DIR}/oa/uploads" "${INSTALL_DIR}/oa/web_dist"
@@ -523,7 +767,7 @@ if [[ -f "${SCRIPT_DIR}/oa/main.py" ]]; then
     warn "未检测到预编译 OA 前端产物 (${SCRIPT_DIR}/oa/web_dist/index.html)，请先构建 clients/oa_web"
   fi
 
-  # 初始化独立 Python 虚拟环境并安装 FastAPI / SQLAlchemy / PyMySQL 等依赖
+  # 初始化独立 Python 虚拟环境并安装 FastAPI / SQLAlchemy / PyMySQL / segno 等依赖
   if [[ ! -x "${INSTALL_DIR}/oa/.venv/bin/python" ]]; then
     log "创建 enpu-oa Python 虚拟环境 (${INSTALL_DIR}/oa/.venv)..."
     python3 -m venv "${INSTALL_DIR}/oa/.venv"
@@ -563,19 +807,13 @@ if [[ -f "${CADDY_FILE}" ]] && ! grep -q "Managed by enpu-im" "${CADDY_FILE}"; t
   warn "已将原 Caddyfile 备份至 ${BACKUP_CADDY}"
 fi
 
-sed \
-  -e "s|__ACME_EMAIL__|${ACME_EMAIL}|g" \
-  -e "s|__WEB_DOMAIN__|${WEB_DOMAIN}|g" \
-  -e "s|__ADMIN_DOMAIN__|${ADMIN_DOMAIN}|g" \
-  -e "s|__API_DOMAIN__|${API_DOMAIN}|g" \
-  -e "s|__MINIO_DOMAIN__|${MINIO_DOMAIN}|g" \
-  "${SCRIPT_DIR}/caddy/Caddyfile.template" > "${CADDY_FILE}"
+render_caddyfile "${CADDY_FILE}"
 
 caddy validate --config "${CADDY_FILE}" >/dev/null
 systemctl reload caddy 2>/dev/null || systemctl restart caddy
 ok "Caddy 自动 HTTPS 网关已校验并生效"
 
-# 7. 打印交付摘要
+# 8. 打印交付摘要
 cat <<EOF
 
 ================================================================================
@@ -589,13 +827,15 @@ cat <<EOF
     ├─ 管理员账号 : superAdmin
     └─ 管理员密码 : ${ADMIN_PWD}
   业务 API     : https://${API_DOMAIN}/v1/
+  WSS 通道     : wss://${WS_DOMAIN}/ws
   对象存储     : https://${MINIO_DOMAIN}/
   原生 TCP通道 : ${PUBLIC_IP}:5100
+  机房内网 IP  : ${LAN_IP} (coturn external-ip=${COTURN_EXTERNAL_IP})
   LiveKit SFU  : wss://${API_DOMAIN}/livekit (TCP ${LIVEKIT_TCP_PORT} / UDP ${LIVEKIT_UDP_START}-${LIVEKIT_UDP_END})
   注册测试码   : ${SMS_CODE}
   配置文件位置 : ${ENV_FILE}（权限 600，请妥善保管）
 --------------------------------------------------------------------------------
-  请在云厂商安全组 / 防火墙放行以下入站端口：
+  请在路由器端口映射 / 防火墙放行以下入站端口：
     - 80/tcp                (HTTPS 证书自动签发与 HTTP 跳转)
     - 443/tcp               (HTTPS 网页端 / API / WSS / RTC信令 / LiveKit WSS / 下载站)
     - 443/udp               (HTTP/3 QUIC，可选推荐)
@@ -605,9 +845,10 @@ cat <<EOF
     - 49160-49600/udp       (WebRTC TURN 媒体中继端口段)
     - 50000-50200/udp       (LiveKit SFU 多人音视频与屏幕共享 UDP 媒体端口段)
 --------------------------------------------------------------------------------
-  推荐后续操作：
-    1. 全链路巡检 : sudo bash ${SCRIPT_DIR}/healthcheck.sh
-    2. 创建账号   : sudo bash ${SCRIPT_DIR}/scripts/create-user.sh 13800000001 Enpu2026! 测试员工A
-    3. 打包客户端 : 在 GitHub Actions 运行 build.yml，api_url 填写 https://${API_DOMAIN}
+  推荐后续操作（物理机上线必做）：
+    1. 系统调优与防攻击加固 : sudo bash ${SCRIPT_DIR}/scripts/optimize-and-harden-debian13.sh
+    2. 全链路健康巡检       : sudo bash ${SCRIPT_DIR}/healthcheck.sh
+    3. 创建测试账号         : sudo bash ${SCRIPT_DIR}/scripts/create-user.sh 13800000001 Enpu2026! 测试员工A
+    4. 打包客户端           : 在 GitHub Actions 运行 build.yml，api_url 填写 https://${API_DOMAIN}
 ================================================================================
 EOF
