@@ -60,6 +60,18 @@ SYSTEM_BOT_UIDS = {"u_enpu_approval", "fileHelper", "filehelper", "system", "u_1
 # Token 校验缓存: (uid, token) -> (expires_at, user_name)
 AUTH_CACHE: Dict[Tuple[str, str], Tuple[float, str]] = {}
 AUTH_CACHE_TTL = 60.0
+AUTH_CACHE_MAX_SIZE = 2048
+
+
+def _set_auth_cache(cache_key: Tuple[str, str], expires_at: float, user_name: str, now: float) -> None:
+    if len(AUTH_CACHE) >= AUTH_CACHE_MAX_SIZE:
+        expired = [k for k, v in list(AUTH_CACHE.items()) if v[0] <= now]
+        for k in expired:
+            AUTH_CACHE.pop(k, None)
+        if len(AUTH_CACHE) >= AUTH_CACHE_MAX_SIZE:
+            for k in list(AUTH_CACHE.keys())[: max(1, len(AUTH_CACHE) // 4)]:
+                AUTH_CACHE.pop(k, None)
+    AUTH_CACHE[cache_key] = (expires_at, user_name)
 
 # 在线连接: uid -> { conn_id: {"ws": WebSocketResponse, "device": str, "name": str} }
 CONNECTIONS: Dict[str, Dict[str, dict]] = {}
@@ -228,14 +240,14 @@ async def verify_token(session: aiohttp.ClientSession, token: str, uid: str = ""
                 if not isinstance(data, dict) or data.get("uid") != uid:
                     return False, ""
                 name = str(data.get("name") or "")
-                AUTH_CACHE[cache_key] = (now + AUTH_CACHE_TTL, name)
+                _set_auth_cache(cache_key, now + AUTH_CACHE_TTL, name, now)
                 return True, name
         else:
             url = f"{TSDD_INTERNAL_API}/v1/user/devices"
             async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=5)) as resp:
                 if resp.status != 200:
                     return False, ""
-                AUTH_CACHE[cache_key] = (now + AUTH_CACHE_TTL, "")
+                _set_auth_cache(cache_key, now + AUTH_CACHE_TTL, "", now)
                 return True, ""
     except Exception as exc:
         logger.warning("verify_token error for uid=%s: %s", uid, exc)
@@ -1181,6 +1193,8 @@ async def handle_rtc_web_static(request: web.Request) -> web.StreamResponse:
         resp.content_type = ctype
     if target.name == "index.html":
         resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    elif "assets" in target.parts and target.suffix.lower() != ".html":
+        resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     else:
         resp.headers["Cache-Control"] = "public, max-age=604800"
     resp.headers["Permissions-Policy"] = "camera=*, microphone=*, display-capture=*, fullscreen=*"

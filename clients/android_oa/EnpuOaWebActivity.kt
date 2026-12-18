@@ -218,6 +218,7 @@ class EnpuOaWebActivity : AppCompatActivity() {
 
         val wv = WebView(this).apply {
             setBackgroundColor(COLOR_BG)
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT

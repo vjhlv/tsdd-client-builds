@@ -18,6 +18,16 @@ interface EnpuOaModalState {
   instanceId: number;
 }
 
+interface EnpuOaPersistentState {
+  mounted: boolean;
+  visible: boolean;
+  tab: "approval" | "org";
+  instanceId: number;
+  uid: string;
+  token: string;
+  rect: { left: number; top: number; width: number; height: number } | null;
+}
+
 interface EnpuUpdateModalState {
   visible: boolean;
   latestVersion: string;
@@ -79,11 +89,22 @@ export class EnpuOaBridge {
   private booted = false;
   private pendingBadge = 0;
   private pollTimer: number | null = null;
+  private lastBadgeFetchAt = 0;
   private lastAuthedUid = "";
   private activeInstanceId = 0;
   private instanceSubscribers = new Set<(instId: number) => void>();
   private modalState: EnpuOaModalState = { visible: false, instanceId: 0 };
   private modalSubscribers = new Set<(s: EnpuOaModalState) => void>();
+  private persistentState: EnpuOaPersistentState = {
+    mounted: false,
+    visible: false,
+    tab: "approval",
+    instanceId: 0,
+    uid: "",
+    token: "",
+    rect: null,
+  };
+  private persistentSubscribers = new Set<(s: EnpuOaPersistentState) => void>();
   private updateState: EnpuUpdateModalState = {
     visible: false,
     latestVersion: "",
@@ -108,14 +129,22 @@ export class EnpuOaBridge {
     this.mountModalPortal();
     this.bindRealtimeListeners();
 
-    // 定时轮询同步红点与登录状态切换
+    // 定时轮询同步红点与登录状态切换（窗口最小化/隐藏时智能休眠暂停发请求）
     this.refreshBadgeFromServer();
     window.setTimeout(() => {
       this.checkForUpdates(false);
     }, 3500);
     this.pollTimer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       this.refreshBadgeFromServer();
     }, 45_000);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && Date.now() - this.lastBadgeFetchAt > 15_000) {
+          this.refreshBadgeFromServer();
+        }
+      });
+    }
   }
 
   public subscribeUpdate(listener: (s: EnpuUpdateModalState) => void): () => void {
@@ -250,18 +279,28 @@ export class EnpuOaBridge {
       return;
     }
     this.lastAuthedUid = uid;
+    this.lastBadgeFetchAt = Date.now();
     const { apiOrigin } = this.getEndpoints();
     if (!apiOrigin) return;
 
+    const reqHeaders = {
+      token,
+      Authorization: `Bearer ${token}`,
+      "X-OA-UID": uid,
+    };
+
     try {
-      const resp = await fetch(`${apiOrigin}/v1/oa/auth/me`, {
+      // 优先请求超轻量 /v1/oa/auth/badges 红点接口，若遇旧版服务端 404 自动回退 /v1/oa/auth/me
+      let resp = await fetch(`${apiOrigin}/v1/oa/auth/badges`, {
         method: "GET",
-        headers: {
-          token,
-          Authorization: `Bearer ${token}`,
-          "X-OA-UID": uid,
-        },
+        headers: reqHeaders,
       });
+      if (resp.status === 404) {
+        resp = await fetch(`${apiOrigin}/v1/oa/auth/me`, {
+          method: "GET",
+          headers: reqHeaders,
+        });
+      }
       if (!resp.ok) return;
       const data = await resp.json();
       const badge =
@@ -271,6 +310,77 @@ export class EnpuOaBridge {
       this.setBadgeCount(badge);
     } catch (_e) {
       // 网络波动或离线启动时静默忽略
+    }
+  }
+
+  public subscribePersistent(fn: (s: EnpuOaPersistentState) => void): () => void {
+    this.persistentSubscribers.add(fn);
+    fn(this.persistentState);
+    return () => {
+      this.persistentSubscribers.delete(fn);
+    };
+  }
+
+  private emitPersistent(patch: Partial<EnpuOaPersistentState>): void {
+    this.persistentState = { ...this.persistentState, ...patch };
+    this.persistentSubscribers.forEach((fn) => {
+      try {
+        fn(this.persistentState);
+      } catch (_e) {}
+    });
+  }
+
+  public activatePersistentRoute(
+    tab: "approval" | "org",
+    instanceId: number,
+    rect: { left: number; top: number; width: number; height: number } | null
+  ): void {
+    const uid = (WKApp.loginInfo?.uid || "").trim();
+    const token = (WKApp.loginInfo?.token || "").trim();
+    if (!uid || !token) {
+      this.emitPersistent({ mounted: false, visible: false, uid: "", token: "", rect: null });
+      return;
+    }
+    const alreadyMountedSameUser =
+      this.persistentState.mounted && this.persistentState.uid === uid && this.persistentState.token === token;
+
+    this.emitPersistent({
+      mounted: true,
+      visible: true,
+      tab,
+      instanceId,
+      uid,
+      token,
+      rect: rect || this.persistentState.rect,
+    });
+
+    if (alreadyMountedSameUser) {
+      // 已保活的单实例 iframe 无需重新加载，直接 postMessage 0ms 切换页签与定位审批单
+      this.broadcastToOaFrames({
+        type: "ENPU_OA_SWITCH_TAB",
+        tab,
+        instance_id: tab === "approval" ? instanceId : 0,
+      });
+    }
+  }
+
+  public updatePersistentRect(rect: { left: number; top: number; width: number; height: number }): void {
+    const cur = this.persistentState.rect;
+    if (
+      cur &&
+      Math.abs(cur.left - rect.left) < 1 &&
+      Math.abs(cur.top - rect.top) < 1 &&
+      Math.abs(cur.width - rect.width) < 1 &&
+      Math.abs(cur.height - rect.height) < 1
+    ) {
+      return;
+    }
+    this.emitPersistent({ rect });
+  }
+
+  public hidePersistentRoute(): void {
+    if (this.persistentState.visible) {
+      this.emitPersistent({ visible: false });
     }
   }
 
@@ -392,6 +502,7 @@ export class EnpuOaBridge {
     }
     ReactDOM.render(
       <>
+        <EnpuOaPersistentHost />
         <EnpuOaDetailModal />
         <EnpuAppUpdateModal />
       </>,
@@ -478,20 +589,78 @@ export class EnpuOaBridge {
   }
 }
 
-const EnpuOaRouteView: React.FC<{ tab: "approval" | "org" }> = ({ tab }) => {
-  const [uid, setUid] = useState<string>(() => WKApp.loginInfo?.uid || "");
-  const [token, setToken] = useState<string>(() => WKApp.loginInfo?.token || "");
-  const [targetInstId, setTargetInstId] = useState<number>(0);
+const EnpuOaPersistentHost: React.FC = () => {
+  const [st, setSt] = useState<EnpuOaPersistentState>({
+    mounted: false,
+    visible: false,
+    tab: "approval",
+    instanceId: 0,
+    uid: "",
+    token: "",
+    rect: null,
+  });
+  const [modal, setModal] = useState<EnpuOaModalState>({ visible: false, instanceId: 0 });
+  const initialSrcRef = React.useRef<{ uid: string; token: string; src: string }>({
+    uid: "",
+    token: "",
+    src: "",
+  });
 
   useEffect(() => {
-    const syncTimer = window.setInterval(() => {
-      const curUid = WKApp.loginInfo?.uid || "";
-      const curToken = WKApp.loginInfo?.token || "";
-      setUid((prev) => (prev === curUid ? prev : curUid));
-      setToken((prev) => (prev === curToken ? prev : curToken));
-    }, 1500);
-    return () => window.clearInterval(syncTimer);
+    const u1 = EnpuOaBridge.shared.subscribePersistent(setSt);
+    const u2 = EnpuOaBridge.shared.subscribeModal(setModal);
+    return () => {
+      u1();
+      u2();
+    };
   }, []);
+
+  if (!st.mounted || !st.uid || !st.token) {
+    initialSrcRef.current = { uid: "", token: "", src: "" };
+    return null;
+  }
+
+  if (initialSrcRef.current.uid !== st.uid || initialSrcRef.current.token !== st.token || !initialSrcRef.current.src) {
+    initialSrcRef.current = {
+      uid: st.uid,
+      token: st.token,
+      src: EnpuOaBridge.shared.buildIframeUrl(st.tab, st.tab === "approval" ? st.instanceId : 0),
+    };
+  }
+
+  const showLayer = st.visible && !modal.visible && st.rect && st.rect.width > 0 && st.rect.height > 0;
+
+  return (
+    <div
+      style={{
+        position: "fixed",
+        left: st.rect ? st.rect.left : 0,
+        top: st.rect ? st.rect.top : 0,
+        width: st.rect ? st.rect.width : 0,
+        height: st.rect ? st.rect.height : 0,
+        zIndex: 18,
+        background: "#EFF3F8",
+        visibility: showLayer ? "visible" : "hidden",
+        pointerEvents: showLayer ? "auto" : "none",
+      }}
+    >
+      <iframe
+        key={`persist-${st.uid}`}
+        className="enpu-oa-iframe"
+        src={initialSrcRef.current.src}
+        title="恩普审批工作台与组织架构"
+        allow="clipboard-read; clipboard-write"
+      />
+    </div>
+  );
+};
+
+const EnpuOaRouteView: React.FC<{ tab: "approval" | "org" }> = ({ tab }) => {
+  const hostRef = React.useRef<HTMLDivElement | null>(null);
+  const [targetInstId, setTargetInstId] = useState<number>(0);
+  const [hasCred, setHasCred] = useState<boolean>(() =>
+    Boolean((WKApp.loginInfo?.uid || "").trim() && (WKApp.loginInfo?.token || "").trim())
+  );
 
   useEffect(() => {
     if (tab !== "approval") return;
@@ -500,24 +669,71 @@ const EnpuOaRouteView: React.FC<{ tab: "approval" | "org" }> = ({ tab }) => {
     });
   }, [tab]);
 
-  const src =
-    uid && token
-      ? EnpuOaBridge.shared.buildIframeUrl(tab, tab === "approval" ? targetInstId : 0)
-      : "";
+  useEffect(() => {
+    const syncPositionAndActivate = () => {
+      const ok = Boolean((WKApp.loginInfo?.uid || "").trim() && (WKApp.loginInfo?.token || "").trim());
+      setHasCred(ok);
+      const el = hostRef.current;
+      if (!el || !ok) return;
+      const r = el.getBoundingClientRect();
+      EnpuOaBridge.shared.activatePersistentRoute(tab, tab === "approval" ? targetInstId : 0, {
+        left: r.left,
+        top: r.top,
+        width: r.width,
+        height: r.height,
+      });
+    };
+
+    syncPositionAndActivate();
+
+    const el = hostRef.current;
+    let ro: ResizeObserver | null = null;
+    if (el && typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => {
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          EnpuOaBridge.shared.updatePersistentRect({
+            left: r.left,
+            top: r.top,
+            width: r.width,
+            height: r.height,
+          });
+        }
+      });
+      ro.observe(el);
+    }
+
+    const onResize = () => {
+      if (!hostRef.current) return;
+      const r = hostRef.current.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        EnpuOaBridge.shared.updatePersistentRect({
+          left: r.left,
+          top: r.top,
+          width: r.width,
+          height: r.height,
+        });
+      }
+    };
+    window.addEventListener("resize", onResize);
+
+    // 仅在尚未拿到登录凭证时轻度重试，避免长期空转定时器
+    let credTimer: number | null = null;
+    if (!hasCred) {
+      credTimer = window.setInterval(syncPositionAndActivate, 1500);
+    }
+
+    return () => {
+      if (ro) ro.disconnect();
+      window.removeEventListener("resize", onResize);
+      if (credTimer !== null) window.clearInterval(credTimer);
+      EnpuOaBridge.shared.hidePersistentRoute();
+    };
+  }, [tab, targetInstId, hasCred]);
 
   return (
-    <div className="enpu-oa-route-host">
-      {src ? (
-        <iframe
-          key={`${tab}-${uid}-${targetInstId}`}
-          className="enpu-oa-iframe"
-          src={src}
-          title={tab === "approval" ? "恩普审批工作台" : "恩普企业组织架构"}
-          allow="clipboard-read; clipboard-write"
-        />
-      ) : (
-        <div className="enpu-oa-empty-tip">正在加载企业工作台身份凭证...</div>
-      )}
+    <div ref={hostRef} className="enpu-oa-route-host">
+      {!hasCred && <div className="enpu-oa-empty-tip">正在加载企业工作台身份凭证...</div>}
     </div>
   );
 };

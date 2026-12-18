@@ -208,83 +208,151 @@ def build_dept_tree(db: Session, include_disabled: bool = False) -> list[dict[st
     return roots
 
 
+def batch_get_member_details(
+    db: Session,
+    members: list[OrgMember],
+    viewer_uid: str = "",
+    can_manage_org: bool = False,
+    im_info_map: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """批量预取员工多部门、岗位、RBAC 角色、直属上级与 IM 账号信息（固定 O(1) 条 SQL 彻底消除 N+1 风暴）"""
+    if not members:
+        return []
+
+    uids = [m.uid for m in members]
+    member_by_uid = {m.uid: m for m in members}
+
+    # 1. 批量加载部门关联与部门表
+    dept_links = db.scalars(select(OrgMemberDept).where(OrgMemberDept.uid.in_(uids))).all()
+    dept_ids = {lk.dept_id for lk in dept_links}
+    depts_map = (
+        {d.id: d for d in db.scalars(select(OrgDept).where(OrgDept.id.in_(dept_ids))).all()}
+        if dept_ids
+        else {}
+    )
+    dept_links_by_uid: dict[str, list[OrgMemberDept]] = {}
+    for lk in dept_links:
+        dept_links_by_uid.setdefault(lk.uid, []).append(lk)
+
+    # 2. 批量加载岗位关联与岗位表
+    post_links = db.scalars(select(OrgMemberPost).where(OrgMemberPost.uid.in_(uids))).all()
+    post_ids = {lk.post_id for lk in post_links}
+    posts_map = (
+        {p.id: p for p in db.scalars(select(OrgPost).where(OrgPost.id.in_(post_ids))).all()}
+        if post_ids
+        else {}
+    )
+    post_ids_by_uid: dict[str, list[int]] = {}
+    for lk in post_links:
+        post_ids_by_uid.setdefault(lk.uid, []).append(lk.post_id)
+
+    # 3. 批量加载角色关联与启用角色表
+    role_links = db.scalars(select(RbacUserRole).where(RbacUserRole.uid.in_(uids))).all()
+    role_ids = {lk.role_id for lk in role_links}
+    roles_map = (
+        {
+            r.id: r
+            for r in db.scalars(select(RbacRole).where(RbacRole.id.in_(role_ids), RbacRole.status == 1)).all()
+        }
+        if role_ids
+        else {}
+    )
+    role_ids_by_uid: dict[str, list[int]] = {}
+    for lk in role_links:
+        role_ids_by_uid.setdefault(lk.uid, []).append(lk.role_id)
+
+    # 4. 批量加载直属上级姓名（已在本批次中的直接复用）
+    missing_leader_uids = {
+        m.direct_leader_uid
+        for m in members
+        if m.direct_leader_uid and m.direct_leader_uid not in member_by_uid
+    }
+    extra_leaders: dict[str, str] = {}
+    if missing_leader_uids:
+        for lid, lname in db.execute(
+            select(OrgMember.uid, OrgMember.real_name).where(OrgMember.uid.in_(missing_leader_uids))
+        ).all():
+            extra_leaders[str(lid)] = str(lname or "")
+
+    # 5. 批量加载 IM 账号绑定信息
+    resolved_im_map = im_info_map if im_info_map is not None else batch_query_im_accounts(db, uids)
+
+    results: list[dict[str, Any]] = []
+    for member in members:
+        primary_dept_id = 0
+        primary_dept_name = ""
+        dept_items: list[dict[str, Any]] = []
+        for lk in dept_links_by_uid.get(member.uid, []):
+            d = depts_map.get(lk.dept_id)
+            if not d:
+                continue
+            if lk.is_primary == 1 or primary_dept_id == 0:
+                primary_dept_id = d.id
+                primary_dept_name = d.name
+            dept_items.append(
+                {
+                    "dept_id": d.id,
+                    "dept_name": d.name,
+                    "is_primary": lk.is_primary,
+                    "is_leader": lk.is_leader,
+                }
+            )
+
+        posts = [posts_map[pid] for pid in post_ids_by_uid.get(member.uid, []) if pid in posts_map]
+        roles = [roles_map[rid] for rid in role_ids_by_uid.get(member.uid, []) if rid in roles_map]
+
+        mask_mobile = (not can_manage_org) and (member.uid != viewer_uid)
+        mobile_val = member.mobile
+        if mask_mobile and member.hide_mobile == 1 and len(mobile_val) >= 7:
+            mobile_val = f"{mobile_val[:3]}****{mobile_val[-4:]}"
+
+        direct_leader_name = ""
+        if member.direct_leader_uid:
+            if member.direct_leader_uid in member_by_uid:
+                direct_leader_name = member_by_uid[member.direct_leader_uid].real_name
+            else:
+                direct_leader_name = extra_leaders.get(member.direct_leader_uid, "")
+
+        im_info = resolved_im_map.get(member.uid)
+        results.append(
+            {
+                "uid": member.uid,
+                "emp_no": member.emp_no,
+                "real_name": member.real_name,
+                "mobile": mobile_val,
+                "email": member.email,
+                "avatar": member.avatar,
+                "job_title": member.job_title,
+                "rank_level": member.rank_level,
+                "direct_leader_uid": member.direct_leader_uid,
+                "direct_leader_name": direct_leader_name,
+                "employment_status": member.employment_status,
+                "joined_date": member.joined_date,
+                "hide_mobile": member.hide_mobile,
+                "im_bound": bool(im_info),
+                "im_short_no": str(im_info.get("im_short_no") or "") if im_info else "",
+                "im_status": int(im_info.get("im_status", 1)) if im_info else -1,
+                "sex": int(im_info.get("sex", 1)) if im_info else 1,
+                "primary_dept_id": primary_dept_id,
+                "primary_dept_name": primary_dept_name,
+                "depts": dept_items,
+                "posts": [{"id": p.id, "code": p.code, "name": p.name} for p in posts],
+                "roles": [{"id": r.id, "code": r.code, "name": r.name, "data_scope": r.data_scope} for r in roles],
+            }
+        )
+    return results
+
+
 def get_member_detail_dict(
     db: Session,
     member: OrgMember,
     mask_mobile_for_viewer: bool = False,
     im_info_map: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    dept_links = db.scalars(select(OrgMemberDept).where(OrgMemberDept.uid == member.uid)).all()
-    dept_ids = [x.dept_id for x in dept_links]
-    depts_map = (
-        {d.id: d for d in db.scalars(select(OrgDept).where(OrgDept.id.in_(dept_ids))).all()}
-        if dept_ids
-        else {}
-    )
-    primary_dept_id = 0
-    primary_dept_name = ""
-    dept_items = []
-    for lk in dept_links:
-        d = depts_map.get(lk.dept_id)
-        if not d:
-            continue
-        if lk.is_primary == 1 or primary_dept_id == 0:
-            primary_dept_id = d.id
-            primary_dept_name = d.name
-        dept_items.append(
-            {
-                "dept_id": d.id,
-                "dept_name": d.name,
-                "is_primary": lk.is_primary,
-                "is_leader": lk.is_leader,
-            }
-        )
-
-    post_links = db.scalars(select(OrgMemberPost).where(OrgMemberPost.uid == member.uid)).all()
-    post_ids = [x.post_id for x in post_links]
-    posts = (
-        db.scalars(select(OrgPost).where(OrgPost.id.in_(post_ids))).all()
-        if post_ids
-        else []
-    )
-
-    role_links = db.scalars(select(RbacUserRole).where(RbacUserRole.uid == member.uid)).all()
-    role_ids = [x.role_id for x in role_links]
-    roles = (
-        db.scalars(select(RbacRole).where(RbacRole.id.in_(role_ids), RbacRole.status == 1)).all()
-        if role_ids
-        else []
-    )
-
-    mobile_val = member.mobile
-    if mask_mobile_for_viewer and member.hide_mobile == 1 and len(mobile_val) >= 7:
-        mobile_val = f"{mobile_val[:3]}****{mobile_val[-4:]}"
-
-    direct_leader = db.get(OrgMember, member.direct_leader_uid) if member.direct_leader_uid else None
-    resolved_im_map = im_info_map if im_info_map is not None else batch_query_im_accounts(db, [member.uid])
-    im_info = resolved_im_map.get(member.uid)
-
-    return {
-        "uid": member.uid,
-        "emp_no": member.emp_no,
-        "real_name": member.real_name,
-        "mobile": mobile_val,
-        "email": member.email,
-        "avatar": member.avatar,
-        "job_title": member.job_title,
-        "rank_level": member.rank_level,
-        "direct_leader_uid": member.direct_leader_uid,
-        "direct_leader_name": direct_leader.real_name if direct_leader else "",
-        "employment_status": member.employment_status,
-        "joined_date": member.joined_date,
-        "hide_mobile": member.hide_mobile,
-        "im_bound": bool(im_info),
-        "im_short_no": str(im_info.get("im_short_no") or "") if im_info else "",
-        "im_status": int(im_info.get("im_status", 1)) if im_info else -1,
-        "sex": int(im_info.get("sex", 1)) if im_info else 1,
-        "primary_dept_id": primary_dept_id,
-        "primary_dept_name": primary_dept_name,
-        "depts": dept_items,
-        "posts": [{"id": p.id, "code": p.code, "name": p.name} for p in posts],
-        "roles": [{"id": r.id, "code": r.code, "name": r.name, "data_scope": r.data_scope} for r in roles],
-    }
+    return batch_get_member_details(
+        db=db,
+        members=[member],
+        viewer_uid="" if mask_mobile_for_viewer else member.uid,
+        can_manage_org=not mask_mobile_for_viewer,
+        im_info_map=im_info_map,
+    )[0]

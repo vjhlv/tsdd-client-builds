@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from ..auth import CurrentUser, get_current_user, require_perm
+from ..auth import CurrentUser, get_current_user, invalidate_security_cache, require_perm
 from ..db import get_db
 from ..models import (
     OrgMember,
@@ -165,6 +165,7 @@ def create_role(
     db.flush()
     _bind_role_menus(db, role.id, body.perm_codes)
     db.commit()
+    invalidate_security_cache()
     return {"id": role.id, "code": role.code, "name": role.name}
 
 
@@ -192,6 +193,7 @@ def update_role(
 
     _bind_role_menus(db, role.id, body.perm_codes)
     db.commit()
+    invalidate_security_cache()
     return {"id": role.id, "code": role.code, "name": role.name}
 
 
@@ -214,6 +216,7 @@ def delete_role(
     db.execute(delete(RbacRoleMenu).where(RbacRoleMenu.role_id == role_id))
     db.delete(role)
     db.commit()
+    invalidate_security_cache()
     return {"deleted": role_id}
 
 
@@ -241,4 +244,5 @@ def assign_role_members(
     for u in valid_members:
         db.add(RbacUserRole(uid=u, role_id=role_id))
     db.commit()
+    invalidate_security_cache()
     return {"role_id": role_id, "member_count": len(valid_members)}

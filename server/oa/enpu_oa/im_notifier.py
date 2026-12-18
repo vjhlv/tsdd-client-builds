@@ -7,6 +7,7 @@ WuKongIM v2「审批通知」系统号实时消息卡片推送服务
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
 from typing import Any
@@ -21,6 +22,28 @@ logger = logging.getLogger("enpu-oa.im")
 
 # 记录最近发送的通知（便于单元测试断言与运行期审计）
 RECENT_NOTIFICATIONS: list[dict[str, Any]] = []
+
+# 复用 HTTP Keep-Alive 连接池 + 后台异步线程池推送 WuKongIM 卡片，避免阻塞审批提交与同意主请求
+_NOTIFY_HTTP_CLIENT = httpx.Client(
+    timeout=3.0,
+    limits=httpx.Limits(max_keepalive_connections=16, max_connections=32),
+)
+_NOTIFY_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="enpu-oa-im")
+
+
+def _dispatch_wukongim_batch(endpoint: str, bot_uid: str, targets: list[str], b64_payload: str) -> None:
+    try:
+        for uid in targets:
+            body = {
+                "header": {"no_persist": 0, "red_dot": 1, "sync_once": 0},
+                "from_uid": bot_uid,
+                "channel_id": uid,
+                "channel_type": 1,
+                "payload": b64_payload,
+            }
+            _NOTIFY_HTTP_CLIENT.post(endpoint, json=body)
+    except Exception as exc:
+        logger.debug("WuKongIM 消息推送暂不可达（本地/离线模式可忽略）: %s", exc)
 
 
 def ensure_approval_bot_in_tsdd(db: Session, settings: OaSettings) -> None:
@@ -139,16 +162,4 @@ def send_approval_notification(
         return
 
     endpoint = f"{settings.wukongim_api_url}/message/send"
-    try:
-        with httpx.Client(timeout=3.0) as client:
-            for uid in targets:
-                body = {
-                    "header": {"no_persist": 0, "red_dot": 1, "sync_once": 0},
-                    "from_uid": settings.approval_bot_uid,
-                    "channel_id": uid,
-                    "channel_type": 1,
-                    "payload": b64_payload,
-                }
-                client.post(endpoint, json=body)
-    except Exception as exc:
-        logger.debug("WuKongIM 消息推送暂不可达（本地/离线模式可忽略）: %s", exc)
+    _NOTIFY_EXECUTOR.submit(_dispatch_wukongim_batch, endpoint, settings.approval_bot_uid, targets, b64_payload)

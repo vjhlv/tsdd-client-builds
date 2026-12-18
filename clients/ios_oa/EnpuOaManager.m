@@ -13,6 +13,15 @@ NS_ASSUME_NONNULL_BEGIN
 static NSString * const kEnpuOaScriptHandlerName = @"enpuOaBridge";
 static NSString * const kEnpuOaApprovalBotUid = @"u_enpu_approval";
 
+static WKProcessPool *enpuOaSharedProcessPool(void) {
+    static WKProcessPool *pool = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        pool = [[WKProcessPool alloc] init];
+    });
+    return pool;
+}
+
 #pragma mark - 内部静态辅助函数（独立 enpuOa 前缀避免 Unity Build 符号冲突）
 
 static UIColor *enpuOaColorHex(uint32_t hex, CGFloat alpha) {
@@ -247,6 +256,7 @@ static UIViewController * _Nullable enpuOaTopViewController(void) {
 
     // 3. WKWebView + WKScriptMessageHandler (enpuOaBridge)
     WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
+    cfg.processPool = enpuOaSharedProcessPool();
     cfg.websiteDataStore = [WKWebsiteDataStore defaultDataStore];
     cfg.allowsInlineMediaPlayback = YES;
     WKUserContentController *ucc = [[WKUserContentController alloc] init];
@@ -575,6 +585,10 @@ completionHandler:(void (^)(BOOL))completionHandler {
     dispatch_async(dispatch_get_main_queue(), ^{
         [self refreshBadgeFromServer];
         [self syncFloatingEntryAttachment];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            // 空闲预热共享 WKProcessPool，减少首次点击进入工作台的 WebContent 进程冷启动延迟
+            (void)enpuOaSharedProcessPool();
+        });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             [self checkAppUpdateManual:NO];
         });
@@ -999,7 +1013,15 @@ completionHandler:(void (^)(BOOL))completionHandler {
         return;
     }
 
-    NSString *urlStr = [NSString stringWithFormat:@"%@/v1/oa/auth/me?uid=%@", rawApi, enpuOaQueryEncode(uid)];
+    [self fetchBadgeWithOrigin:rawApi uid:uid token:token path:@"/v1/oa/auth/badges" allowFallback:YES];
+}
+
+- (void)fetchBadgeWithOrigin:(NSString *)rawApi
+                         uid:(NSString *)uid
+                       token:(NSString *)token
+                        path:(NSString *)path
+               allowFallback:(BOOL)allowFallback {
+    NSString *urlStr = [NSString stringWithFormat:@"%@%@?uid=%@", rawApi, path, enpuOaQueryEncode(uid)];
     NSURL *url = [NSURL URLWithString:urlStr];
     if (!url) {
         return;
@@ -1015,10 +1037,20 @@ completionHandler:(void (^)(BOOL))completionHandler {
     __weak typeof(self) weakSelf = self;
     NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:req
                                                                  completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error) {
-        if (error || !data) {
+        if (error) {
             return;
         }
-        if ([response isKindOfClass:[NSHTTPURLResponse class]] && ((NSHTTPURLResponse *)response).statusCode != 200) {
+        if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
+            NSInteger code = ((NSHTTPURLResponse *)response).statusCode;
+            if (code == 404 && allowFallback) {
+                [weakSelf fetchBadgeWithOrigin:rawApi uid:uid token:token path:@"/v1/oa/auth/me" allowFallback:NO];
+                return;
+            }
+            if (code != 200) {
+                return;
+            }
+        }
+        if (!data) {
             return;
         }
         id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];

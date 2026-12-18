@@ -257,6 +257,8 @@ class WfInstance(Base):
         Index("idx_enpu_wf_inst_dept", "initiator_dept_id"),
         Index("idx_enpu_wf_inst_status", "status"),
         Index("idx_enpu_wf_inst_tpl", "template_id"),
+        Index("idx_enpu_wf_inst_dept_status_time", "initiator_dept_id", "status", "submitted_at"),
+        Index("idx_enpu_wf_inst_init_status", "initiator_uid", "status"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

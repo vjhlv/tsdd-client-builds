@@ -54,11 +54,13 @@ def test_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> OaSettings
 def client(test_settings: OaSettings):
     RECENT_NOTIFICATIONS.clear()
     oa_auth._TSDD_AUTH_CACHE.clear()
+    oa_auth.invalidate_security_cache()
     app = create_app(test_settings)
     with TestClient(app) as tc:
         yield tc
     RECENT_NOTIFICATIONS.clear()
     oa_auth._TSDD_AUTH_CACHE.clear()
+    oa_auth.invalidate_security_cache()
 
 
 @pytest.fixture()

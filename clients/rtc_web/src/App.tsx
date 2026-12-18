@@ -3,6 +3,7 @@ import {
   LocalVideoTrack,
   Participant,
   RemoteParticipant,
+  RemoteTrackPublication,
   Room,
   RoomEvent,
   Track,
@@ -635,6 +636,18 @@ export default function App() {
     const next = !screenOn;
     try {
       await lk.localParticipant.setScreenShareEnabled(next, { audio: false });
+      if (next) {
+        // 屏幕共享开启文字清晰优先（detail），PPT/报表/代码边缘锐利且静止画面码率极低
+        const screenPub = lk.localParticipant.getTrackPublication(Track.Source.ScreenShare);
+        const rawTrack = screenPub?.track?.mediaStreamTrack;
+        if (rawTrack && "contentHint" in rawTrack) {
+          try {
+            (rawTrack as MediaStreamTrack & { contentHint: string }).contentHint = "detail";
+          } catch {
+            // 忽略浏览器不支持该属性
+          }
+        }
+      }
       setScreenOn(next);
       syncParticipants();
       if (next) {
@@ -751,6 +764,43 @@ export default function App() {
   const totalPages = Math.max(1, Math.ceil(participants.length / pageSize));
   const safePage = Math.min(pageIndex, totalPages - 1);
   const pageParticipants = participants.slice(safePage * pageSize, (safePage + 1) * pageSize);
+
+  // 超过 1 页（10~25 人大会议）时自动暂停订阅非当前可见页的远端摄像头视频流（始终保留语音与屏幕共享），显著降低解码耗电与带宽
+  useEffect(() => {
+    if (status !== "connected") return;
+    const visibleIds = new Set<string>();
+    if (effectiveSpotlight) {
+      if (activeScreenShare?.participant?.identity) {
+        visibleIds.add(activeScreenShare.participant.identity);
+      }
+      if (pinnedParticipant?.identity) {
+        visibleIds.add(pinnedParticipant.identity);
+      }
+      for (const p of participants.slice(0, 6)) {
+        visibleIds.add(p.identity);
+      }
+    } else {
+      for (const p of pageParticipants) {
+        visibleIds.add(p.identity);
+      }
+    }
+
+    const needThrottle = participants.length > pageSize;
+    for (const p of participants) {
+      if (!(p instanceof RemoteParticipant)) continue;
+      const camPub = p.getTrackPublication(Track.Source.Camera);
+      if (camPub instanceof RemoteTrackPublication) {
+        const shouldSub = !needThrottle || visibleIds.has(p.identity);
+        if (camPub.isSubscribed !== shouldSub) {
+          try {
+            camPub.setSubscribed(shouldSub);
+          } catch {
+            // 忽略切流瞬态异常
+          }
+        }
+      }
+    }
+  }, [status, participants, safePage, effectiveSpotlight, pinnedParticipant, activeScreenShare, pageParticipants, trackTick]);
 
   const gridColsClass =
     pageParticipants.length <= 1

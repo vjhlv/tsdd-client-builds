@@ -20,12 +20,20 @@ import {
   OaApiClient,
   saveAuthSession,
 } from "./api";
-import { AdminOrgRbacView } from "./components/AdminOrgRbacView";
 import { ApprovalWorkspace } from "./components/ApprovalWorkspace";
-import { FlowDesignerView } from "./components/FlowDesignerView";
 import { OrgDirectoryView } from "./components/OrgDirectoryView";
-import { ReleaseManagerView } from "./components/ReleaseManagerView";
 import { DeptNode, MemberProfile, UserContextResponse } from "./types";
+
+// 后台重型设计器与组织权限模块按需异步懒加载，普通员工进入工作台首屏 JS 体积大幅瘦身
+const AdminOrgRbacView = React.lazy(() =>
+  import("./components/AdminOrgRbacView").then((m) => ({ default: m.AdminOrgRbacView }))
+);
+const FlowDesignerView = React.lazy(() =>
+  import("./components/FlowDesignerView").then((m) => ({ default: m.FlowDesignerView }))
+);
+const ReleaseManagerView = React.lazy(() =>
+  import("./components/ReleaseManagerView").then((m) => ({ default: m.ReleaseManagerView }))
+);
 
 type NavTabKey = "approval" | "org" | "designer" | "admin" | "releases";
 
@@ -576,36 +584,44 @@ export const App: React.FC = () => {
           />
         )}
 
-        {activeTab === "designer" && showDesignerTab && (
-          <FlowDesignerView
-            api={apiRef.current}
-            userCtx={userCtx}
-            members={members}
-            deptTree={deptTree}
-            onRefreshContext={refreshUserContext}
-            onToast={showToast}
-          />
-        )}
+        <React.Suspense
+          fallback={
+            <div className="oa-card" style={{ padding: 40, textAlign: "center", color: "#64748B", fontWeight: 600 }}>
+              正在加载管理模块...
+            </div>
+          }
+        >
+          {activeTab === "designer" && showDesignerTab && (
+            <FlowDesignerView
+              api={apiRef.current}
+              userCtx={userCtx}
+              members={members}
+              deptTree={deptTree}
+              onRefreshContext={refreshUserContext}
+              onToast={showToast}
+            />
+          )}
 
-        {activeTab === "admin" && showAdminOrgTab && (
-          <AdminOrgRbacView
-            api={apiRef.current}
-            userCtx={userCtx}
-            members={members}
-            deptTree={deptTree}
-            onReloadOrgData={reloadOrgData}
-            onToast={showToast}
-          />
-        )}
+          {activeTab === "admin" && showAdminOrgTab && (
+            <AdminOrgRbacView
+              api={apiRef.current}
+              userCtx={userCtx}
+              members={members}
+              deptTree={deptTree}
+              onReloadOrgData={reloadOrgData}
+              onToast={showToast}
+            />
+          )}
 
-        {activeTab === "releases" && (
-          <ReleaseManagerView
-            api={apiRef.current}
-            userCtx={userCtx}
-            onVersionChanged={(v) => setLiveVersion(v)}
-            onToast={showToast}
-          />
-        )}
+          {activeTab === "releases" && (
+            <ReleaseManagerView
+              api={apiRef.current}
+              userCtx={userCtx}
+              onVersionChanged={(v) => setLiveVersion(v)}
+              onToast={showToast}
+            />
+          )}
+        </React.Suspense>
       </main>
     </div>
   );

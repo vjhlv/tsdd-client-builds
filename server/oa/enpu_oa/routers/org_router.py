@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
-from ..auth import CurrentUser, get_current_user, require_perm
+from ..auth import CurrentUser, get_current_user, invalidate_security_cache, require_perm
 from ..config import OaSettings, build_settings
 from ..db import get_db
 from ..im_account_service import (
@@ -32,6 +32,7 @@ from ..models import (
     WfTask,
 )
 from ..org_service import (
+    batch_get_member_details,
     build_dept_tree,
     compute_ancestors,
     get_descendant_dept_ids,
@@ -157,6 +158,7 @@ def create_dept(
             )
 
     db.commit()
+    invalidate_security_cache()
     return {"id": dept.id, "name": dept.name, "ancestors": dept.ancestors}
 
 
@@ -229,6 +231,7 @@ def update_dept(
                 db.add(RbacUserRole(uid=dept.leader_uid, role_id=mgr_role.id))
 
     db.commit()
+    invalidate_security_cache()
     return {"id": dept.id, "name": dept.name, "ancestors": dept.ancestors}
 
 
@@ -260,6 +263,7 @@ def delete_dept(
 
     db.delete(dept)
     db.commit()
+    invalidate_security_cache()
     return {"deleted": dept_id}
 
 
@@ -304,15 +308,13 @@ def list_members(
     members = db.scalars(stmt.order_by(OrgMember.rank_level.desc(), OrgMember.emp_no.asc())).all()
     can_manage_org = user.has_perm("org:member:manage")
     im_info_map = batch_query_im_accounts(db, [m.uid for m in members])
-    items = [
-        get_member_detail_dict(
-            db,
-            m,
-            mask_mobile_for_viewer=(not can_manage_org and m.uid != user.uid),
-            im_info_map=im_info_map,
-        )
-        for m in members
-    ]
+    items = batch_get_member_details(
+        db=db,
+        members=members,
+        viewer_uid=user.uid,
+        can_manage_org=can_manage_org,
+        im_info_map=im_info_map,
+    )
     if im_status is not None:
         items = [it for it in items if int(it.get("im_status", -1)) == im_status]
     return {"items": items, "total": len(items)}
@@ -472,6 +474,7 @@ def create_member(
     if member.employment_status == 3 and want_im:
         set_im_account_status(db, settings, member.uid, 0)
     db.commit()
+    invalidate_security_cache()
     return get_member_detail_dict(db, member)
 
 
@@ -564,6 +567,7 @@ def update_member(
         set_im_account_status(db, settings, member.uid, 1)
 
     db.commit()
+    invalidate_security_cache()
     return get_member_detail_dict(db, member)
 
 
@@ -618,6 +622,7 @@ def sync_im_users(
 ) -> dict[str, Any]:
     settings: OaSettings = getattr(request.app.state, "settings", None) or build_settings()
     synced = sync_users_from_tsdd_mysql(db, bot_uid=settings.approval_bot_uid)
+    invalidate_security_cache()
     return {"synced_count": synced}
 
 

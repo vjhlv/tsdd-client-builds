@@ -34,6 +34,38 @@ from .org_service import ensure_member_registered, get_descendant_dept_ids
 # (uid, token) -> (expires_at, user_name, phone)
 _TSDD_AUTH_CACHE: dict[tuple[str, str], tuple[float, str, str]] = {}
 _CACHE_TTL_SEC = 60.0
+_MAX_CACHE_ENTRIES = 2048
+
+# uid -> (expires_at, CurrentUser) 短时 RBAC 与 DataScope 安全上下文缓存
+_SECURITY_CTX_CACHE: dict[str, tuple[float, "CurrentUser"]] = {}
+_SECURITY_CTX_TTL_SEC = 20.0
+
+# 进程级复用长连接 HTTP 客户端（避免每次 Token 校验新建/销毁 TCP 连接）
+_SHARED_HTTP_CLIENT = httpx.Client(
+    timeout=5.0,
+    limits=httpx.Limits(max_keepalive_connections=20, max_connections=64),
+)
+
+
+def _prune_bounded_cache(cache: dict, now: float) -> None:
+    if len(cache) <= _MAX_CACHE_ENTRIES:
+        return
+    expired = [k for k, v in list(cache.items()) if v[0] <= now]
+    for k in expired:
+        cache.pop(k, None)
+    if len(cache) > _MAX_CACHE_ENTRIES:
+        # 仍超上限时淘汰最早写入的 25% 缓存项
+        drop_n = max(1, len(cache) // 4)
+        for k in list(cache.keys())[:drop_n]:
+            cache.pop(k, None)
+
+
+def invalidate_security_cache(uid: str | None = None) -> None:
+    """在部门、员工、角色权限发生变更时立即失效安全上下文缓存，保证变更 0 延迟生效"""
+    if uid is None:
+        _SECURITY_CTX_CACHE.clear()
+    else:
+        _SECURITY_CTX_CACHE.pop(uid, None)
 
 
 @dataclass
@@ -106,25 +138,31 @@ def verify_tsdd_token_sync(settings: OaSettings, uid: str, token: str) -> tuple[
 
     url = f"{settings.tsdd_internal_api}/v1/users/{uid}"
     try:
-        with httpx.Client(timeout=5.0) as client:
-            resp = client.get(url, headers={"token": token})
-            if resp.status_code != 200:
-                return False, "", ""
-            data = resp.json()
-            if not isinstance(data, dict) or str(data.get("uid") or "") != uid:
-                return False, "", ""
-            name = str(data.get("name") or "")
-            phone = str(data.get("phone") or "")
-            _TSDD_AUTH_CACHE[cache_key] = (now + _CACHE_TTL_SEC, name, phone)
-            return True, name, phone
+        resp = _SHARED_HTTP_CLIENT.get(url, headers={"token": token})
+        if resp.status_code != 200:
+            return False, "", ""
+        data = resp.json()
+        if not isinstance(data, dict) or str(data.get("uid") or "") != uid:
+            return False, "", ""
+        name = str(data.get("name") or "")
+        phone = str(data.get("phone") or "")
+        _prune_bounded_cache(_TSDD_AUTH_CACHE, now)
+        _TSDD_AUTH_CACHE[cache_key] = (now + _CACHE_TTL_SEC, name, phone)
+        return True, name, phone
     except Exception:
         return False, "", ""
 
 
 def build_user_security_context(db: Session, member: OrgMember) -> CurrentUser:
-    """加载用户的多部门归属、RBAC 角色集合、菜单按钮权限码及 5 级 DataScope 可见部门集合"""
+    """加载用户的多部门归属、RBAC 角色集合、菜单按钮权限码及 5 级 DataScope 可见部门集合（带 20s 内存短缓存）"""
     if member.employment_status == 3:
+        invalidate_security_cache(member.uid)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="该账号已办理离职停用，无权访问企业工作台")
+
+    now = time.time()
+    cached = _SECURITY_CTX_CACHE.get(member.uid)
+    if cached and cached[0] > now:
+        return cached[1]
 
     dept_links = db.scalars(select(OrgMemberDept).where(OrgMemberDept.uid == member.uid)).all()
     dept_ids = {lk.dept_id for lk in dept_links}
@@ -179,7 +217,7 @@ def build_user_security_context(db: Session, member: OrgMember) -> CurrentUser:
     if leader_dept_ids and "dept_manager" in role_codes:
         accessible_depts.update(get_descendant_dept_ids(db, leader_dept_ids))
 
-    return CurrentUser(
+    ctx = CurrentUser(
         uid=member.uid,
         real_name=member.real_name,
         job_title=member.job_title,
@@ -194,6 +232,9 @@ def build_user_security_context(db: Session, member: OrgMember) -> CurrentUser:
         best_data_scope=best_scope,
         accessible_dept_ids=accessible_depts,
     )
+    _prune_bounded_cache(_SECURITY_CTX_CACHE, now)
+    _SECURITY_CTX_CACHE[member.uid] = (now + _SECURITY_CTX_TTL_SEC, ctx)
+    return ctx
 
 
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> CurrentUser:

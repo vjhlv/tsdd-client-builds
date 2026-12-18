@@ -206,14 +206,31 @@ export class EnpuRtcManager {
     this.mountOverlay();
     this.bindIframeBridge();
     this.ensureConnected();
+    // 窗口最小化或后台不可见时智能降频休眠，大幅削减空闲轮询请求
     this.watchTimer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden && this.state.status === "idle") {
+        return;
+      }
       this.ensureConnected();
-    }, 3000);
+    }, 5000);
     this.groupBannerTimer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) {
+        return;
+      }
       if (this.groupState.watchedChannelId) {
         this.refreshGroupActiveBanner(this.groupState.watchedChannelId);
       }
     }, 10000);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) {
+          this.ensureConnected();
+          if (this.groupState.watchedChannelId) {
+            this.refreshGroupActiveBanner(this.groupState.watchedChannelId);
+          }
+        }
+      });
+    }
   }
 
   public getGroupState(): EnpuGroupUiState {

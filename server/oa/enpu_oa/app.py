@@ -10,6 +10,7 @@ from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 
+from .auth import invalidate_security_cache
 from .config import OaSettings, build_settings
 from .db import Base, get_session_factory, init_db_engine
 from .im_notifier import ensure_approval_bot_in_tsdd
@@ -29,6 +30,7 @@ logger = logging.getLogger("enpu-oa")
 
 
 def bootstrap_database(settings: OaSettings) -> None:
+    invalidate_security_cache()
     engine = init_db_engine(settings.db_url)
     Base.metadata.create_all(bind=engine)
     session_factory = get_session_factory()
@@ -83,7 +85,7 @@ def create_app(custom_settings: OaSettings | None = None) -> FastAPI:
     def serve_oa_spa_index():
         idx = settings.static_web_dir / "index.html"
         if idx.is_file():
-            return FileResponse(idx)
+            return FileResponse(idx, headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
         return HTMLResponse(
             "<h3>恩普内部通信 OA 工作台前端尚未构建</h3><p>请运行 clients/oa_web 构建静态产物。</p>",
             status_code=200,
@@ -94,10 +96,16 @@ def create_app(custom_settings: OaSettings | None = None) -> FastAPI:
         web_root = settings.static_web_dir.resolve()
         candidate = (web_root / subpath).resolve()
         if web_root in candidate.parents and candidate.is_file():
-            return FileResponse(candidate)
+            is_hashed_asset = "assets" in candidate.parts and candidate.suffix.lower() != ".html"
+            hdrs = (
+                {"Cache-Control": "public, max-age=31536000, immutable"}
+                if is_hashed_asset
+                else {"Cache-Control": "no-cache"}
+            )
+            return FileResponse(candidate, headers=hdrs)
         idx = web_root / "index.html"
         if idx.is_file():
-            return FileResponse(idx)
+            return FileResponse(idx, headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
         raise HTTPException(status_code=404, detail="静态资源不存在")
 
     return app

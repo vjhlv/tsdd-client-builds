@@ -30,6 +30,12 @@ logger = logging.getLogger("enpu-oa.im_account")
 # TangSengDaoDao Manager Token 缓存: (api_base, username) -> (token, expires_at)
 _MANAGER_TOKEN_CACHE: dict[tuple[str, str], tuple[str, float]] = {}
 
+# 进程级共享长连接 HTTP 客户端，复用对本地 TSDD 管理 API 的 Keep-Alive 连接池
+_IM_HTTP_CLIENT = httpx.Client(
+    timeout=10.0,
+    limits=httpx.Limits(max_keepalive_connections=16, max_connections=32),
+)
+
 # SQLite / 离线单元测试用模拟 IM 用户表: uid -> {uid, short_no, phone, name, sex, status, password_hash}
 _MOCK_IM_USERS: dict[str, dict[str, Any]] = {}
 
@@ -69,30 +75,30 @@ def get_tsdd_manager_token(settings: OaSettings, force_refresh: bool = False) ->
 
     url = f"{settings.tsdd_internal_api}/v1/manager/login"
     try:
-        with httpx.Client(timeout=8.0) as client:
-            resp = client.post(
-                url,
-                json={
-                    "username": settings.admin_username,
-                    "password": settings.admin_password,
-                },
+        resp = _IM_HTTP_CLIENT.post(
+            url,
+            json={
+                "username": settings.admin_username,
+                "password": settings.admin_password,
+            },
+            timeout=8.0,
+        )
+        if resp.status_code != 200:
+            detail = ""
+            try:
+                detail = str(resp.json().get("msg") or "")
+            except Exception:
+                detail = resp.text[:160]
+            raise HTTPException(
+                status_code=502,
+                detail=f"连接 IM 底层管理接口鉴权失败（HTTP {resp.status_code}）：{detail or '请核对 TS_ADMINPWD'}",
             )
-            if resp.status_code != 200:
-                detail = ""
-                try:
-                    detail = str(resp.json().get("msg") or "")
-                except Exception:
-                    detail = resp.text[:160]
-                raise HTTPException(
-                    status_code=502,
-                    detail=f"连接 IM 底层管理接口鉴权失败（HTTP {resp.status_code}）：{detail or '请核对 TS_ADMINPWD'}",
-                )
-            data = resp.json()
-            token = str(data.get("token") or "").strip()
-            if not token:
-                raise HTTPException(status_code=502, detail="IM 管理接口未返回有效 Token")
-            _MANAGER_TOKEN_CACHE[cache_key] = (token, now + 25 * 60)
-            return token
+        data = resp.json()
+        token = str(data.get("token") or "").strip()
+        if not token:
+            raise HTTPException(status_code=502, detail="IM 管理接口未返回有效 Token")
+        _MANAGER_TOKEN_CACHE[cache_key] = (token, now + 25 * 60)
+        return token
     except HTTPException:
         raise
     except Exception as exc:
@@ -226,21 +232,20 @@ def provision_im_account(
             "phone": clean_phone,
             "password": clean_pwd,
         }
-        with httpx.Client(timeout=10.0) as client:
-            resp = client.post(add_url, headers={"token": mgr_token}, json=req_body)
-            if resp.status_code == 401:
-                mgr_token = get_tsdd_manager_token(settings, force_refresh=True)
-                resp = client.post(add_url, headers={"token": mgr_token}, json=req_body)
-            if resp.status_code != 200:
-                err_msg = ""
-                try:
-                    err_msg = str(resp.json().get("msg") or "")
-                except Exception:
-                    err_msg = resp.text[:200]
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"开通 IM 聊天账号失败：{err_msg or f'HTTP {resp.status_code}'}",
-                )
+        resp = _IM_HTTP_CLIENT.post(add_url, headers={"token": mgr_token}, json=req_body, timeout=10.0)
+        if resp.status_code == 401:
+            mgr_token = get_tsdd_manager_token(settings, force_refresh=True)
+            resp = _IM_HTTP_CLIENT.post(add_url, headers={"token": mgr_token}, json=req_body, timeout=10.0)
+        if resp.status_code != 200:
+            err_msg = ""
+            try:
+                err_msg = str(resp.json().get("msg") or "")
+            except Exception:
+                err_msg = resp.text[:200]
+            raise HTTPException(
+                status_code=400,
+                detail=f"开通 IM 聊天账号失败：{err_msg or f'HTTP {resp.status_code}'}",
+            )
 
     # 回查真实生成的 uid 与 short_no
     created_row = db.execute(
@@ -259,21 +264,21 @@ def provision_im_account(
     if settings.enable_tsdd_sync:
         try:
             mgr_token = get_tsdd_manager_token(settings, force_refresh=False)
-            with httpx.Client(timeout=8.0) as client:
-                r_list = client.get(
-                    f"{settings.tsdd_internal_api}/v1/manager/user/list",
-                    headers={"token": mgr_token},
-                    params={"keyword": clean_phone, "page_size": 20, "page_index": 1},
-                )
-                if r_list.status_code == 200:
-                    for item in r_list.json().get("list") or []:
-                        if str(item.get("phone") or "").strip() == clean_phone:
-                            return {
-                                "uid": str(item["uid"]),
-                                "short_no": str(item.get("short_no") or ""),
-                                "status": int(item.get("status", 1)),
-                                "reused": False,
-                            }
+            r_list = _IM_HTTP_CLIENT.get(
+                f"{settings.tsdd_internal_api}/v1/manager/user/list",
+                headers={"token": mgr_token},
+                params={"keyword": clean_phone, "page_size": 20, "page_index": 1},
+                timeout=8.0,
+            )
+            if r_list.status_code == 200:
+                for item in r_list.json().get("list") or []:
+                    if str(item.get("phone") or "").strip() == clean_phone:
+                        return {
+                            "uid": str(item["uid"]),
+                            "short_no": str(item.get("short_no") or ""),
+                            "status": int(item.get("status", 1)),
+                            "reused": False,
+                        }
         except Exception as exc:
             logger.warning("回查新建 IM 账号失败: %s", exc)
 
@@ -322,16 +327,16 @@ def reset_im_password(
     sms_code = os.environ.get("TS_SMSCODE", "").strip()
     if settings.enable_tsdd_sync and sms_code and real_phone:
         try:
-            with httpx.Client(timeout=5.0) as client:
-                client.post(
-                    f"{settings.tsdd_internal_api}/v1/user/pwdforget",
-                    json={
-                        "zone": real_zone,
-                        "phone": real_phone,
-                        "code": sms_code,
-                        "pwd": clean_pwd,
-                    },
-                )
+            _IM_HTTP_CLIENT.post(
+                f"{settings.tsdd_internal_api}/v1/user/pwdforget",
+                json={
+                    "zone": real_zone,
+                    "phone": real_phone,
+                    "code": sms_code,
+                    "pwd": clean_pwd,
+                },
+                timeout=5.0,
+            )
         except Exception as exc:
             logger.debug("调用 /v1/user/pwdforget 刷新缓存跳过: %s", exc)
 
@@ -364,11 +369,10 @@ def set_im_account_status(
         try:
             mgr_token = get_tsdd_manager_token(settings, force_refresh=False)
             url = f"{settings.tsdd_internal_api}/v1/manager/user/liftban/{uid}/{target_status}"
-            with httpx.Client(timeout=8.0) as client:
-                resp = client.put(url, headers={"token": mgr_token})
-                if resp.status_code == 401:
-                    mgr_token = get_tsdd_manager_token(settings, force_refresh=True)
-                    client.put(url, headers={"token": mgr_token})
+            resp = _IM_HTTP_CLIENT.put(url, headers={"token": mgr_token}, timeout=8.0)
+            if resp.status_code == 401:
+                mgr_token = get_tsdd_manager_token(settings, force_refresh=True)
+                _IM_HTTP_CLIENT.put(url, headers={"token": mgr_token}, timeout=8.0)
         except Exception as exc:
             logger.warning("调用 TSDD liftban 接口异常，将回退直接更新 user.status: %s", exc)
 

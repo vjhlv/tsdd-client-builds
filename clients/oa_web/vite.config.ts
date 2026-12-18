@@ -9,5 +9,13 @@ export default defineConfig({
     outDir: path.resolve(__dirname, "../../server/oa/web_dist"),
     emptyOutDir: true,
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          "vendor-react": ["react", "react-dom"],
+          "vendor-icons": ["lucide-react"],
+        },
+      },
+    },
   },
 });

@@ -60,6 +60,65 @@ def admin_login(body: AdminLoginRequest, request: Request, db: Session = Depends
     }
 
 
+def _compute_user_badges(db: Session, uid: str) -> dict[str, int]:
+    """基于索引快速统计当前用户的待办、未读抄送与退回重提角标"""
+    pending_todo = (
+        db.scalar(
+            select(func.count(func.distinct(WfTask.instance_id))).where(
+                WfTask.assignee_uid == uid,
+                WfTask.status == "PENDING",
+            )
+        )
+        or 0
+    )
+    unread_cc = (
+        db.scalar(
+            select(func.count(WfCc.id)).where(
+                WfCc.cc_uid == uid,
+                WfCc.is_read == 0,
+            )
+        )
+        or 0
+    )
+    my_running = (
+        db.scalar(
+            select(func.count(WfInstance.id)).where(
+                WfInstance.initiator_uid == uid,
+                WfInstance.status.in_(["RUNNING", "RETURNED"]),
+            )
+        )
+        or 0
+    )
+    my_returned = (
+        db.scalar(
+            select(func.count(WfInstance.id)).where(
+                WfInstance.initiator_uid == uid,
+                WfInstance.status == "RETURNED",
+            )
+        )
+        or 0
+    )
+    return {
+        "pending_todo": int(pending_todo),
+        "unread_cc": int(unread_cc),
+        "my_running": int(my_running),
+        "my_returned": int(my_returned),
+        "total_attention": int(pending_todo) + int(my_returned),
+    }
+
+
+@router.get("/auth/badges")
+def get_my_badges(
+    user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """超轻量级待办红点轮询接口（供五端后台轮询使用，免去全量员工详情拼装开销）"""
+    return {
+        "uid": user.uid,
+        "badges": _compute_user_badges(db, user.uid),
+    }
+
+
 @router.get("/auth/me")
 def get_me(
     user: CurrentUser = Depends(get_current_user),
@@ -69,43 +128,7 @@ def get_me(
     if not member:
         raise HTTPException(status_code=404, detail="成员档案不存在")
 
-    pending_todo = (
-        db.scalar(
-            select(func.count(func.distinct(WfTask.instance_id))).where(
-                WfTask.assignee_uid == user.uid,
-                WfTask.status == "PENDING",
-            )
-        )
-        or 0
-    )
-    unread_cc = (
-        db.scalar(
-            select(func.count(WfCc.id)).where(
-                WfCc.cc_uid == user.uid,
-                WfCc.is_read == 0,
-            )
-        )
-        or 0
-    )
-    my_running = (
-        db.scalar(
-            select(func.count(WfInstance.id)).where(
-                WfInstance.initiator_uid == user.uid,
-                WfInstance.status.in_(["RUNNING", "RETURNED"]),
-            )
-        )
-        or 0
-    )
-    my_returned = (
-        db.scalar(
-            select(func.count(WfInstance.id)).where(
-                WfInstance.initiator_uid == user.uid,
-                WfInstance.status == "RETURNED",
-            )
-        )
-        or 0
-    )
-
+    badges = _compute_user_badges(db, user.uid)
     profile = get_member_detail_dict(db, member, mask_mobile_for_viewer=False)
     return {
         "profile": profile,
@@ -117,11 +140,5 @@ def get_me(
             "allow_all_data": user.allow_all_data,
             "accessible_dept_ids": sorted(user.accessible_dept_ids),
         },
-        "badges": {
-            "pending_todo": pending_todo,
-            "unread_cc": unread_cc,
-            "my_running": my_running,
-            "my_returned": my_returned,
-            "total_attention": pending_todo + my_returned,
-        },
+        "badges": badges,
     }

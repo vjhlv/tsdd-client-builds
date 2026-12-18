@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
 import android.util.Log
+import android.webkit.WebSettings
 import com.chat.base.utils.WKToastUtils
 import com.chat.base.config.WKConfig
 import com.chat.base.endpoint.EndpointCategory
@@ -81,7 +82,24 @@ object EnpuOaManager {
         registerImMessageWatcher()
         refreshBadgeFromServer()
         mainHandler.postDelayed({ checkAppUpdate(manual = false) }, 3500L)
+        scheduleWebViewPrewarm(application)
         Log.i(TAG, "EnpuOaManager 初始化完成")
+    }
+
+    private fun scheduleWebViewPrewarm(application: Application) {
+        // 延迟 2 秒后在主线程消息队列空闲时预热系统 Chromium WebView 共享内核，消除首次打开工作台冷启动卡顿
+        mainHandler.postDelayed({
+            try {
+                Looper.myQueue().addIdleHandler {
+                    try {
+                        WebSettings.getDefaultUserAgent(application)
+                    } catch (_: Throwable) {
+                    }
+                    false
+                }
+            } catch (_: Throwable) {
+            }
+        }, 2000L)
     }
 
     private fun getInstalledVersionInfo(): Pair<String, Int> {
@@ -227,9 +245,18 @@ object EnpuOaManager {
             updateBadgeCount(0)
             return
         }
+        fetchBadgeFromEndpoint(origin, uid, token, primaryPath = "/v1/oa/auth/badges", allowFallback = true)
+    }
 
+    private fun fetchBadgeFromEndpoint(
+        origin: String,
+        uid: String,
+        token: String,
+        primaryPath: String,
+        allowFallback: Boolean
+    ) {
         val req = Request.Builder()
-            .url("$origin/v1/oa/auth/me?uid=${Uri.encode(uid)}")
+            .url("$origin$primaryPath?uid=${Uri.encode(uid)}")
             .header("token", token)
             .header("Authorization", "Bearer $token")
             .header("X-OA-UID", uid)
@@ -244,6 +271,10 @@ object EnpuOaManager {
             override fun onResponse(call: Call, response: Response) {
                 try {
                     response.use { resp ->
+                        if (resp.code == 404 && allowFallback) {
+                            fetchBadgeFromEndpoint(origin, uid, token, "/v1/oa/auth/me", allowFallback = false)
+                            return
+                        }
                         if (!resp.isSuccessful) return
                         val bodyStr = resp.body?.string().orEmpty()
                         if (bodyStr.isEmpty()) return
