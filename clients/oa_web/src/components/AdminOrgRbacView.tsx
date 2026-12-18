@@ -1,11 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Award,
+  Ban,
   Briefcase,
   Building2,
   Check,
+  CheckCircle2,
+  Copy,
   Edit3,
   EyeOff,
+  KeyRound,
   Lock,
   Plus,
   RefreshCw,
@@ -84,9 +88,39 @@ interface MemberFormState {
   employment_status: number;
   joined_date: string;
   hide_mobile: number;
+  im_bound: boolean;
+  im_short_no: string;
+  im_status: number;
+  create_im_account: boolean;
+  login_password: string;
+  sex: number;
   depts: MemberDeptDraft[];
   post_ids: number[];
   role_ids: number[];
+}
+
+interface ResetPwdModalState {
+  uid: string;
+  real_name: string;
+  mobile: string;
+  new_password: string;
+}
+
+interface CredentialCardState {
+  title: string;
+  real_name: string;
+  mobile: string;
+  password: string;
+  short_no?: string;
+}
+
+function generateRandomPassword(len = 10): string {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+  let out = "Ep";
+  for (let i = 0; i < len - 2; i += 1) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
 }
 
 interface PostFormState {
@@ -184,6 +218,10 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
   const [savingMember, setSavingMember] = useState(false);
   const [showDirectLeaderPicker, setShowDirectLeaderPicker] = useState(false);
   const [addingDeptIdForMember, setAddingDeptIdForMember] = useState<number>(0);
+  const [resetPwdModal, setResetPwdModal] = useState<ResetPwdModalState | null>(null);
+  const [resettingPwd, setResettingPwd] = useState(false);
+  const [credentialCard, setCredentialCard] = useState<CredentialCardState | null>(null);
+  const [togglingImUid, setTogglingImUid] = useState<string>("");
 
   // 子页签2：岗位弹窗
   const [postModal, setPostModal] = useState<PostFormState | null>(null);
@@ -274,7 +312,11 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
     const kw = memberKeyword.trim().toLowerCase();
     return adminMembers.filter((m) => {
       if (memberStatusFilter === 0 && m.employment_status === 3) return false;
-      if (memberStatusFilter > 0 && m.employment_status !== memberStatusFilter) return false;
+      if (memberStatusFilter === 1 || memberStatusFilter === 2 || memberStatusFilter === 3) {
+        if (m.employment_status !== memberStatusFilter) return false;
+      }
+      if (memberStatusFilter === 4 && m.im_status !== 0) return false;
+      if (memberStatusFilter === 5 && m.im_bound) return false;
       if (
         filterDeptId > 0 &&
         !m.depts.some((d) => d.dept_id === filterDeptId) &&
@@ -287,6 +329,7 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
           m.real_name.toLowerCase().includes(kw) ||
           m.emp_no.toLowerCase().includes(kw) ||
           m.uid.toLowerCase().includes(kw) ||
+          (m.im_short_no || "").toLowerCase().includes(kw) ||
           m.mobile.toLowerCase().includes(kw) ||
           m.job_title.toLowerCase().includes(kw)
         );
@@ -418,6 +461,12 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
       employment_status: 1,
       joined_date: new Date().toISOString().slice(0, 10),
       hide_mobile: 0,
+      im_bound: false,
+      im_short_no: "",
+      im_status: -1,
+      create_im_account: true,
+      login_password: "",
+      sex: 1,
       depts: defaultDeptId ? [{ dept_id: defaultDeptId, is_primary: 1, is_leader: 0 }] : [],
       post_ids: [],
       role_ids: empRole ? [empRole.id] : [],
@@ -450,6 +499,12 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
       employment_status: m.employment_status ?? 1,
       joined_date: m.joined_date || "",
       hide_mobile: m.hide_mobile ? 1 : 0,
+      im_bound: Boolean(m.im_bound),
+      im_short_no: m.im_short_no || "",
+      im_status: m.im_status ?? -1,
+      create_im_account: false,
+      login_password: "",
+      sex: m.sex ?? 1,
       depts: initDepts,
       post_ids: (m.posts || []).map((p) => p.id),
       role_ids: (m.roles || []).map((r) => r.id),
@@ -460,6 +515,20 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
     if (!memberModal) return;
     if (!memberModal.real_name.trim()) {
       onToast("员工姓名不能为空");
+      return;
+    }
+    const wantProvisionIm = !memberModal.im_bound && (memberModal.create_im_account || Boolean(memberModal.login_password.trim()));
+    if (wantProvisionIm) {
+      if (!memberModal.mobile.trim()) {
+        onToast("同时开通 IM 聊天登录账号必须填写手机号码");
+        return;
+      }
+      if (memberModal.login_password.trim().length < 6) {
+        onToast("初始登录密码长度不能少于 6 位");
+        return;
+      }
+    } else if (memberModal.im_bound && memberModal.login_password.trim() && memberModal.login_password.trim().length < 6) {
+      onToast("重置的新密码长度不能少于 6 位");
       return;
     }
     if (memberModal.depts.length === 0) {
@@ -492,24 +561,42 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
         employment_status: memberModal.employment_status,
         joined_date: memberModal.joined_date,
         hide_mobile: memberModal.hide_mobile ? 1 : 0,
+        create_im_account: wantProvisionIm,
+        login_password: memberModal.login_password.trim(),
+        sex: memberModal.sex,
         depts: normalizedDepts,
         post_ids: memberModal.post_ids,
         role_ids: memberModal.role_ids,
       };
 
-      if (memberModal.isEdit) {
-        await api.request(`/org/members/${encodeURIComponent(memberModal.uid)}`, {
-          method: "PUT",
-          body: JSON.stringify(payload),
+      const saved = memberModal.isEdit
+        ? await api.request<MemberProfile>(`/org/members/${encodeURIComponent(memberModal.uid)}`, {
+            method: "PUT",
+            body: JSON.stringify(payload),
+          })
+        : await api.request<MemberProfile>("/org/members", {
+            method: "POST",
+            body: JSON.stringify(payload),
+          });
+
+      if (wantProvisionIm || (memberModal.im_bound && memberModal.login_password.trim())) {
+        setCredentialCard({
+          title: wantProvisionIm ? "IM 聊天账号已开通并归入组织架构" : "员工聊天登录密码已重置",
+          real_name: saved.real_name || memberModal.real_name.trim(),
+          mobile: saved.mobile || memberModal.mobile.trim(),
+          password: memberModal.login_password.trim(),
+          short_no: saved.im_short_no || "",
         });
-        onToast(`员工「${memberModal.real_name}」档案已更新`);
       } else {
-        await api.request("/org/members", {
-          method: "POST",
-          body: JSON.stringify(payload),
-        });
-        onToast(`新员工「${memberModal.real_name}」已创建`);
+        onToast(
+          memberModal.isEdit
+            ? memberModal.employment_status === 3 && memberModal.im_bound
+              ? `已将「${memberModal.real_name}」设为离职，并自动封禁其 IM 聊天登录`
+              : `员工「${memberModal.real_name}」档案已更新`
+            : `新员工「${memberModal.real_name}」已创建`
+        );
       }
+
       setMemberModal(null);
       onReloadOrgData();
       await loadAllAdminData();
@@ -517,6 +604,74 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
       onToast(err.message || "保存员工档案失败");
     } finally {
       setSavingMember(false);
+    }
+  };
+
+  const handleSubmitResetPassword = async () => {
+    if (!resetPwdModal) return;
+    const pwd = resetPwdModal.new_password.trim();
+    if (pwd.length < 6) {
+      onToast("新密码长度不能少于 6 位");
+      return;
+    }
+    setResettingPwd(true);
+    try {
+      await api.request(`/org/members/${encodeURIComponent(resetPwdModal.uid)}/reset-password`, {
+        method: "POST",
+        body: JSON.stringify({ new_password: pwd }),
+      });
+      setCredentialCard({
+        title: "员工聊天登录密码重置成功",
+        real_name: resetPwdModal.real_name,
+        mobile: resetPwdModal.mobile,
+        password: pwd,
+      });
+      setResetPwdModal(null);
+    } catch (err: any) {
+      onToast(err.message || "重置密码失败");
+    } finally {
+      setResettingPwd(false);
+    }
+  };
+
+  const handleToggleImStatus = async (m: MemberProfile) => {
+    const nextStatus = m.im_status === 0 ? 1 : 0;
+    const actionLabel = nextStatus === 0 ? "封禁聊天登录并强制踢下线" : "解除封禁恢复聊天登录";
+    if (!window.confirm(`确定要对「${m.real_name}」执行【${actionLabel}】吗？`)) {
+      return;
+    }
+    setTogglingImUid(m.uid);
+    try {
+      await api.request(`/org/members/${encodeURIComponent(m.uid)}/im-status`, {
+        method: "POST",
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      onToast(nextStatus === 0 ? `已封禁「${m.real_name}」的聊天登录权限` : `已为「${m.real_name}」解除聊天封禁`);
+      onReloadOrgData();
+      await loadAllAdminData();
+    } catch (err: any) {
+      onToast(err.message || "更新聊天账号状态失败");
+    } finally {
+      setTogglingImUid("");
+    }
+  };
+
+  const handleCopyCredentials = async (card: CredentialCardState) => {
+    const text = [
+      `【恩普内部通信账号通知】`,
+      `姓名：${card.real_name}`,
+      `登录手机号：${card.mobile}`,
+      `登录密码：${card.password}`,
+      card.short_no ? `恩普号：${card.short_no}` : "",
+      `请使用手机号与密码登录「恩普内部通信」手机或电脑客户端。`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      onToast("账号与密码已复制，可直接发给员工");
+    } catch (_e) {
+      onToast("复制失败，请手动选中复制");
     }
   };
 
@@ -695,7 +850,7 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
             className={`oa-btn ${subTab === "org" ? "oa-btn-primary" : ""}`}
             onClick={() => setSubTab("org")}
           >
-            <Building2 size={16} /> 部门与员工管理
+            <Building2 size={16} /> 用户账号与部门架构
           </button>
           <button
             type="button"
@@ -886,15 +1041,17 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
 
                 <select
                   className="oa-select"
-                  style={{ width: 155 }}
+                  style={{ width: 175 }}
                   value={memberStatusFilter}
                   onChange={(e) => setMemberStatusFilter(Number(e.target.value))}
                 >
-                  <option value={-1}>全部状态（含离职）</option>
+                  <option value={-1}>全部员工（含离职）</option>
                   <option value={0}>全部在职员工</option>
                   <option value={1}>正式在职</option>
                   <option value={2}>试用期</option>
                   <option value={3}>已离职冻结</option>
+                  <option value={4}>IM 聊天已封禁</option>
+                  <option value={5}>未开通 IM 账号</option>
                 </select>
               </div>
 
@@ -906,14 +1063,14 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
                   onClick={handleSyncImUsers}
                 >
                   <RefreshCw size={15} />
-                  {syncingIm ? "正在同步..." : "一键从 IM 同步存量用户"}
+                  {syncingIm ? "正在同步..." : "同步存量 IM 用户"}
                 </button>
                 <button
                   type="button"
                   className="oa-btn oa-btn-primary"
                   onClick={openCreateMemberModal}
                 >
-                  <UserPlus size={15} /> 新增员工档案
+                  <UserPlus size={15} /> 新增员工 / 开通账号
                 </button>
               </div>
             </div>
@@ -922,44 +1079,71 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
               <table className="oa-table">
                 <thead>
                   <tr>
-                    <th>员工 / 工号</th>
-                    <th>状态</th>
+                    <th>员工 / 工号 / 恩普号</th>
+                    <th>在职与聊天账号状态</th>
                     <th>主部门 / 兼职部门</th>
                     <th>职位 / 职级 / 直属上级</th>
                     <th>岗位 / RBAC 角色</th>
-                    <th>手机号</th>
-                    <th style={{ width: 78 }}>操作</th>
+                    <th>登录手机号</th>
+                    <th style={{ width: 196 }}>账号与档案操作</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredAdminMembers.length === 0 ? (
                     <tr>
                       <td colSpan={7} style={{ textAlign: "center", padding: 36, color: "#8798AD" }}>
-                        暂无匹配的员工档案记录
+                        暂无匹配的员工与账号记录
                       </td>
                     </tr>
                   ) : (
                     filteredAdminMembers.map((m) => (
                       <tr
                         key={m.uid}
-                        style={{ opacity: m.employment_status === 3 ? 0.68 : 1 }}
+                        style={{ opacity: m.employment_status === 3 || m.im_status === 0 ? 0.72 : 1 }}
                       >
                         <td>
                           <div style={{ fontWeight: 700 }}>{m.real_name}</div>
                           <div style={{ fontSize: 12, color: "#8798AD" }}>
-                            {m.emp_no} · UID: {m.uid}
+                            {m.emp_no} · {m.im_short_no ? `恩普号: ${m.im_short_no}` : `UID: ${m.uid.slice(0, 12)}`}
                           </div>
                         </td>
                         <td>
-                          {m.employment_status === 1 && (
-                            <span className="oa-tag oa-tag-APPROVED">正式</span>
-                          )}
-                          {m.employment_status === 2 && (
-                            <span className="oa-tag oa-tag-RETURNED">试用</span>
-                          )}
-                          {m.employment_status === 3 && (
-                            <span className="oa-tag oa-tag-REJECTED">离职冻结</span>
-                          )}
+                          <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
+                            <div>
+                              {m.employment_status === 1 && (
+                                <span className="oa-tag oa-tag-APPROVED">正式</span>
+                              )}
+                              {m.employment_status === 2 && (
+                                <span className="oa-tag oa-tag-RETURNED">试用</span>
+                              )}
+                              {m.employment_status === 3 && (
+                                <span className="oa-tag oa-tag-REJECTED">离职</span>
+                              )}
+                            </div>
+                            <div>
+                              {m.im_bound ? (
+                                m.im_status === 0 ? (
+                                  <span className="oa-tag oa-tag-REJECTED" style={{ fontSize: 11 }}>
+                                    聊天已封禁
+                                  </span>
+                                ) : (
+                                  <span
+                                    className="oa-tag"
+                                    style={{ background: "#ECFDF5", color: "#059669", fontSize: 11 }}
+                                  >
+                                    IM 可登录
+                                  </span>
+                                )
+                              ) : (
+                                <span
+                                  className="oa-tag"
+                                  style={{ background: "#F1F5F9", color: "#64748B", fontSize: 11 }}
+                                >
+                                  未开 IM 号
+                                </span>
+                              )}
+                            </div>
+                          </div>
                         </td>
                         <td>
                           <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
@@ -1026,13 +1210,43 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
                           )}
                         </td>
                         <td>
-                          <button
-                            type="button"
-                            className="oa-btn oa-btn-sm"
-                            onClick={() => openEditMemberModal(m)}
-                          >
-                            <Edit3 size={13} /> 编辑
-                          </button>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                            <button
+                              type="button"
+                              className="oa-btn oa-btn-sm"
+                              onClick={() => openEditMemberModal(m)}
+                            >
+                              <Edit3 size={12} /> 编辑
+                            </button>
+                            {m.im_bound && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="oa-btn oa-btn-sm"
+                                  title="重置员工 IM 登录密码"
+                                  onClick={() =>
+                                    setResetPwdModal({
+                                      uid: m.uid,
+                                      real_name: m.real_name,
+                                      mobile: m.mobile,
+                                      new_password: "",
+                                    })
+                                  }
+                                >
+                                  <KeyRound size={12} /> 改密
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`oa-btn oa-btn-sm ${m.im_status === 0 ? "oa-btn-primary" : "oa-btn-danger"}`}
+                                  disabled={togglingImUid === m.uid}
+                                  title={m.im_status === 0 ? "解除聊天封禁" : "封禁聊天登录并踢下线"}
+                                  onClick={() => handleToggleImStatus(m)}
+                                >
+                                  <Ban size={12} /> {m.im_status === 0 ? "解封" : "封禁"}
+                                </button>
+                              </>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -1870,8 +2084,8 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
             <div className="oa-modal-header">
               <span>
                 {memberModal.isEdit
-                  ? `编辑员工档案 · ${memberModal.real_name} (${memberModal.uid})`
-                  : "新增员工档案"}
+                  ? `编辑员工与聊天账号 · ${memberModal.real_name}`
+                  : "新增员工并开通聊天账号"}
               </span>
               <button className="oa-btn oa-btn-sm" onClick={() => setMemberModal(null)}>
                 <X size={15} />
@@ -1879,6 +2093,133 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
             </div>
 
             <div className="oa-modal-body">
+              {/* 顶部：恩普 IM 聊天登录账号一站式配置卡片 */}
+              <div
+                style={{
+                  padding: "12px 14px",
+                  borderRadius: 12,
+                  background: "#EBF4FD",
+                  border: "1px solid #B7D5F8",
+                  marginBottom: 16,
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 10,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div style={{ fontWeight: 700, fontSize: 13.5, color: "#1D4ED8" }}>
+                    恩普 IM 聊天登录账号配置
+                  </div>
+                  {memberModal.im_bound ? (
+                    <span className="oa-tag oa-tag-APPROVED">
+                      已开通聊天账号{memberModal.im_short_no ? ` · 恩普号 ${memberModal.im_short_no}` : ""}
+                      {memberModal.im_status === 0 ? "（当前已封禁）" : "（正常）"}
+                    </span>
+                  ) : (
+                    <label
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                        fontSize: 13,
+                        fontWeight: 600,
+                        color: "#172A3E",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={memberModal.create_im_account}
+                        onChange={(e) =>
+                          setMemberModal({ ...memberModal, create_im_account: e.target.checked })
+                        }
+                      />
+                      <span>
+                        {memberModal.isEdit
+                          ? "立即为该员工补开 IM 聊天登录账号"
+                          : "同时开通 IM 聊天登录账号（手机号+密码直接登录）"}
+                      </span>
+                    </label>
+                  )}
+                </div>
+
+                {(memberModal.im_bound || memberModal.create_im_account) && (
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "1.2fr 1.4fr 0.7fr",
+                      gap: 10,
+                      marginTop: 10,
+                    }}
+                  >
+                    <div>
+                      <label className="oa-label">
+                        登录手机号<span className="oa-req">*</span>
+                      </label>
+                      <input
+                        className="oa-input"
+                        placeholder="11位手机号（用于客户端登录）"
+                        value={memberModal.mobile}
+                        onChange={(e) => setMemberModal({ ...memberModal, mobile: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label className="oa-label">
+                        {memberModal.im_bound ? "重置登录密码（留空不修改）" : "初始登录密码"}
+                        {!memberModal.im_bound && <span className="oa-req">*</span>}
+                      </label>
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <input
+                          className="oa-input"
+                          placeholder={memberModal.im_bound ? "留空保持原密码" : "至少 6 位字符"}
+                          value={memberModal.login_password}
+                          onChange={(e) =>
+                            setMemberModal({ ...memberModal, login_password: e.target.value })
+                          }
+                        />
+                        <button
+                          type="button"
+                          className="oa-btn oa-btn-sm"
+                          style={{ whiteSpace: "nowrap" }}
+                          onClick={() =>
+                            setMemberModal({
+                              ...memberModal,
+                              login_password: generateRandomPassword(10),
+                            })
+                          }
+                        >
+                          随机
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="oa-label">性别</label>
+                      <select
+                        className="oa-select"
+                        value={memberModal.sex}
+                        onChange={(e) =>
+                          setMemberModal({ ...memberModal, sex: Number(e.target.value) })
+                        }
+                      >
+                        <option value={1}>男</option>
+                        <option value={0}>女</option>
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                {memberModal.employment_status === 3 && memberModal.im_bound && (
+                  <div style={{ fontSize: 12, color: "#B91C1C", marginTop: 8, fontWeight: 600 }}>
+                    提示：当前已选择「离职停用」，保存后将自动解除其部门主管职务，并同步封禁其 IM 聊天登录权限、踢出在线设备。
+                  </div>
+                )}
+              </div>
+
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
                 <div className="oa-field">
                   <label className="oa-label">
@@ -1886,7 +2227,7 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
                   </label>
                   <input
                     className="oa-input"
-                    placeholder="真实姓名"
+                    placeholder="真实姓名（同步为聊天昵称）"
                     value={memberModal.real_name}
                     onChange={(e) => setMemberModal({ ...memberModal, real_name: e.target.value })}
                   />
@@ -1901,28 +2242,6 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
                   />
                 </div>
                 <div className="oa-field">
-                  <label className="oa-label">IM 账号 UID</label>
-                  <input
-                    className="oa-input"
-                    disabled={memberModal.isEdit}
-                    placeholder="与恩普 IM uid 一致（可自动生成）"
-                    value={memberModal.uid}
-                    onChange={(e) => setMemberModal({ ...memberModal, uid: e.target.value })}
-                  />
-                </div>
-              </div>
-
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
-                <div className="oa-field">
-                  <label className="oa-label">手机号码</label>
-                  <input
-                    className="oa-input"
-                    placeholder={memberModal.isEdit ? "不修改可保持原值" : "11位手机号"}
-                    value={memberModal.mobile}
-                    onChange={(e) => setMemberModal({ ...memberModal, mobile: e.target.value })}
-                  />
-                </div>
-                <div className="oa-field">
                   <label className="oa-label">企业邮箱</label>
                   <input
                     className="oa-input"
@@ -1931,6 +2250,9 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
                     onChange={(e) => setMemberModal({ ...memberModal, email: e.target.value })}
                   />
                 </div>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
                 <div className="oa-field">
                   <label className="oa-label">入职日期</label>
                   <input
@@ -1940,9 +2262,6 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
                     onChange={(e) => setMemberModal({ ...memberModal, joined_date: e.target.value })}
                   />
                 </div>
-              </div>
-
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
                 <div className="oa-field">
                   <label className="oa-label">职位名称</label>
                   <input
@@ -1965,23 +2284,24 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
                     }
                   />
                 </div>
-                <div className="oa-field">
-                  <label className="oa-label">在职 / 离职冻结状态</label>
-                  <select
-                    className="oa-select"
-                    value={memberModal.employment_status}
-                    onChange={(e) =>
-                      setMemberModal({
-                        ...memberModal,
-                        employment_status: Number(e.target.value),
-                      })
-                    }
-                  >
-                    <option value={1}>1 - 正式在职</option>
-                    <option value={2}>2 - 试用期</option>
-                    <option value={3}>3 - 离职停用（冻结权限并卸任主管）</option>
-                  </select>
-                </div>
+              </div>
+
+              <div className="oa-field">
+                <label className="oa-label">在职 / 离职冻结状态（离职将联动封禁 IM 登录）</label>
+                <select
+                  className="oa-select"
+                  value={memberModal.employment_status}
+                  onChange={(e) =>
+                    setMemberModal({
+                      ...memberModal,
+                      employment_status: Number(e.target.value),
+                    })
+                  }
+                >
+                  <option value={1}>1 - 正式在职</option>
+                  <option value={2}>2 - 试用期</option>
+                  <option value={3}>3 - 离职停用（冻结权限、卸任主管并自动封禁 IM 登录）</option>
+                </select>
               </div>
 
               {/* 直属上级与高管号码隐藏开关 */}
@@ -2505,6 +2825,133 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
           onClose={() => setShowRoleMemberPicker(false)}
           onConfirm={(uids) => handleAssignRoleMembers(uids)}
         />
+      )}
+
+      {/* 快捷重置员工 IM 登录密码弹窗 */}
+      {resetPwdModal && (
+        <div className="oa-modal-mask" onClick={() => setResetPwdModal(null)}>
+          <div className="oa-modal" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
+            <div className="oa-modal-header">
+              <span>重置聊天登录密码 · {resetPwdModal.real_name}</span>
+              <button className="oa-btn oa-btn-sm" onClick={() => setResetPwdModal(null)}>
+                <X size={15} />
+              </button>
+            </div>
+            <div className="oa-modal-body">
+              <div style={{ fontSize: 13, color: "#52657A", marginBottom: 12 }}>
+                登录手机号：<strong>{resetPwdModal.mobile || "未绑定手机号"}</strong>
+              </div>
+              <div className="oa-field" style={{ marginBottom: 8 }}>
+                <label className="oa-label">
+                  设置新登录密码<span className="oa-req">*</span>
+                </label>
+                <input
+                  className="oa-input"
+                  placeholder="请输入至少 6 位新密码"
+                  value={resetPwdModal.new_password}
+                  onChange={(e) =>
+                    setResetPwdModal({ ...resetPwdModal, new_password: e.target.value })
+                  }
+                />
+              </div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  type="button"
+                  className="oa-btn oa-btn-sm"
+                  onClick={() =>
+                    setResetPwdModal({ ...resetPwdModal, new_password: "Enpu123456" })
+                  }
+                >
+                  填入默认 Enpu123456
+                </button>
+                <button
+                  type="button"
+                  className="oa-btn oa-btn-sm"
+                  onClick={() =>
+                    setResetPwdModal({
+                      ...resetPwdModal,
+                      new_password: generateRandomPassword(10),
+                    })
+                  }
+                >
+                  生成随机强密码
+                </button>
+              </div>
+            </div>
+            <div className="oa-modal-footer">
+              <button className="oa-btn" onClick={() => setResetPwdModal(null)}>
+                取消
+              </button>
+              <button
+                className="oa-btn oa-btn-primary"
+                disabled={resettingPwd}
+                onClick={handleSubmitResetPassword}
+              >
+                {resettingPwd ? "提交中..." : "确认重置密码"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 账号开通 / 重置密码成功凭据一键复制弹窗 */}
+      {credentialCard && (
+        <div className="oa-modal-mask" onClick={() => setCredentialCard(null)}>
+          <div className="oa-modal" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
+            <div className="oa-modal-header">
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "#059669" }}>
+                <CheckCircle2 size={18} />
+                {credentialCard.title}
+              </span>
+              <button className="oa-btn oa-btn-sm" onClick={() => setCredentialCard(null)}>
+                <X size={15} />
+              </button>
+            </div>
+            <div className="oa-modal-body">
+              <div
+                style={{
+                  padding: "14px 16px",
+                  borderRadius: 12,
+                  background: "#F6F9FC",
+                  border: "1px solid #DCE6F0",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                  fontSize: 13.5,
+                }}
+              >
+                <div>
+                  员工姓名：<strong>{credentialCard.real_name}</strong>
+                </div>
+                <div>
+                  登录手机号：<strong>{credentialCard.mobile}</strong>
+                </div>
+                <div>
+                  初始/新密码：<strong style={{ color: "#2563EB" }}>{credentialCard.password}</strong>
+                </div>
+                {credentialCard.short_no && (
+                  <div>
+                    恩普账号：<code>{credentialCard.short_no}</code>
+                  </div>
+                )}
+              </div>
+              <div style={{ fontSize: 12, color: "#64748B", marginTop: 10 }}>
+                提示：员工使用上述手机号与密码即可直接登录手机端、电脑端与网页版恩普内部通信，审批与部门权限已自动生效。
+              </div>
+            </div>
+            <div className="oa-modal-footer">
+              <button className="oa-btn" onClick={() => setCredentialCard(null)}>
+                关闭
+              </button>
+              <button
+                className="oa-btn oa-btn-primary"
+                onClick={() => handleCopyCredentials(credentialCard)}
+              >
+                <Copy size={14} /> 一键复制账号密码发给员工
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from .im_account_service import batch_query_im_accounts
 from .models import (
     OrgDept,
     OrgMember,
@@ -207,7 +208,12 @@ def build_dept_tree(db: Session, include_disabled: bool = False) -> list[dict[st
     return roots
 
 
-def get_member_detail_dict(db: Session, member: OrgMember, mask_mobile_for_viewer: bool = False) -> dict[str, Any]:
+def get_member_detail_dict(
+    db: Session,
+    member: OrgMember,
+    mask_mobile_for_viewer: bool = False,
+    im_info_map: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     dept_links = db.scalars(select(OrgMemberDept).where(OrgMemberDept.uid == member.uid)).all()
     dept_ids = [x.dept_id for x in dept_links]
     depts_map = (
@@ -255,6 +261,8 @@ def get_member_detail_dict(db: Session, member: OrgMember, mask_mobile_for_viewe
         mobile_val = f"{mobile_val[:3]}****{mobile_val[-4:]}"
 
     direct_leader = db.get(OrgMember, member.direct_leader_uid) if member.direct_leader_uid else None
+    resolved_im_map = im_info_map if im_info_map is not None else batch_query_im_accounts(db, [member.uid])
+    im_info = resolved_im_map.get(member.uid)
 
     return {
         "uid": member.uid,
@@ -270,6 +278,10 @@ def get_member_detail_dict(db: Session, member: OrgMember, mask_mobile_for_viewe
         "employment_status": member.employment_status,
         "joined_date": member.joined_date,
         "hide_mobile": member.hide_mobile,
+        "im_bound": bool(im_info),
+        "im_short_no": str(im_info.get("im_short_no") or "") if im_info else "",
+        "im_status": int(im_info.get("im_status", 1)) if im_info else -1,
+        "sex": int(im_info.get("sex", 1)) if im_info else 1,
         "primary_dept_id": primary_dept_id,
         "primary_dept_name": primary_dept_name,
         "depts": dept_items,

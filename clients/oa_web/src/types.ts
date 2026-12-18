@@ -35,6 +35,10 @@ export interface MemberProfile {
   employment_status: number; // 1:正式 2:试用 3:离职
   joined_date: string;
   hide_mobile: number;
+  im_bound?: boolean;
+  im_short_no?: string;
+  im_status?: number; // 1:正常 0:已封禁 -1:未开通IM账号
+  sex?: number; // 1:男 0:女
   primary_dept_id: number;
   primary_dept_name: string;
   depts: MemberDeptItem[];

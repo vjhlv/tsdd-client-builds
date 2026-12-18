@@ -462,7 +462,7 @@ export const App: React.FC = () => {
               onClick={() => setActiveTab("admin")}
             >
               <Building2 size={16} />
-              组织与权限管理
+              用户与组织权限
             </button>
           )}
 
