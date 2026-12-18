@@ -205,6 +205,7 @@ export interface WfCategoryItem {
   name: string;
   icon: string;
   sort_order: number;
+  template_count?: number;
 }
 
 export interface WfTemplateBrief {

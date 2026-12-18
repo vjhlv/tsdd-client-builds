@@ -537,6 +537,15 @@ export const FlowDesignerView: React.FC<FlowDesignerViewProps> = ({
   const [filterCatId, setFilterCatId] = useState<number>(0);
   const [tplKeyword, setTplKeyword] = useState("");
 
+  // 自定义审批分类管理弹窗状态
+  const [catModalOpen, setCatModalOpen] = useState(false);
+  const [newCatName, setNewCatName] = useState("");
+  const [newCatSort, setNewCatSort] = useState<number>(5);
+  const [catSubmitting, setCatSubmitting] = useState(false);
+  const [editingCatId, setEditingCatId] = useState<number>(0);
+  const [editingCatName, setEditingCatName] = useState("");
+  const [editingCatSort, setEditingCatSort] = useState<number>(1);
+
   // 四步设计器编辑器状态
   const [designerOpen, setDesignerOpen] = useState(false);
   const [designerStep, setDesignerStep] = useState<1 | 2 | 3 | 4>(1);
@@ -1587,6 +1596,312 @@ export const FlowDesignerView: React.FC<FlowDesignerViewProps> = ({
     }
   };
 
+  // ==================== 自定义审批分类管理（新建 / 重命名 / 排序 / 删除） ====================
+  const reloadCategoriesOnly = useCallback(async (): Promise<WfCategoryItem[]> => {
+    const res = await api.request<{ items: WfCategoryItem[] }>("/categories");
+    const list = res.items || [];
+    setCategories(list);
+    return list;
+  }, [api]);
+
+  const openCategoryModal = () => {
+    const nextSort = Math.max(0, ...categories.map((c) => Number(c.sort_order) || 0)) + 1;
+    setNewCatName("");
+    setNewCatSort(nextSort);
+    setEditingCatId(0);
+    setEditingCatName("");
+    setCatModalOpen(true);
+  };
+
+  const handleCreateCategory = async () => {
+    const name = newCatName.trim();
+    if (!name) {
+      onToast("请输入新审批分类名称");
+      return;
+    }
+    setCatSubmitting(true);
+    try {
+      const created = await api.request<WfCategoryItem>("/categories", {
+        method: "POST",
+        body: JSON.stringify({
+          name,
+          sort_order: Number(newCatSort) || 0,
+        }),
+      });
+      const latestList = await reloadCategoriesOnly();
+      if (designerOpen && created?.id) {
+        setTplCategoryId(created.id);
+      }
+      setNewCatName("");
+      setNewCatSort(Math.max(0, ...latestList.map((c) => Number(c.sort_order) || 0)) + 1);
+      onToast(`已创建审批分类「${created.name}」${designerOpen ? "并自动选中" : ""}`);
+    } catch (err: any) {
+      onToast(err.message || "创建审批分类失败");
+    } finally {
+      setCatSubmitting(false);
+    }
+  };
+
+  const handleUpdateCategory = async (catId: number) => {
+    const name = editingCatName.trim();
+    if (!name) {
+      onToast("分类名称不能为空");
+      return;
+    }
+    setCatSubmitting(true);
+    try {
+      await api.request(`/categories/${catId}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          name,
+          sort_order: Number(editingCatSort) || 1,
+        }),
+      });
+      await reloadCategoriesOnly();
+      await loadTemplatesManage();
+      setEditingCatId(0);
+      setEditingCatName("");
+      onToast("审批分类已更新");
+    } catch (err: any) {
+      onToast(err.message || "更新审批分类失败");
+    } finally {
+      setCatSubmitting(false);
+    }
+  };
+
+  const handleDeleteCategory = async (cat: WfCategoryItem) => {
+    const liveCnt = templates.filter((t) => t.category_id === cat.id).length || Number(cat.template_count || 0);
+    if (liveCnt > 0) {
+      onToast(`「${cat.name}」下仍有 ${liveCnt} 个审批模板，请先调整模板归属后再删除`);
+      return;
+    }
+    if (!window.confirm(`确认删除空分类「${cat.name}」吗？`)) return;
+    setCatSubmitting(true);
+    try {
+      await api.request(`/categories/${cat.id}`, { method: "DELETE" });
+      const latestList = await reloadCategoriesOnly();
+      if (filterCatId === cat.id) setFilterCatId(0);
+      if (tplCategoryId === cat.id && latestList.length > 0) {
+        setTplCategoryId(latestList[0].id);
+      }
+      onToast(`已删除分类「${cat.name}」`);
+    } catch (err: any) {
+      onToast(err.message || "删除审批分类失败");
+    } finally {
+      setCatSubmitting(false);
+    }
+  };
+
+  const renderCategoryModal = () => {
+    if (!catModalOpen) return null;
+    return (
+      <div className="oa-modal-mask" onClick={() => setCatModalOpen(false)}>
+        <div
+          className="oa-modal"
+          style={{ maxWidth: 600, width: "92%" }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="oa-modal-header">
+            <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: 16 }}>
+              <Layers size={18} color="#4A90E2" />
+              审批分类管理
+            </div>
+            <button
+              type="button"
+              className="oa-btn oa-btn-sm"
+              onClick={() => setCatModalOpen(false)}
+              title="关闭"
+            >
+              <X size={15} />
+            </button>
+          </div>
+
+          <div className="oa-modal-body" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+            <div
+              style={{
+                background: "#F4F8FD",
+                border: "1px solid #C5DDF8",
+                borderRadius: 10,
+                padding: 12,
+              }}
+            >
+              <div style={{ fontSize: 13, fontWeight: 700, color: "#1E3A5F", marginBottom: 8 }}>
+                新增自定义审批分类
+              </div>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <input
+                  className="oa-input"
+                  style={{ flex: 1, minWidth: 200 }}
+                  placeholder="例如：法务合同、研发项目、仓储物流"
+                  value={newCatName}
+                  onChange={(e) => setNewCatName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleCreateCategory();
+                    }
+                  }}
+                  autoFocus
+                />
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <span style={{ fontSize: 12, color: "#52657A" }}>排序</span>
+                  <input
+                    type="number"
+                    className="oa-input"
+                    style={{ width: 72 }}
+                    min={1}
+                    value={newCatSort}
+                    onChange={(e) => setNewCatSort(Number(e.target.value) || 1)}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="oa-btn oa-btn-primary"
+                  disabled={catSubmitting || !newCatName.trim()}
+                  onClick={handleCreateCategory}
+                >
+                  <Plus size={14} /> 添加分类
+                </button>
+              </div>
+              {designerOpen && (
+                <div style={{ fontSize: 12, color: "#52657A", marginTop: 6 }}>
+                  添加后将自动设为当前审批模板的「所属审批分类」，员工端审批中心同步按新分类展示。
+                </div>
+              )}
+            </div>
+
+            <div>
+              <div style={{ fontSize: 13, fontWeight: 700, color: "#172A3E", marginBottom: 8 }}>
+                已有审批分类 ({categories.length})
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 340, overflowY: "auto" }}>
+                {categories.map((cat) => {
+                  const cnt = templates.filter((t) => t.category_id === cat.id).length || Number(cat.template_count || 0);
+                  const isEditing = editingCatId === cat.id;
+                  return (
+                    <div
+                      key={cat.id}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 10,
+                        padding: "9px 12px",
+                        borderRadius: 9,
+                        border: "1px solid #E2EAF2",
+                        background: isEditing ? "#F8FBFF" : "#FFFFFF",
+                      }}
+                    >
+                      {isEditing ? (
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
+                          <input
+                            className="oa-input"
+                            style={{ flex: 1, paddingTop: 5, paddingBottom: 5 }}
+                            value={editingCatName}
+                            onChange={(e) => setEditingCatName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                handleUpdateCategory(cat.id);
+                              }
+                            }}
+                          />
+                          <input
+                            type="number"
+                            className="oa-input"
+                            style={{ width: 68, paddingTop: 5, paddingBottom: 5 }}
+                            min={1}
+                            value={editingCatSort}
+                            onChange={(e) => setEditingCatSort(Number(e.target.value) || 1)}
+                            title="展示排序（数字越小越靠前）"
+                          />
+                        </div>
+                      ) : (
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                          <span
+                            style={{
+                              fontSize: 11,
+                              color: "#64748B",
+                              background: "#F1F5F9",
+                              borderRadius: 6,
+                              padding: "2px 6px",
+                              fontFamily: "monospace",
+                            }}
+                          >
+                            #{cat.sort_order}
+                          </span>
+                          <span style={{ fontWeight: 600, color: "#172A3E", fontSize: 14 }}>{cat.name}</span>
+                          <span style={{ fontSize: 12, color: "#8798AD" }}>({cnt} 个模板)</span>
+                        </div>
+                      )}
+
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                        {isEditing ? (
+                          <>
+                            <button
+                              type="button"
+                              className="oa-btn oa-btn-sm oa-btn-primary"
+                              disabled={catSubmitting}
+                              onClick={() => handleUpdateCategory(cat.id)}
+                            >
+                              保存
+                            </button>
+                            <button
+                              type="button"
+                              className="oa-btn oa-btn-sm"
+                              onClick={() => setEditingCatId(0)}
+                            >
+                              取消
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="oa-btn oa-btn-sm"
+                              onClick={() => {
+                                setEditingCatId(cat.id);
+                                setEditingCatName(cat.name);
+                                setEditingCatSort(cat.sort_order || 1);
+                              }}
+                            >
+                              <Edit3 size={13} /> 编辑
+                            </button>
+                            <button
+                              type="button"
+                              className="oa-btn oa-btn-sm oa-btn-danger"
+                              disabled={catSubmitting || cnt > 0 || categories.length <= 1}
+                              title={
+                                cnt > 0
+                                  ? `该分类下仍有 ${cnt} 个模板，请先调整模板归属`
+                                  : categories.length <= 1
+                                  ? "系统至少保留 1 个审批分类"
+                                  : "删除该空分类"
+                              }
+                              onClick={() => handleDeleteCategory(cat)}
+                            >
+                              <Trash2 size={13} /> 删除
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div className="oa-modal-footer">
+            <button type="button" className="oa-btn oa-btn-primary" onClick={() => setCatModalOpen(false)}>
+              完成
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   // ==================== 若正在打开四步可视化设计器，渲染沉浸式设计器视图 ====================
   if (designerOpen) {
     const bizFields = formSchema.filter((w) => w.type !== "notice");
@@ -1682,7 +1997,7 @@ export const FlowDesignerView: React.FC<FlowDesignerViewProps> = ({
               <Settings size={18} color="#4A90E2" /> 基础信息与发起权限设置
             </h3>
 
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 220px 130px", gap: 14 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 260px 120px", gap: 14 }}>
               <div className="oa-field">
                 <label className="oa-label">
                   审批模板名称 <span className="oa-req">*</span>
@@ -1696,8 +2011,33 @@ export const FlowDesignerView: React.FC<FlowDesignerViewProps> = ({
               </div>
 
               <div className="oa-field">
-                <label className="oa-label">
-                  所属审批分类 <span className="oa-req">*</span>
+                <label
+                  className="oa-label"
+                  style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}
+                >
+                  <span>
+                    所属审批分类 <span className="oa-req">*</span>
+                  </span>
+                  {canDesignTemplates && (
+                    <button
+                      type="button"
+                      onClick={openCategoryModal}
+                      style={{
+                        border: "none",
+                        background: "transparent",
+                        color: "#4A90E2",
+                        fontSize: 12,
+                        fontWeight: 600,
+                        cursor: "pointer",
+                        padding: 0,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 2,
+                      }}
+                    >
+                      <Plus size={12} /> 新建 / 管理分类
+                    </button>
+                  )}
                 </label>
                 <select
                   className="oa-select"
@@ -3455,6 +3795,7 @@ export const FlowDesignerView: React.FC<FlowDesignerViewProps> = ({
             }}
           />
         )}
+        {renderCategoryModal()}
       </div>
     );
   }
@@ -3552,6 +3893,16 @@ export const FlowDesignerView: React.FC<FlowDesignerViewProps> = ({
                   </button>
                 );
               })}
+              {canDesignTemplates && (
+                <button
+                  type="button"
+                  className="oa-btn oa-btn-sm"
+                  style={{ borderStyle: "dashed", borderColor: "#4A90E2", color: "#4A90E2", background: "#F5F9FF" }}
+                  onClick={openCategoryModal}
+                >
+                  <Plus size={13} /> 管理分类
+                </button>
+              )}
             </div>
 
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
@@ -4191,6 +4542,7 @@ export const FlowDesignerView: React.FC<FlowDesignerViewProps> = ({
           }}
         />
       )}
+      {renderCategoryModal()}
     </div>
   );
 };

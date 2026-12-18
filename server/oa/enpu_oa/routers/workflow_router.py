@@ -73,6 +73,13 @@ ALLOWED_UPLOAD_EXTS = {
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # 20MB
 
 
+class CategoryPayload(BaseModel):
+    name: str
+    code: str = ""
+    icon: str = "folder"
+    sort_order: int = 0
+
+
 class TemplateDesignPayload(BaseModel):
     code: str = ""
     name: str
@@ -187,9 +194,128 @@ def list_categories(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     cats = db.scalars(select(WfCategory).order_by(WfCategory.sort_order.asc(), WfCategory.id.asc())).all()
+    counts = dict(
+        db.execute(select(WfTemplate.category_id, func.count(WfTemplate.id)).group_by(WfTemplate.category_id)).all()
+    )
     return {
-        "items": [{"id": c.id, "code": c.code, "name": c.name, "icon": c.icon, "sort_order": c.sort_order} for c in cats]
+        "items": [
+            {
+                "id": c.id,
+                "code": c.code,
+                "name": c.name,
+                "icon": c.icon,
+                "sort_order": c.sort_order,
+                "template_count": int(counts.get(c.id, 0)),
+            }
+            for c in cats
+        ]
     }
+
+
+@router.post("/categories")
+def create_category(
+    body: CategoryPayload,
+    _user: CurrentUser = Depends(require_perm("wf:template:design")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    name = body.name.strip()
+    if not name or len(name) > 64:
+        raise HTTPException(status_code=400, detail="审批分类名称不能为空且长度不能超过 64 字")
+    if db.scalars(select(WfCategory).where(WfCategory.name == name)).first():
+        raise HTTPException(status_code=400, detail="该审批分类名称已存在")
+
+    code = body.code.strip() or f"cat_{uuid.uuid4().hex[:8]}"
+    if db.scalars(select(WfCategory).where(WfCategory.code == code)).first():
+        raise HTTPException(status_code=400, detail=f"审批分类编码 {code} 已存在")
+
+    if body.sort_order > 0:
+        sort_order = body.sort_order
+    else:
+        max_sort = db.scalar(select(func.max(WfCategory.sort_order))) or 0
+        sort_order = int(max_sort) + 1
+
+    cat = WfCategory(
+        code=code,
+        name=name,
+        icon=body.icon.strip() or "folder",
+        sort_order=sort_order,
+    )
+    db.add(cat)
+    db.commit()
+    db.refresh(cat)
+    return {
+        "id": cat.id,
+        "code": cat.code,
+        "name": cat.name,
+        "icon": cat.icon,
+        "sort_order": cat.sort_order,
+        "template_count": 0,
+    }
+
+
+@router.put("/categories/{category_id}")
+def update_category(
+    category_id: int,
+    body: CategoryPayload,
+    _user: CurrentUser = Depends(require_perm("wf:template:design")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    cat = db.get(WfCategory, category_id)
+    if not cat:
+        raise HTTPException(status_code=404, detail="审批分类不存在")
+
+    name = body.name.strip()
+    if not name or len(name) > 64:
+        raise HTTPException(status_code=400, detail="审批分类名称不能为空且长度不能超过 64 字")
+
+    dup = db.scalars(
+        select(WfCategory).where(WfCategory.name == name, WfCategory.id != category_id)
+    ).first()
+    if dup:
+        raise HTTPException(status_code=400, detail="该审批分类名称已存在")
+
+    cat.name = name
+    if body.icon.strip():
+        cat.icon = body.icon.strip()
+    if body.sort_order > 0:
+        cat.sort_order = body.sort_order
+    db.commit()
+
+    tpl_cnt = db.scalar(select(func.count(WfTemplate.id)).where(WfTemplate.category_id == category_id)) or 0
+    return {
+        "id": cat.id,
+        "code": cat.code,
+        "name": cat.name,
+        "icon": cat.icon,
+        "sort_order": cat.sort_order,
+        "template_count": int(tpl_cnt),
+    }
+
+
+@router.delete("/categories/{category_id}")
+def delete_category(
+    category_id: int,
+    _user: CurrentUser = Depends(require_perm("wf:template:design")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    cat = db.get(WfCategory, category_id)
+    if not cat:
+        raise HTTPException(status_code=404, detail="审批分类不存在")
+
+    total_cats = db.scalar(select(func.count(WfCategory.id))) or 0
+    if total_cats <= 1:
+        raise HTTPException(status_code=400, detail="系统至少需保留 1 个审批分类")
+
+    tpl_cnt = db.scalar(select(func.count(WfTemplate.id)).where(WfTemplate.category_id == category_id)) or 0
+    if tpl_cnt > 0:
+        raise HTTPException(
+            status_code=400,
+            detail=f"该分类下仍有 {tpl_cnt} 个审批模板，请先将这些模板调整至其他分类后再删除",
+        )
+
+    db.delete(cat)
+    db.commit()
+    return {"deleted": category_id}
 
 
 @router.get("/templates")

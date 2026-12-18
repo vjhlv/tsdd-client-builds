@@ -1102,15 +1102,16 @@ def seed_all_defaults(db: Session) -> None:
         ("admin", "行政综合", "building", 3),
         ("general", "通用与异动", "layers", 4),
     ]
+    existing_tpls = {t.code for t in db.scalars(select(WfTemplate)).all()}
     cats_by_code = {c.code: c for c in db.scalars(select(WfCategory)).all()}
+    needed_cat_codes = {tdef["category"] for tdef in BUILTIN_TEMPLATES if tdef["code"] not in existing_tpls}
     for c_code, c_name, c_icon, s_ord in cat_defs:
-        if c_code not in cats_by_code:
+        if c_code not in cats_by_code and (not cats_by_code or c_code in needed_cat_codes):
             cat = WfCategory(code=c_code, name=c_name, icon=c_icon, sort_order=s_ord)
             db.add(cat)
             db.flush()
             cats_by_code[c_code] = cat
 
-    existing_tpls = {t.code for t in db.scalars(select(WfTemplate)).all()}
     for tdef in BUILTIN_TEMPLATES:
         if tdef["code"] in existing_tpls:
             continue
