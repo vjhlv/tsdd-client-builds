@@ -344,10 +344,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       transition: background 0.25s ease, border-color 0.25s ease;
     }
     .topbar-inner {
-      max-width: 1120px;
+      max-width: 1240px;
       height: 100%;
       margin: 0 auto;
-      padding: 0 28px;
+      padding: 0 24px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -360,6 +360,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       color: var(--top-ink);
       font-weight: 600;
       font-size: 14.5px;
+      white-space: nowrap;
+      flex-shrink: 0;
     }
     .brand svg {
       width: 28px;
@@ -368,21 +370,22 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       box-shadow: 0 3px 10px rgba(59, 130, 214, 0.22);
       flex-shrink: 0;
     }
-    .brand-slash { color: var(--top-muted); font-weight: 400; font-size: 13px; }
-    .nav-right { display: flex; align-items: center; gap: 18px; }
-    .nav-links { display: flex; align-items: center; gap: 20px; }
+    .brand-slash { color: var(--top-muted); font-weight: 400; font-size: 13px; white-space: nowrap; }
+    .nav-right { display: flex; align-items: center; gap: 16px; flex-shrink: 0; }
+    .nav-links { display: flex; align-items: center; gap: 18px; flex-shrink: 0; }
     .nav-links a {
       color: var(--top-muted);
       font-size: 13.5px;
       font-weight: 500;
       padding: 4px 0;
       border-bottom: 2px solid transparent;
+      white-space: nowrap;
     }
     .nav-links a:hover, .nav-links a.active {
       color: var(--top-ink);
       border-bottom-color: #4A90E2;
     }
-    .top-actions { display: flex; align-items: center; gap: 8px; }
+    .top-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 
     .style-pill {
       display: inline-flex;
@@ -390,6 +393,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       border-radius: 8px;
       background: var(--top-btn-bg);
       border: 1px solid var(--top-btn-border);
+      flex-shrink: 0;
     }
     .style-pill button {
       border: none;
@@ -401,6 +405,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       border-radius: 6px;
       cursor: pointer;
       transition: all 0.15s ease;
+      white-space: nowrap;
     }
     .style-pill button.active {
       background: #3B82D6;
@@ -417,6 +422,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       color: var(--top-btn-ink);
       font-size: 12.5px;
       font-weight: 500;
+      white-space: nowrap;
+      flex-shrink: 0;
     }
     .top-btn:hover { border-color: #4A90E2; color: #4A90E2; }
     .online-pill {
@@ -431,6 +438,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       color: var(--online-ink);
       font-size: 12px;
       font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
     }
     .online-dot {
       width: 6px;
@@ -988,7 +997,6 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         <nav class="nav-links" aria-label="页面导航">
           <a href="#downloads" class="active">下载</a>
           <a href="#manual">使用手册</a>
-          <a href="manual.html">完整图文手册</a>
           <a href="#changelog">更新记录</a>
         </nav>
         <div class="top-actions">
