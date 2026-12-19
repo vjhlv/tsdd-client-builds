@@ -16,6 +16,7 @@ from .db import Base, get_session_factory, init_db_engine
 from .im_notifier import ensure_approval_bot_in_tsdd
 from .org_service import sync_users_from_tsdd_mysql
 from .routers.auth_router import router as auth_router
+from .routers.im_admin_router import router as im_admin_router
 from .routers.org_router import router as org_router
 from .routers.rbac_router import router as rbac_router
 from .routers.release_router import router as release_router, sync_to_tsdd_app_version
@@ -71,6 +72,7 @@ def create_app(custom_settings: OaSettings | None = None) -> FastAPI:
 
     api_bundle = APIRouter()
     api_bundle.include_router(auth_router)
+    api_bundle.include_router(im_admin_router)
     api_bundle.include_router(org_router)
     api_bundle.include_router(rbac_router)
     api_bundle.include_router(release_router)

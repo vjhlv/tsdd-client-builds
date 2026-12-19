@@ -8,6 +8,7 @@ import {
   LogOut,
   RefreshCw,
   Rocket,
+  Shield,
   ShieldCheck,
   User,
   Users,
@@ -31,11 +32,14 @@ const AdminOrgRbacView = React.lazy(() =>
 const FlowDesignerView = React.lazy(() =>
   import("./components/FlowDesignerView").then((m) => ({ default: m.FlowDesignerView }))
 );
+const ImAdminView = React.lazy(() =>
+  import("./components/ImAdminView").then((m) => ({ default: m.ImAdminView }))
+);
 const ReleaseManagerView = React.lazy(() =>
   import("./components/ReleaseManagerView").then((m) => ({ default: m.ReleaseManagerView }))
 );
 
-type NavTabKey = "approval" | "org" | "designer" | "admin" | "releases";
+type NavTabKey = "approval" | "org" | "designer" | "admin" | "im_admin" | "releases";
 
 function extractRawOrigin(apiBase: string): string {
   if (!apiBase || !apiBase.startsWith("http")) return "";
@@ -56,6 +60,21 @@ function resolveManualUrl(apiBase: string): string {
   }
 }
 
+function resolveAuditAdminUrl(apiBase: string): string {
+  try {
+    const raw = extractRawOrigin(apiBase) || window.location.origin;
+    const u = new URL(raw, window.location.origin);
+    let host = u.hostname;
+    if (host === "127.0.0.1" || host === "localhost") return "";
+    if (host.startsWith("api.")) host = host.slice(4);
+    else if (host.startsWith("admin.")) host = host.slice(6);
+    const portPart = u.port ? `:${u.port}` : "";
+    return `${u.protocol}//admin.${host}${portPart}/home`;
+  } catch {
+    return "";
+  }
+}
+
 export const App: React.FC = () => {
   const initialAuth = useMemo(() => detectInitialAuth(), []);
   const [auth, setAuth] = useState<AuthState>(initialAuth);
@@ -65,6 +84,7 @@ export const App: React.FC = () => {
     const params = new URLSearchParams(window.location.search);
     const rawTab = (params.get("tab") || "").toLowerCase();
     if (rawTab === "designer" || rawTab === "ledger") return "designer";
+    if (rawTab === "im_admin" || rawTab === "im") return "im_admin";
     if (rawTab === "releases" || rawTab === "version") return "releases";
     return initialAuth.initialTab;
   });
@@ -184,7 +204,7 @@ export const App: React.FC = () => {
         return;
       }
 
-      if (data.tab && ["approval", "org", "designer", "admin", "releases"].includes(String(data.tab))) {
+      if (data.tab && ["approval", "org", "designer", "admin", "im_admin", "releases"].includes(String(data.tab))) {
         setActiveTab(data.tab as NavTabKey);
       }
     };
@@ -217,6 +237,11 @@ export const App: React.FC = () => {
     [hasPerm]
   );
 
+  const showImAdminTab = useMemo(
+    () => hasPerm("sys:im:manage") || Boolean(userCtx?.security.is_super_admin),
+    [hasPerm, userCtx]
+  );
+
   const showReleaseTab = useMemo(
     () => hasPerm("sys:release:manage") || Boolean(userCtx?.security.is_super_admin),
     [hasPerm, userCtx]
@@ -229,8 +254,10 @@ export const App: React.FC = () => {
       setActiveTab("approval");
     } else if (activeTab === "admin" && !showAdminOrgTab) {
       setActiveTab("approval");
+    } else if (activeTab === "im_admin" && !showImAdminTab) {
+      setActiveTab("approval");
     }
-  }, [userCtx, activeTab, showDesignerTab, showAdminOrgTab]);
+  }, [userCtx, activeTab, showDesignerTab, showAdminOrgTab, showImAdminTab]);
 
   // 独立后台管理员登录提交
   const handleAdminLogin = async (e: React.FormEvent) => {
@@ -489,6 +516,17 @@ export const App: React.FC = () => {
             </button>
           )}
 
+          {showImAdminTab && (
+            <button
+              type="button"
+              className={`oa-nav-tab ${activeTab === "im_admin" ? "active" : ""}`}
+              onClick={() => setActiveTab("im_admin")}
+            >
+              <Shield size={16} />
+              IM 管控与安全
+            </button>
+          )}
+
           {showReleaseTab && (
             <button
               type="button"
@@ -609,6 +647,15 @@ export const App: React.FC = () => {
               members={members}
               deptTree={deptTree}
               onReloadOrgData={reloadOrgData}
+              onToast={showToast}
+            />
+          )}
+
+          {activeTab === "im_admin" && showImAdminTab && (
+            <ImAdminView
+              api={apiRef.current}
+              userCtx={userCtx}
+              auditAdminUrl={resolveAuditAdminUrl(apiRef.current.getAuth().apiBase)}
               onToast={showToast}
             />
           )}

@@ -30,6 +30,10 @@ logger = logging.getLogger("enpu-oa.im_account")
 # TangSengDaoDao Manager Token 缓存: (api_base, username) -> (token, expires_at)
 _MANAGER_TOKEN_CACHE: dict[tuple[str, str], tuple[str, float]] = {}
 
+# 运行时最新通过 TSDD 权威校验的管理员密码缓存: (api_base, username) -> password
+# 防止在原生 admin. 后台修改 superAdmin 密码后与 .env 脱节导致 502 鉴权失败
+_RUNTIME_ADMIN_PASSWORDS: dict[tuple[str, str], str] = {}
+
 # 进程级共享长连接 HTTP 客户端，复用对本地 TSDD 管理 API 的 Keep-Alive 连接池
 _IM_HTTP_CLIENT = httpx.Client(
     timeout=10.0,
@@ -64,6 +68,39 @@ def _normalize_phone(phone: str) -> str:
     return cleaned
 
 
+def verify_tsdd_manager_login(
+    settings: OaSettings,
+    username: str,
+    password: str,
+) -> tuple[bool, bool]:
+    """
+    以 TangSengDaoDao /v1/manager/login 为权威源校验管理员账密：
+    返回 (is_valid, checked_by_tsdd)：
+    - 校验成功时自动刷新 _MANAGER_TOKEN_CACHE 与 _RUNTIME_ADMIN_PASSWORDS，彻底消灭双后台密码分裂
+    - 若 TSDD 明确返回 400/401/403，返回 (False, True)
+    - 若关闭同步或底层服务暂不可达，返回 (False, False) 由调用方回退校验 .env
+    """
+    if not settings.enable_tsdd_sync:
+        return False, False
+    url = f"{settings.tsdd_internal_api}/v1/manager/login"
+    try:
+        resp = _IM_HTTP_CLIENT.post(url, json={"username": username, "password": password}, timeout=6.0)
+        if resp.status_code == 200:
+            data = resp.json()
+            token = str(data.get("token") or "").strip()
+            if token:
+                cache_key = (settings.tsdd_internal_api, username)
+                _MANAGER_TOKEN_CACHE[cache_key] = (token, time.time() + 25 * 60)
+                _RUNTIME_ADMIN_PASSWORDS[cache_key] = password
+                return True, True
+        if resp.status_code in (400, 401, 403):
+            return False, True
+        return False, False
+    except Exception as exc:
+        logger.debug("TSDD 管理员登录权威校验不可达，回退本地校验: %s", exc)
+        return False, False
+
+
 def get_tsdd_manager_token(settings: OaSettings, force_refresh: bool = False) -> str:
     """使用超级管理员凭据登录本地 TangSengDaoDao /v1/manager/login 获取管理 Token"""
     cache_key = (settings.tsdd_internal_api, settings.admin_username)
@@ -74,35 +111,100 @@ def get_tsdd_manager_token(settings: OaSettings, force_refresh: bool = False) ->
             return cached[0]
 
     url = f"{settings.tsdd_internal_api}/v1/manager/login"
+    candidate_pwds: list[str] = []
+    runtime_pwd = _RUNTIME_ADMIN_PASSWORDS.get(cache_key)
+    if runtime_pwd:
+        candidate_pwds.append(runtime_pwd)
+    if settings.admin_password and settings.admin_password not in candidate_pwds:
+        candidate_pwds.append(settings.admin_password)
+
+    last_detail = ""
+    last_status = 502
     try:
-        resp = _IM_HTTP_CLIENT.post(
-            url,
-            json={
-                "username": settings.admin_username,
-                "password": settings.admin_password,
-            },
-            timeout=8.0,
-        )
-        if resp.status_code != 200:
-            detail = ""
-            try:
-                detail = str(resp.json().get("msg") or "")
-            except Exception:
-                detail = resp.text[:160]
-            raise HTTPException(
-                status_code=502,
-                detail=f"连接 IM 底层管理接口鉴权失败（HTTP {resp.status_code}）：{detail or '请核对 TS_ADMINPWD'}",
+        for pwd in candidate_pwds:
+            resp = _IM_HTTP_CLIENT.post(
+                url,
+                json={
+                    "username": settings.admin_username,
+                    "password": pwd,
+                },
+                timeout=8.0,
             )
-        data = resp.json()
-        token = str(data.get("token") or "").strip()
-        if not token:
-            raise HTTPException(status_code=502, detail="IM 管理接口未返回有效 Token")
-        _MANAGER_TOKEN_CACHE[cache_key] = (token, now + 25 * 60)
-        return token
+            last_status = resp.status_code
+            if resp.status_code == 200:
+                data = resp.json()
+                token = str(data.get("token") or "").strip()
+                if not token:
+                    raise HTTPException(status_code=502, detail="IM 管理接口未返回有效 Token")
+                _MANAGER_TOKEN_CACHE[cache_key] = (token, now + 25 * 60)
+                _RUNTIME_ADMIN_PASSWORDS[cache_key] = pwd
+                return token
+            try:
+                last_detail = str(resp.json().get("msg") or "")
+            except Exception:
+                last_detail = resp.text[:160]
+        raise HTTPException(
+            status_code=502,
+            detail=f"连接 IM 底层管理接口鉴权失败（HTTP {last_status}）：{last_detail or '请使用最新 superAdmin 密码重新登录 OA 后台同步凭据'}",
+        )
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"无法连接本地 IM 服务 ({settings.tsdd_internal_api}): {exc}") from exc
+
+
+def call_tsdd_manager_api(
+    settings: OaSettings,
+    method: str,
+    path: str,
+    params: dict[str, Any] | None = None,
+    json_body: dict[str, Any] | None = None,
+) -> Any:
+    """统一代理调用 TangSengDaoDao /v1/manager/* 接口（自动续期 Token 与错误转换）"""
+    clean_path = path if path.startswith("/") else f"/{path}"
+    url = f"{settings.tsdd_internal_api}{clean_path}"
+    mgr_token = get_tsdd_manager_token(settings, force_refresh=False)
+    try:
+        resp = _IM_HTTP_CLIENT.request(
+            method.upper(),
+            url,
+            headers={"token": mgr_token},
+            params=params,
+            json=json_body,
+            timeout=12.0,
+        )
+        if resp.status_code == 401:
+            mgr_token = get_tsdd_manager_token(settings, force_refresh=True)
+            resp = _IM_HTTP_CLIENT.request(
+                method.upper(),
+                url,
+                headers={"token": mgr_token},
+                params=params,
+                json=json_body,
+                timeout=12.0,
+            )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"请求本地 IM 管理接口失败: {exc}") from exc
+
+    if resp.status_code != 200:
+        err_msg = ""
+        try:
+            err_msg = str(resp.json().get("msg") or resp.json().get("detail") or "")
+        except Exception:
+            err_msg = resp.text[:200]
+        raise HTTPException(
+            status_code=400 if 400 <= resp.status_code < 500 else 502,
+            detail=err_msg or f"IM 底层管理接口返回错误（HTTP {resp.status_code}）",
+        )
+
+    if not resp.text.strip():
+        return {"status": 200}
+    try:
+        return resp.json()
+    except Exception:
+        return {"status": 200, "raw": resp.text}
 
 
 def batch_query_im_accounts(db: Session, uids: list[str]) -> dict[str, dict[str, Any]]:

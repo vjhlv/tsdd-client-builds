@@ -978,6 +978,7 @@ def seed_all_defaults(db: Session) -> None:
         ("org:member:manage", "员工档案/兼职部门/设为主管/离职停用", "BTN", "org:member:view", 14),
         ("org:post:manage", "岗位与职级管理", "BTN", "org", 15),
         ("sys:release:manage", "系统版本号与在线更新发布管理", "MENU", "org", 16),
+        ("sys:im:manage", "IM 群组监管、违禁词与安全策略管控", "MENU", "org", 17),
         ("rbac", "角色与权限管理", "DIR", "", 20),
         ("rbac:role:view", "查看角色列表与权限矩阵", "MENU", "rbac", 21),
         ("rbac:role:manage", "创建/修改角色功能权限与DataScope数据范围", "BTN", "rbac:role:view", 22),

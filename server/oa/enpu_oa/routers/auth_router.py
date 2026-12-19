@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from ..auth import CurrentUser, build_user_security_context, get_current_user, issue_oa_session_token
 from ..config import OaSettings, build_settings
 from ..db import get_db
+from ..im_account_service import verify_tsdd_manager_login
 from ..models import OrgMember, RbacRole, RbacUserRole, WfCc, WfInstance, WfTask
 from ..org_service import ensure_member_registered, get_member_detail_dict
 
@@ -213,9 +214,20 @@ def admin_login(body: AdminLoginRequest, request: Request, db: Session = Depends
             headers={"Retry-After": str(retry_after)},
         )
 
-    if body.username.strip() != settings.admin_username or not hmac.compare_digest(
-        body.password.strip(), settings.admin_password
-    ):
+    req_user = body.username.strip()
+    req_pwd = body.password.strip()
+
+    # 优先以 TangSengDaoDao /v1/manager/login 为权威密码源（消灭双后台改密后分裂），
+    # 离线/测试环境或 TSDD 暂不可达时安全回退校验 .env 中的 TS_ADMINPWD
+    auth_ok = False
+    if req_user == settings.admin_username:
+        tsdd_ok, checked_by_tsdd = verify_tsdd_manager_login(settings, req_user, req_pwd)
+        if checked_by_tsdd:
+            auth_ok = tsdd_ok
+        else:
+            auth_ok = hmac.compare_digest(req_pwd, settings.admin_password)
+
+    if not auth_ok:
         locked, _ = _ADMIN_LOGIN_LIMITER.record_failure(client_ip)
         security_logger.warning(
             "[SECURITY][ADMIN_LOGIN_FAIL] ip=%s username=%s locked=%d",
