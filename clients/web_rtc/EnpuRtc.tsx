@@ -40,6 +40,7 @@ export interface EnpuGroupIncomingInvite {
 }
 
 export interface EnpuGroupUiState {
+  groupCallSupported: boolean;
   pickerOpen: boolean;
   pickerChannelId: string;
   pickerGroupName: string;
@@ -61,6 +62,7 @@ export interface EnpuGroupUiState {
 }
 
 const INITIAL_GROUP_STATE: EnpuGroupUiState = {
+  groupCallSupported: false,
   pickerOpen: false,
   pickerChannelId: "",
   pickerGroupName: "",
@@ -181,6 +183,7 @@ export class EnpuRtcManager {
   private groupListeners = new Set<(s: EnpuGroupUiState) => void>();
   private groupBannerTimer: number | null = null;
   private lastWatchedGroupId = "";
+  private groupCapabilityChecked = false;
 
   private ws: WebSocket | null = null;
   private wsUid = "";
@@ -206,6 +209,7 @@ export class EnpuRtcManager {
     this.mountOverlay();
     this.bindIframeBridge();
     this.ensureConnected();
+    this.probeGroupCapability();
     // 窗口最小化或后台不可见时智能降频休眠，大幅削减空闲轮询请求
     this.watchTimer = window.setInterval(() => {
       if (typeof document !== "undefined" && document.hidden && this.state.status === "idle") {
@@ -230,6 +234,24 @@ export class EnpuRtcManager {
           }
         }
       });
+    }
+  }
+
+  private async probeGroupCapability() {
+    if (this.groupCapabilityChecked) return;
+    const { httpBase } = this.getRtcEndpoints();
+    if (!httpBase) return;
+    this.groupCapabilityChecked = true;
+    try {
+      const resp = await fetch(`${httpBase}/health`, { method: "GET" });
+      if (!resp.ok) return;
+      const data = await resp.json().catch(() => ({}));
+      const supported = Boolean(data?.livekit_configured && data?.web_dist_ready);
+      if (supported !== this.groupState.groupCallSupported) {
+        this.setGroupState({ groupCallSupported: supported });
+      }
+    } catch (_e) {
+      this.groupCapabilityChecked = false;
     }
   }
 
@@ -311,7 +333,7 @@ export class EnpuRtcManager {
   }
 
   public watchGroupChannel(channelId: string) {
-    if (!channelId) return;
+    if (!channelId || !this.groupState.groupCallSupported) return;
     if (this.lastWatchedGroupId !== channelId) {
       this.lastWatchedGroupId = channelId;
       this.setGroupState({ watchedChannelId: channelId, activeBannerRoom: null });
@@ -1246,12 +1268,31 @@ export class EnpuRtcManager {
   }
 
   private notifyIncoming(peerName: string, callType: EnpuCallType) {
+    const title = callType === "video" ? "视频通话来电" : "语音通话来电";
+    const body = `${peerName} 邀请您进行${callType === "video" ? "视频" : "语音"}通话`;
+    // 桌面端 Electron 强提醒：立刻触发任务栏闪烁、系统托盘闪烁与原生来电横幅（点击自动从托盘唤起窗口）
+    try {
+      const win: any = window;
+      if (win.__POWERED_ELECTRON__) {
+        win.ipc?.send?.("enpu-attention-notify", { kind: "call", urgent: true });
+        if (win.electronNotification && typeof win.electronNotification.show === "function") {
+          win.electronNotification
+            .show({
+              title,
+              body,
+              tag: "enpu-rtc-incoming-call",
+              silent: false,
+              urgency: "critical",
+              timeoutType: "never",
+            })
+            .catch(() => {});
+          return;
+        }
+      }
+    } catch (_e) {}
     try {
       if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-        const title = callType === "video" ? "视频通话来电" : "语音通话来电";
-        const n = new Notification(title, {
-          body: `${peerName} 邀请您进行${callType === "video" ? "视频" : "语音"}通话`,
-        });
+        const n = new Notification(title, { body });
         n.onclick = () => {
           window.focus();
           n.close();
@@ -1314,11 +1355,21 @@ export class EnpuRtcManager {
 export const EnpuVoiceToolbarButton: React.FC<{ ctx: ConversationContext }> = ({ ctx }) => {
   const ch = ctx.channel();
   const isGroup = ch?.channelType === 2;
+  const [groupSupported, setGroupSupported] = useState<boolean>(() => EnpuRtcManager.shared.getGroupState().groupCallSupported);
   useEffect(() => {
-    if (isGroup && ch?.channelID) {
+    if (!isGroup) return;
+    return EnpuRtcManager.shared.subscribeGroup((gs) => {
+      setGroupSupported(gs.groupCallSupported);
+    });
+  }, [isGroup]);
+  useEffect(() => {
+    if (isGroup && groupSupported && ch?.channelID) {
       EnpuRtcManager.shared.watchGroupChannel(ch.channelID);
     }
-  }, [isGroup, ch?.channelID]);
+  }, [isGroup, groupSupported, ch?.channelID]);
+  if (isGroup && !groupSupported) {
+    return null;
+  }
   return (
     <div
       className="enpu-rtc-toolbar-btn"
@@ -1335,6 +1386,16 @@ export const EnpuVoiceToolbarButton: React.FC<{ ctx: ConversationContext }> = ({
 export const EnpuVideoToolbarButton: React.FC<{ ctx: ConversationContext }> = ({ ctx }) => {
   const ch = ctx.channel();
   const isGroup = ch?.channelType === 2;
+  const [groupSupported, setGroupSupported] = useState<boolean>(() => EnpuRtcManager.shared.getGroupState().groupCallSupported);
+  useEffect(() => {
+    if (!isGroup) return;
+    return EnpuRtcManager.shared.subscribeGroup((gs) => {
+      setGroupSupported(gs.groupCallSupported);
+    });
+  }, [isGroup]);
+  if (isGroup && !groupSupported) {
+    return null;
+  }
   return (
     <div
       className="enpu-rtc-toolbar-btn"

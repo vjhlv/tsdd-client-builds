@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
-from PIL import Image
+from PIL import Image, ImageDraw
 from svg_utils import render_svg_rgba
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -248,7 +248,6 @@ body[theme-mode=dark] .wk-message-text-recv {
 def patch_api_and_electron_config():
     idx = SRC / "apps/web/src/index.tsx"
     t = idx.read_text(encoding="utf-8").replace("\r\n", "\n")
-    assert 'const apiURL = "https://api.botgate.cn/v1/"' in t, "index.tsx 未找到 apiURL"
     new_block = (
         f'const apiURL = "{API_V1}"\n\n'
         'if((window as any).__TAURI_IPC__ || (window as any)?.__POWERED_ELECTRON__ || window.location.protocol === "file:") {\n'
@@ -259,13 +258,15 @@ def patch_api_and_electron_config():
         '  WKApp.apiClient.config.apiURL = "/api/v1/"\n'
         '}'
     )
-    old_block_re = re.compile(
-        r'const apiURL = "https://api\.botgate\.cn/v1/"[\s\S]*?WKApp\.apiClient\.config\.apiURL = "/api/v1/"[^\n]*\n\s*\}\n\}',
-        re.MULTILINE,
-    )
-    t2, cnt = old_block_re.subn(new_block, t, count=1)
-    assert cnt == 1, "index.tsx API 分流块替换失败"
-    idx.write_text(t2, encoding="utf-8")
+    if new_block not in t:
+        assert 'const apiURL = "https://api.botgate.cn/v1/"' in t, "index.tsx 未找到 apiURL"
+        old_block_re = re.compile(
+            r'const apiURL = "https://api\.botgate\.cn/v1/"[\s\S]*?WKApp\.apiClient\.config\.apiURL = "/api/v1/"[^\n]*\n\s*\}\n\}',
+            re.MULTILINE,
+        )
+        t2, cnt = old_block_re.subn(new_block, t, count=1)
+        assert cnt == 1, "index.tsx API 分流块替换失败"
+        idx.write_text(t2, encoding="utf-8")
 
     cfg = SRC / "apps/web/src-election/main/confing.ts"
     c = cfg.read_text(encoding="utf-8")
@@ -358,10 +359,10 @@ def patch_enpu_rtc():
     perm_snippet = '''app.on("ready", () => {
   try {
     const enpuAllowedPerms = ["media", "audioCapture", "videoCapture", "display-capture", "desktopCapture", "fullscreen", "notifications", "mediaKeySystem"];
-    session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
+    session.defaultSession.setPermissionRequestHandler((_wc: any, permission: string, callback: (allowed: boolean) => void) => {
       callback(enpuAllowedPerms.includes(permission));
     });
-    session.defaultSession.setPermissionCheckHandler((_wc, permission) => {
+    session.defaultSession.setPermissionCheckHandler((_wc: any, permission: string) => {
       return enpuAllowedPerms.includes(permission);
     });
     try {
@@ -482,7 +483,7 @@ try {{
   }}
 }} catch (_e) {{}}
 
-app.on("certificate-error", (event, _webContents, url, _error, _certificate, callback) => {{
+app.on("certificate-error", (event: any, _webContents: any, url: string, _error: any, _certificate: any, callback: (allow: boolean) => void) => {{
   try {{
     const host = new URL(url).hostname;
     if (isEnpuTrustedHost(host)) {{
@@ -546,6 +547,368 @@ def patch_enpu_oa():
     assert "EnpuOaBridge" in mt and "EnpuOaBridge.shared.boot()" in mt, "module.tsx OA 启动桥接注入校验失败"
     mod_file.write_text(mt, encoding="utf-8")
     print("[Web/Desktop] 恩普审批工作台与企业组织架构原生菜单/路由桥接补丁完成")
+
+
+def patch_desktop_notification_flash():
+    """修复桌面端收到新消息/来电时任务栏橙色闪烁、托盘红点闪烁、窗口获焦自动止闪及 Windows AppUserModelId 对齐"""
+    # 1. apps/web/src-election/main/logo.ts：导出未读红点托盘图标与任务栏角标图标路径
+    logo_ts = SRC / "apps/web/src-election/main/logo.ts"
+    lt = logo_ts.read_text(encoding="utf-8").replace("\r\n", "\n")
+    if "getUnreadMessageTrayIcon" not in lt:
+        extra_logo = '''
+export function getUnreadMessageTrayIcon(): string {
+  const fsMod = require("fs");
+  if (process.platform === "darwin") {
+    return getNoMessageTrayIcon();
+  }
+  const unreadPath = path.join(app.getAppPath(), "./resources/tray/tray_unread.png");
+  if (fsMod.existsSync(unreadPath)) {
+    return unreadPath;
+  }
+  return getNoMessageTrayIcon();
+}
+
+export function getTaskbarBadgeIcon(): string {
+  return path.join(app.getAppPath(), "./resources/tray/taskbar_badge.png");
+}
+'''
+        lt = lt.rstrip() + "\n" + extra_logo
+        logo_ts.write_text(lt, encoding="utf-8", newline="\n")
+
+    # 2. apps/web/src-election/main/index.ts：替换写死 false 的 updateTray，升级为对标微信/企业微信的闪烁与角标控制器
+    elec_main = SRC / "apps/web/src-election/main/index.ts"
+    em = elec_main.read_text(encoding="utf-8").replace("\r\n", "\n")
+
+    old_logo_imp = 'import logo, { getNoMessageTrayIcon } from "./logo";'
+    new_logo_imp = 'import logo, { getNoMessageTrayIcon, getUnreadMessageTrayIcon, getTaskbarBadgeIcon } from "./logo";'
+    if "getUnreadMessageTrayIcon" not in em:
+        assert old_logo_imp in em, "Electron main/index.ts 未找到 logo 导入"
+        em = em.replace(old_logo_imp, new_logo_imp, 1)
+
+    old_tray_menu_click = '''  {
+    label: "显示窗口",
+    click() {
+      let isVisible = mainWindow.isVisible();
+      isVisible ? mainWindow.hide() : mainWindow.show();
+    },
+  },'''
+    new_tray_menu_click = '''  {
+    label: "显示主窗口",
+    click() {
+      enpuShowMainWindow();
+    },
+  },'''
+    if old_tray_menu_click in em:
+        em = em.replace(old_tray_menu_click, new_tray_menu_click, 1)
+
+    new_tray_block = '''let flashTimer: any = null;
+let trayUnreadIcon: any = null;
+let taskbarBadgeImg: any = null;
+let currentUnreadCount: number = 0;
+let lastUnreadCount: number = 0;
+let isAttentionFlashing: boolean = false;
+let enpuAttentionIpcBound: boolean = false;
+
+function needWindowAttention(): boolean {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    return false;
+  }
+  return !mainWindow.isVisible() || mainWindow.isMinimized() || !mainWindow.isFocused();
+}
+
+function enpuShowMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    return;
+  }
+  try {
+    if (mainWindow.isMinimized()) {
+      mainWindow.restore();
+    }
+    mainWindow.show();
+    mainWindow.focus();
+  } catch (_e) {}
+  stopAttentionFlash();
+}
+
+function ensureTrayAssets(): void {
+  if (!trayIcon) {
+    trayIcon = getNoMessageTrayIcon();
+  }
+  if (!trayUnreadIcon) {
+    trayUnreadIcon = getUnreadMessageTrayIcon();
+  }
+  if (!taskbarBadgeImg && isWin) {
+    try {
+      const badgePath = getTaskbarBadgeIcon();
+      if (fs.existsSync(badgePath)) {
+        const img = NativeImage.createFromPath(badgePath);
+        if (!img.isEmpty()) {
+          taskbarBadgeImg = img;
+        }
+      }
+    } catch (_e) {}
+  }
+}
+
+function applyStaticTrayAndBadge(): void {
+  ensureTrayAssets();
+  const unread = Math.max(0, Number(currentUnreadCount) || 0);
+  if (tray && !tray.isDestroyed()) {
+    try {
+      tray.setImage(unread > 0 && isWin ? trayUnreadIcon : trayIcon);
+      if (isOsx) {
+        tray.setTitle(unread > 0 ? " " + unread : "");
+      } else {
+        tray.setToolTip(unread > 0 ? `恩普内部通信 (${unread} 条未读消息)` : "恩普内部通信");
+      }
+    } catch (_e) {}
+  }
+  if (isOsx) {
+    try {
+      app.setBadgeCount(unread);
+    } catch (_e) {}
+  }
+  if (isWin && mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      if (unread > 0 && taskbarBadgeImg) {
+        mainWindow.setOverlayIcon(taskbarBadgeImg, `${unread} 条未读消息`);
+      } else {
+        mainWindow.setOverlayIcon(null, "");
+      }
+    } catch (_e) {}
+  }
+}
+
+function stopAttentionFlash(): void {
+  if (flashTimer) {
+    clearInterval(flashTimer);
+    flashTimer = null;
+  }
+  isAttentionFlashing = false;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      mainWindow.flashFrame(false);
+    } catch (_e) {}
+  }
+  applyStaticTrayAndBadge();
+}
+
+function startAttentionFlash(urgent: boolean = false): void {
+  ensureTrayAssets();
+  applyStaticTrayAndBadge();
+  if (!needWindowAttention()) {
+    return;
+  }
+  if (isOsx) {
+    try {
+      if (app.dock && typeof app.dock.bounce === "function") {
+        app.dock.bounce(urgent ? "critical" : "informational");
+      }
+    } catch (_e) {}
+    return;
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      mainWindow.flashFrame(true);
+    } catch (_e) {}
+  }
+  if (tray && !tray.isDestroyed()) {
+    try {
+      const tip =
+        currentUnreadCount > 0
+          ? `恩普内部通信 (${currentUnreadCount} 条未读消息)`
+          : urgent
+          ? "恩普内部通信 - 语音/视频来电"
+          : "恩普内部通信 - 有新消息";
+      tray.setToolTip(tip);
+    } catch (_e) {}
+  }
+  if (isAttentionFlashing && flashTimer) {
+    return;
+  }
+  isAttentionFlashing = true;
+  if (flashTimer) {
+    clearInterval(flashTimer);
+    flashTimer = null;
+  }
+  let showBlank: boolean = false;
+  const activeTrayImg = trayUnreadIcon || trayIcon;
+  flashTimer = setInterval(() => {
+    if (!isAttentionFlashing || !needWindowAttention()) {
+      stopAttentionFlash();
+      return;
+    }
+    if (!tray || tray.isDestroyed()) {
+      return;
+    }
+    showBlank = !showBlank;
+    try {
+      tray.setImage(showBlank ? NativeImage.createEmpty() : activeTrayImg);
+    } catch (_e) {}
+  }, 550);
+}
+
+function updateTray(unread: number = 0, isFlash: boolean = false): any {
+  settings.showOnTray = true;
+  currentUnreadCount = Math.max(0, Number(unread) || 0);
+
+  // linux 系统不支持 tray
+  if (process.platform === "linux") {
+    return;
+  }
+
+  if (settings.showOnTray) {
+    const contextmenu = Menu.buildFromTemplate(trayMenu);
+    ensureTrayAssets();
+
+    const applyUpdate = () => {
+      if (!tray || tray.isDestroyed()) {
+        tray = new Tray(trayIcon);
+        tray.setToolTip("恩普内部通信");
+
+        tray.on("right-click", () => {
+          tray.popUpContextMenu(contextmenu);
+        });
+
+        tray.on("click", () => {
+          enpuShowMainWindow();
+        });
+
+        tray.on("double-click", () => {
+          enpuShowMainWindow();
+        });
+      }
+
+      if (currentUnreadCount === 0 && !isFlash) {
+        stopAttentionFlash();
+      } else if (isFlash) {
+        startAttentionFlash(false);
+      } else {
+        applyStaticTrayAndBadge();
+      }
+    };
+
+    if (!tray) {
+      setTimeout(applyUpdate, 0);
+    } else {
+      applyUpdate();
+    }
+  } else {
+    if (!tray) return;
+    stopAttentionFlash();
+    tray.destroy();
+    tray = null;
+  }
+}'''
+
+    if "function startAttentionFlash(" not in em:
+        old_tray_re = re.compile(
+            r"let flashTimer:\s*any\s*=\s*null;\nfunction updateTray\(unread = 0, isFlash= false\): any \{[\s\S]*?\n\}\n\nfunction createMenu\(\)",
+            re.MULTILINE,
+        )
+        em2, cnt = old_tray_re.subn(new_tray_block + "\n\nfunction createMenu()", em, count=1)
+        assert cnt == 1, "Electron main/index.ts 未匹配到 updateTray 函数块"
+        em = em2
+
+    old_unread_ipc_re = re.compile(
+        r'  // 会话未读消息消息数量托盘提醒\n  ipcMain\.on\("conversation-anager-unread-count",\s*\(event,\s*num\)\s*=>\s*\{[\s\S]*?\n  \}\);',
+        re.MULTILINE,
+    )
+    new_unread_ipc = '''  // 主窗口获焦/恢复/关闭时自动停止任务栏与托盘闪烁（对标微信/企业微信体验）
+  mainWindow.on("focus", () => {
+    stopAttentionFlash();
+  });
+  mainWindow.on("restore", () => {
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) {
+      stopAttentionFlash();
+    }
+  });
+  mainWindow.on("closed", () => {
+    stopAttentionFlash();
+  });
+
+  if (!enpuAttentionIpcBound) {
+    enpuAttentionIpcBound = true;
+    // 会话未读消息数量：后台新增未读时自动触发任务栏橙色闪烁 + 托盘红点闪烁，多端已读归零时自动清除
+    ipcMain.on("conversation-anager-unread-count", (_event: any, rawNum: any) => {
+      const num = Math.max(0, Number(rawNum) || 0);
+      const increased = num > lastUnreadCount;
+      lastUnreadCount = num;
+      if (num === 0) {
+        updateTray(0, false);
+        return;
+      }
+      const shouldFlash = increased && needWindowAttention();
+      updateTray(num, shouldFlash);
+    });
+
+    // 兜底提醒通道：即使当前会话已打开（未读数为 0）或收到语音/视频来电，只要窗口在后台即刻触发闪烁提醒
+    ipcMain.on("enpu-attention-notify", (_event: any, payload: any) => {
+      startAttentionFlash(Boolean(payload && payload.urgent));
+    });
+  }'''
+    if 'ipcMain.on("enpu-attention-notify"' not in em:
+        em2, cnt = old_unread_ipc_re.subn(new_unread_ipc, em, count=1)
+        assert cnt == 1, "Electron main/index.ts 未匹配到 conversation-anager-unread-count IPC 监听"
+        em = em2
+
+    # 对齐 Windows AppUserModelId 为 electron-builder.js 的 appId ("com.enpu.im")
+    em = re.sub(
+        r'app\.setAppUserModelId\("[^"]*"\);',
+        'app.setAppUserModelId("com.enpu.im");',
+        em,
+    )
+    elec_main.write_text(em, encoding="utf-8", newline="\n")
+
+    # 3. apps/web/src-election/main/notification.ts：原生系统通知展示时自动联动任务栏与托盘闪烁
+    notif_ts = SRC / "apps/web/src-election/main/notification.ts"
+    if notif_ts.exists():
+        nt = notif_ts.read_text(encoding="utf-8").replace("\r\n", "\n")
+        if 'ipcMain.emit("enpu-attention-notify"' not in nt:
+            notif_anchor = "      // Show the notification\n      notification.show();"
+            assert notif_anchor in nt, "Electron main/notification.ts 未找到 notification.show() 锚点"
+            notif_patch = (
+                notif_anchor
+                + '''
+
+      // 窗口未聚焦/最小化/隐藏到托盘时，同步联动任务栏与系统托盘闪烁提醒
+      try {
+        if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+          const needsAttention =
+            !this.mainWindow.isVisible() ||
+            this.mainWindow.isMinimized() ||
+            !this.mainWindow.isFocused();
+          if (needsAttention) {
+            ipcMain.emit("enpu-attention-notify", null, {
+              kind: "notification",
+              urgent: options.urgency === "critical",
+            });
+          }
+        }
+      } catch (_e) {}'''
+            )
+            nt = nt.replace(notif_anchor, notif_patch, 1)
+            notif_ts.write_text(nt, encoding="utf-8", newline="\n")
+
+    # 4. packages/tsdaodaobase/src/module.tsx：渲染层收到新消息且窗口不在前台时兜底触发 Electron 闪烁 IPC
+    mod_file = SRC / "packages/tsdaodaobase/src/module.tsx"
+    mt = mod_file.read_text(encoding="utf-8").replace("\r\n", "\n")
+    if 'send?.("enpu-attention-notify"' not in mt:
+        tips_anchor = "        this.tipsAudio();"
+        assert tips_anchor in mt, "module.tsx 未找到 this.tipsAudio() 锚点"
+        renderer_flash = (
+            tips_anchor
+            + '''
+        try {
+          if ((window as any).__POWERED_ELECTRON__ && (document.hidden || !document.hasFocus())) {
+            (window as any).ipc?.send?.("enpu-attention-notify", { kind: "message" });
+          }
+        } catch (_e) {}'''
+        )
+        mt = mt.replace(tips_anchor, renderer_flash, 1)
+        mod_file.write_text(mt, encoding="utf-8", newline="\n")
+
+    print("[Web/Desktop] 电脑端新消息与来电任务栏闪烁、托盘红点闪烁及 AppUserModelId 对齐补丁完成")
 
 
 def patch_html_strings_and_css():
@@ -662,6 +1025,32 @@ def patch_icons():
         sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
     )
 
+    # 同步替换 Electron 托盘与默认通知图标，并生成带红色未读圆点的闪烁托盘图标及任务栏角标图标
+    resources_dir = SRC / "apps/web/resources"
+    resources_dir.mkdir(parents=True, exist_ok=True)
+    rounded.resize((256, 256), Image.LANCZOS).save(resources_dir / "logo.png", format="PNG")
+
+    tray_dir = resources_dir / "tray"
+    tray_dir.mkdir(parents=True, exist_ok=True)
+    for sz in [30, 32, 128]:
+        rounded.resize((sz, sz), Image.LANCZOS).save(tray_dir / f"{sz}x{sz}.png", format="PNG")
+    rounded.resize((22, 22), Image.LANCZOS).save(tray_dir / "macTrayTemplate.png", format="PNG")
+    rounded.resize((66, 66), Image.LANCZOS).save(tray_dir / "macTrayTemplate@3x.png", format="PNG")
+
+    # 128x128 带醒目白边红点的未读消息托盘图标（用于未读静态展示与交替闪烁）
+    tray_unread = rounded.resize((128, 128), Image.LANCZOS).copy()
+    draw_unread = ImageDraw.Draw(tray_unread)
+    draw_unread.ellipse((74, 4, 124, 54), fill=(255, 255, 255, 255))
+    draw_unread.ellipse((79, 9, 119, 49), fill=(239, 68, 68, 255))
+    tray_unread.save(tray_dir / "tray_unread.png", format="PNG")
+
+    # 32x32 Windows 任务栏右下角红点叠加角标（供 BrowserWindow.setOverlayIcon 使用）
+    taskbar_badge = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
+    draw_badge = ImageDraw.Draw(taskbar_badge)
+    draw_badge.ellipse((1, 1, 30, 30), fill=(255, 255, 255, 255))
+    draw_badge.ellipse((4, 4, 27, 27), fill=(239, 68, 68, 255))
+    taskbar_badge.save(tray_dir / "taskbar_badge.png", format="PNG")
+
     if sys.platform == "darwin" and shutil.which("iconutil"):
         iconset = Path("EnpuIM.iconset")
         if iconset.exists():
@@ -682,6 +1071,7 @@ if __name__ == "__main__":
     patch_enpu_rtc()
     patch_win7_compat()
     patch_enpu_oa()
+    patch_desktop_notification_flash()
     patch_html_strings_and_css()
     patch_icons()
-    print("[Web/Desktop] 方案B + WebRTC 1v1 音视频通话 + 企业审批与组织架构补丁应用成功！")
+    print("[Web/Desktop] 方案B + WebRTC 音视频通话 + 企业审批与组织架构 + 桌面端消息闪烁提醒补丁应用成功！")

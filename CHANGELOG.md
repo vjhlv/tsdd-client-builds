@@ -2,6 +2,12 @@
 
 > 本文件与根目录 [`RELEASE.json`](./RELEASE.json) 保持同步，五端客户端构建、在线检查更新接口及下载中心更新记录均统一以 `RELEASE.json` 为单一权威数据源。
 
+## v1.5.4 (2026-12-19) · 电脑端新消息与来电任务栏橙色闪烁及系统托盘红点闪烁提醒
+- 修复上游 Electron 主进程写死 `updateTray(num, false)` 关闭闪烁的缺陷：在 `clients/patch_web_desktop.py` 中重构任务栏与系统托盘提醒控制器，窗口最小化、隐藏在托盘或后台失焦时收到新消息（含当前已打开会话收到新消息）、审批卡片或语音/视频来电时，自动触发 Windows 任务栏 `flashFrame(true)` 橙色高亮闪烁、任务栏红点角标（`setOverlayIcon`）及 550ms 托盘图标交替闪烁，macOS 同步触发 `app.dock.bounce` 与未读角标。
+- 完善止闪与托盘交互：主窗口获焦/恢复、单击或双击托盘图标置顶唤起、或多端已读归零时自动停止闪烁；补齐 `resources/logo.png` 与 `resources/tray/` 全套恩普图标及 `tray_unread.png`/`taskbar_badge.png`，对齐 `app.setAppUserModelId("com.enpu.im")` 保障 Windows 10/11 原生横幅稳定弹出。
+- 升级 `clients/web_rtc/EnpuRtc.tsx`：来电自动触发桌面端 `enpu-attention-notify` 强闪烁及原生通知；新增 `/v1/rtc/health` 能力自动探测，确保连接未开 LiveKit 的过渡服务器时不露出未上线群会议入口。
+- 新增 `clients/tests/test_desktop_flash_patch.py` 自动化验证套件（校验补丁幂等性、全套托盘图标像素及 `tsc --strict` 零错误编译），同步更新《04 - 管理员与全端软件安装使用手册》与全部单文件离线 HTML 手册。
+
 ## v1.5.3 (2026-12-19) · 开启企业组织架构免加好友直发单聊（解决新账号直聊提示禁言问题）
 - 开启企业内部通讯录免加好友直聊：将 `server/.env.example` 与 `server/install.sh` 中的 `WK_WHITELISTOFFOFPERSON` 默认值由 `false` 调整为 `true`，关闭 WuKongIM 个人单聊频道的好友白名单限制（保留黑名单拦截），解决新开通账号在「组织架构 / 企业通讯录」未加好友直接发起单聊时触发 `ReasonNotInWhitelist` 并被客户端提示「你已被禁言或全员禁言」的问题。
 - 同步更新《04 - 管理员与全端软件安装使用手册》FAQ 与《05 - IT 运维部署、迁移与排障手册》环境变量及故障排查表，重新生成单文件离线 HTML 手册，并在 `server/tests/test_debian13_physical_rehearsal.py` 补充渲染回归断言。
