@@ -1,8 +1,8 @@
 {
-  "current_version": "1.5.1",
-  "version_code": 11,
-  "release_date": "2026-12-18",
-  "hero_tagline": "内置多人音视频会议与屏幕共享、全屏流式自适应管理后台、物理服务器 Debian 13 五层安全加固、硬件 RAID/UPS 告警监控与 3-2-1 异机备份",
+  "current_version": "1.5.2",
+  "version_code": 12,
+  "release_date": "2026-12-19",
+  "hero_tagline": "修复管理后台用户列表加载异常，内置多人音视频会议、物理服务器 Debian 13 五层安全加固、硬件 RAID/UPS 告警监控与 3-2-1 异机备份",
   "is_force": false,
   "packages": {
     "android": "EnpuIM-Android.apk",
@@ -13,6 +13,17 @@
     "macos_intel": "EnpuIM-macOS-x64.dmg"
   },
   "releases": [
+    {
+      "version": "1.5.2",
+      "version_code": 12,
+      "date": "2026-12-19",
+      "title": "修复管理后台用户列表与注册统计偶发加载转圈问题",
+      "is_force": false,
+      "notes": [
+        "修复审批通知系统账号（u_enpu_approval）自动初始化时未填充默认区号与手机号空值，导致底层管理后台「用户列表」与首页「注册用户统计」持续转圈无法刷出的问题。",
+        "为服务端启动流程新增历史账号空值幂等自愈机制，确保后续旧服迁移至新物理服务器时自动清理异常空字段，保障管理后台与审批组织中心稳定互通。"
+      ]
+    },
     {
       "version": "1.5.1",
       "version_code": 11,

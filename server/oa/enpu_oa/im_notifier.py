@@ -46,30 +46,48 @@ def _dispatch_wukongim_batch(endpoint: str, bot_uid: str, targets: list[str], b6
         logger.debug("WuKongIM 消息推送暂不可达（本地/离线模式可忽略）: %s", exc)
 
 
+def _ensure_approval_bot_sql(db: Session, settings: OaSettings) -> None:
+    """在 TangSengDaoDao user 表中插入系统通知账号并自愈任何 zone/phone 为 NULL 的历史脏数据"""
+    exists = db.execute(
+        text("SELECT uid FROM `user` WHERE uid = :uid LIMIT 1"),
+        {"uid": settings.approval_bot_uid},
+    ).fetchone()
+    if not exists:
+        db.execute(
+            text(
+                "INSERT INTO `user` (uid, name, short_no, zone, phone, robot, search_by_phone, search_by_short, sex, category, role, status, is_destroy) "
+                "VALUES (:uid, :name, :short_no, '0086', '', 1, 0, 0, 1, 'system', 'system', 1, 0)"
+            ),
+            {
+                "uid": settings.approval_bot_uid,
+                "name": settings.approval_bot_name,
+                "short_no": "enpu_oa",
+            },
+        )
+        db.commit()
+        logger.info("已在 TangSengDaoDao 初始化系统通知账号: %s (%s)", settings.approval_bot_uid, settings.approval_bot_name)
+
+    # 幂等自愈：TangSengDaoDao Go 后端将 zone/phone 扫描为 string，若出现 NULL 会导致管理后台用户列表/统计报 400
+    res = db.execute(
+        text(
+            "UPDATE `user` "
+            "SET zone = COALESCE(zone, '0086'), "
+            "    phone = COALESCE(phone, '') "
+            "WHERE zone IS NULL OR phone IS NULL"
+        )
+    )
+    if res.rowcount:
+        db.commit()
+        logger.info("已自动修复 TangSengDaoDao user 表中 %d 条 zone/phone 为 NULL 的记录", res.rowcount)
+
+
 def ensure_approval_bot_in_tsdd(db: Session, settings: OaSettings) -> None:
-    """若连接的是 TangSengDaoDao MySQL 库，确保 u_enpu_approval 官方通知号存在于 user 表中"""
+    """若连接的是 TangSengDaoDao MySQL 库，确保 u_enpu_approval 官方通知号存在于 user 表中且无 NULL 字段"""
     bind = db.get_bind()
     if bind.dialect.name != "mysql":
         return
     try:
-        exists = db.execute(
-            text("SELECT uid FROM `user` WHERE uid = :uid LIMIT 1"),
-            {"uid": settings.approval_bot_uid},
-        ).fetchone()
-        if not exists:
-            db.execute(
-                text(
-                    "INSERT INTO `user` (uid, name, short_no, sex, category, role, status, is_destroy) "
-                    "VALUES (:uid, :name, :short_no, 1, 'system', 'system', 1, 0)"
-                ),
-                {
-                    "uid": settings.approval_bot_uid,
-                    "name": settings.approval_bot_name,
-                    "short_no": "enpu_oa",
-                },
-            )
-            db.commit()
-            logger.info("已在 TangSengDaoDao 初始化系统通知账号: %s (%s)", settings.approval_bot_uid, settings.approval_bot_name)
+        _ensure_approval_bot_sql(db, settings)
     except Exception as exc:
         db.rollback()
         logger.debug("跳过写入 TangSengDaoDao 系统通知账号: %s", exc)

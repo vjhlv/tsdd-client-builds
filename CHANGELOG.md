@@ -2,6 +2,10 @@
 
 > 本文件与根目录 [`RELEASE.json`](./RELEASE.json) 保持同步，五端客户端构建、在线检查更新接口及下载中心更新记录均统一以 `RELEASE.json` 为单一权威数据源。
 
+## v1.5.2 (2026-12-19) · 修复管理后台用户列表与注册统计偶发加载转圈问题
+- 修复 `enpu-oa` 初始化「审批通知」系统号（`u_enpu_approval`）写入同库 `user` 表时未填充非空 `zone`/`phone` 字段，导致底层 `tangsengdaodaoserver` 查询 `/v1/manager/user/list` 与 `/v1/statistics/registeruser` 触发 Go SQL Scan `NULL` 报错（HTTP 400）并使管理后台表格一直转圈的问题。
+- 在 `server/oa/enpu_oa/im_notifier.py` 增加启动期幂等自愈清理（`COALESCE` 补全历史 `NULL` 的 `zone`/`phone` 字段），并补充回归测试 `server/oa/tests/test_im_notifier_bot_init.py`。
+
 ## v1.5.1 (2026-12-18) · 本地物理服务器（Debian 13）部署演练加固、防攻击体系与硬件监控告警
 - 完整适配企业本地物理服务器（浪潮 NF5280M5 + Debian 13 Trixie）：从 `server/install.sh` 移除 Debian 13 已废弃的 `lsb-release` 并引入 `chrony` 时钟同步，新增企业机房 NAT 双 IP（`--lan-ip` + 自动探测本机内网 IP 生成 `external-ip=<公网IP>/<内网IP>`）、国内机房 LiveKit 离线二进制/加速代理兜底（`--livekit-bin` / `--github-proxy`）及免 root 演练模式（`--dry-run-render`）；新增上线前一键体检脚本 `server/scripts/preflight-check.sh`。
 - 五层纵深网络安全与防攻击加固：OA 管理后台 `POST /v1/oa/auth/admin-login` 新增防暴力破解滑动窗口限流（校验受信代理防伪造 `X-Forwarded-For`，5 分钟错密 5 次锁定 15 分钟返回 `HTTP 429` + `Retry-After` 并输出 `[SECURITY][ADMIN_LOGIN_FAIL]`）；`enpu-rtc` 新增无效 Token 限流与单 UID 最大 12 并发连接限制；`Caddyfile.template` 隐藏 `Server` 指纹、拦截 `/.env*`/`/.git*`/`/*.php` 等扫描探针并返回 `403`、限制 100MB 请求体且严格保护主站五端 `<iframe>` 兼容；新增 `server/scripts/optimize-and-harden-debian13.sh` 一键完成 25MB UDP 音视频缓冲、BBR、65535 文件句柄、`journald` 1GB 封顶、`fstrim.timer`、`DOCKER-USER` 防绕过与 `fail2ban` 联动封禁。
