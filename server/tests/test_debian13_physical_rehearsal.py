@@ -376,6 +376,9 @@ class TestScenario2InspurNF5280M5DryRunRender:
         assert re.search(r"^LAN_IP=['\"]?192\.168\.10\.50['\"]?$", env_text, re.MULTILINE), (
             f".env 缺少 LAN_IP=192.168.10.50，实际内容：\n{env_text}"
         )
+        assert re.search(r"^WK_WHITELISTOFFOFPERSON=['\"]?true['\"]?$", env_text, re.MULTILINE), (
+            f"企业内部通信 .env 必须默认开启 WK_WHITELISTOFFOFPERSON=true 支持组织架构免加好友直聊，实际内容：\n{env_text}"
+        )
 
         # 2) 验证 turnserver.conf 双 IP NAT 映射
         turn_file = find_rendered_file(out_dir, ["rtc/turnserver.conf", "turnserver.conf"])

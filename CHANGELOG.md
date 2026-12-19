@@ -2,6 +2,10 @@
 
 > 本文件与根目录 [`RELEASE.json`](./RELEASE.json) 保持同步，五端客户端构建、在线检查更新接口及下载中心更新记录均统一以 `RELEASE.json` 为单一权威数据源。
 
+## v1.5.3 (2026-12-19) · 开启企业组织架构免加好友直发单聊（解决新账号直聊提示禁言问题）
+- 开启企业内部通讯录免加好友直聊：将 `server/.env.example` 与 `server/install.sh` 中的 `WK_WHITELISTOFFOFPERSON` 默认值由 `false` 调整为 `true`，关闭 WuKongIM 个人单聊频道的好友白名单限制（保留黑名单拦截），解决新开通账号在「组织架构 / 企业通讯录」未加好友直接发起单聊时触发 `ReasonNotInWhitelist` 并被客户端提示「你已被禁言或全员禁言」的问题。
+- 同步更新《04 - 管理员与全端软件安装使用手册》FAQ 与《05 - IT 运维部署、迁移与排障手册》环境变量及故障排查表，重新生成单文件离线 HTML 手册，并在 `server/tests/test_debian13_physical_rehearsal.py` 补充渲染回归断言。
+
 ## v1.5.2 (2026-12-19) · 修复管理后台用户列表与注册统计偶发加载转圈问题
 - 修复 `enpu-oa` 初始化「审批通知」系统号（`u_enpu_approval`）写入同库 `user` 表时未填充非空 `zone`/`phone` 字段，导致底层 `tangsengdaodaoserver` 查询 `/v1/manager/user/list` 与 `/v1/statistics/registeruser` 触发 Go SQL Scan `NULL` 报错（HTTP 400）并使管理后台表格一直转圈的问题。
 - 在 `server/oa/enpu_oa/im_notifier.py` 增加启动期幂等自愈清理（`COALESCE` 补全历史 `NULL` 的 `zone`/`phone` 字段），并补充回归测试 `server/oa/tests/test_im_notifier_bot_init.py`。
