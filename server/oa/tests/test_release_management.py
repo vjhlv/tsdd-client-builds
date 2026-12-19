@@ -170,3 +170,72 @@ def test_hotfix_client_base_suppresses_reinstall_prompt(client: TestClient, admi
     assert r_old.status_code == 200
     assert r_old.json()["has_update"] is True
 
+
+def test_pcupdater_yaml_single_url_and_base64_sha512(client: TestClient, admin_headers, tmp_path, monkeypatch):
+    """验证桌面端 /v1/common/pcupdater/latest*.yml 返回合法 YAML、单层地址与 Base64 SHA-512"""
+    import base64
+    import hashlib
+
+    settings = client.app.state.settings
+    dl_dir = tmp_path / "dl"
+    dl_dir.mkdir(parents=True, exist_ok=True)
+    win_bytes = b"EnpuIM-fake-windows-installer-payload"
+    win7_bytes = b"EnpuIM-fake-win7-installer-payload"
+    (dl_dir / "EnpuIM-Windows-Setup.exe").write_bytes(win_bytes)
+    (dl_dir / "EnpuIM-Win7-Setup.exe").write_bytes(win7_bytes)
+    expected_sha512 = base64.b64encode(hashlib.sha512(win_bytes).digest()).decode("ascii")
+    expected_win7_sha512 = base64.b64encode(hashlib.sha512(win7_bytes).digest()).decode("ascii")
+
+    monkeypatch.setattr(settings, "download_dir", dl_dir)
+    monkeypatch.setattr(settings, "release_json_path", tmp_path / "RELEASE.json")
+    monkeypatch.setattr(settings, "public_web_url", "https://chat.example.com")
+
+    # 1. Windows 主安装包 latest.yml
+    r_win = client.get("/v1/common/pcupdater/latest.yml")
+    assert r_win.status_code == 200
+    assert "yaml" in r_win.headers.get("content-type", "")
+    txt = r_win.text
+    cur_ver = _load_repo_release()["current_version"]
+    assert f'version: "{cur_ver}"' in txt
+    assert 'url: "https://chat.example.com/download/EnpuIM-Windows-Setup.exe"' in txt
+    assert 'path: "https://chat.example.com/download/EnpuIM-Windows-Setup.exe"' in txt
+    assert "/v1/https://" not in txt.split("releaseNotes:", 1)[0]
+    assert f'sha512: "{expected_sha512}"' in txt
+    assert f"size: {len(win_bytes)}" in txt
+    assert "releaseDate:" in txt
+    assert "releaseNotes: |-" in txt
+
+    # 2. Win7 兼容版 latest-win7.yml（以及 /api/v1 双前缀）
+    r_win7 = client.get("/api/v1/common/pcupdater/latest-win7.yml")
+    assert r_win7.status_code == 200
+    assert 'url: "https://chat.example.com/download/EnpuIM-Win7-Setup.exe"' in r_win7.text
+    assert f'sha512: "{expected_win7_sha512}"' in r_win7.text
+
+    # 3. 相对路径安装包请求 302 跳转至真实下载文件
+    r_redir = client.get("/v1/common/pcupdater/EnpuIM-Windows-Setup.exe", follow_redirects=False)
+    assert r_redir.status_code == 302
+    assert r_redir.headers["location"] == "https://chat.example.com/download/EnpuIM-Windows-Setup.exe"
+
+    # 4. 热更新基线模式：服务端发布 9.9.2 纯热更版本时，desktop latest.yml 仍返回基线版本 9.9.1
+    r_pub = client.post(
+        "/v1/oa/releases",
+        headers=admin_headers,
+        json={
+            "version": "9.9.2",
+            "version_code": 992,
+            "title": "纯服务端热更新",
+            "notes": ["修复服务端接口，无需桌面端重复下载安装包"],
+            "set_as_current": True,
+        },
+    )
+    assert r_pub.status_code == 200
+    monkeypatch.setenv("OA_HOTFIX_CLIENT_BASE", "9.9.1:9.9.2")
+    r_hotfix = client.get("/v1/common/pcupdater/latest.yml")
+    assert r_hotfix.status_code == 200
+    assert 'version: "9.9.1"' in r_hotfix.text
+
+    # 5. 未上传 macOS 安装包时返回 204
+    r_mac = client.get("/v1/common/pcupdater/latest-mac.yml")
+    assert r_mac.status_code == 204
+
+

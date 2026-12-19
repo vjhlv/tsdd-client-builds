@@ -2,6 +2,11 @@
 
 > 本文件与根目录 [`RELEASE.json`](./RELEASE.json) 保持同步，五端客户端构建、在线检查更新接口及下载中心更新记录均统一以 `RELEASE.json` 为单一权威数据源。
 
+## v1.5.5 (2026-12-19) · 修复电脑客户端自动更新弹窗缺少「更新」按钮及文案截断问题
+1. 由 `enpu-oa` 统一接管 `/v1/common/pcupdater/latest*.yml` 与 `/api/v1/common/pcupdater/latest*.yml`（并在 `server/caddy/Caddyfile.template` 同步增加反代规则），彻底修复原生 TangSengDaoDao 返回双重拼接地址（`/v1/https://...`）导致后台静默下载 404 失败的问题。
+2. 补齐 `electron-updater` 所需标准 YAML 字段（`version`、`files[].url/sha512/size`、`path`、`sha512`、`releaseDate`、`releaseNotes`），并将桌面端校验码从 hex SHA-256 修正为真实 Base64 SHA-512（同步修复 `sync_to_tsdd_app_version` 写入 `app_version.signature`），同时补齐 `latest-win7.yml` 与 `latest-mac-x64.yml` 清单支持。
+3. 服务端自动按东亚显示宽度软换行 `releaseNotes` 解决旧版桌面端更新弹窗横向滚动条与右侧文字截断问题，`clients/patch_web_desktop.py` 同步补充 `.wk-versioncheckview-updateinfo pre` 自动换行样式；联动 `OA_HOTFIX_CLIENT_BASE` 确保桌面端升级后不出现死循环弹窗。
+
 ## v1.5.4 (2026-12-19) · 电脑端新消息与来电任务栏橙色闪烁及系统托盘红点闪烁提醒
 - 修复上游 Electron 主进程写死 `updateTray(num, false)` 关闭闪烁的缺陷：在 `clients/patch_web_desktop.py` 中重构任务栏与系统托盘提醒控制器，窗口最小化、隐藏在托盘或后台失焦时收到新消息（含当前已打开会话收到新消息）、审批卡片或语音/视频来电时，自动触发 Windows 任务栏 `flashFrame(true)` 橙色高亮闪烁、任务栏红点角标（`setOverlayIcon`）及 550ms 托盘图标交替闪烁，macOS 同步触发 `app.dock.bounce` 与未读角标。
 - 完善止闪与托盘交互：主窗口获焦/恢复、单击或双击托盘图标置顶唤起、或多端已读归零时自动停止闪烁；补齐 `resources/logo.png` 与 `resources/tray/` 全套恩普图标及 `tray_unread.png`/`taskbar_badge.png`，对齐 `app.setAppUserModelId("com.enpu.im")` 保障 Windows 10/11 原生横幅稳定弹出。

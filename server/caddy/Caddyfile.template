@@ -49,6 +49,14 @@ __WEB_DOMAIN__ {
 		reverse_proxy 127.0.0.1:7880
 	}
 
+	handle /v1/common/pcupdater/* {
+		reverse_proxy 127.0.0.1:8096
+	}
+
+	handle /api/v1/common/pcupdater/* {
+		reverse_proxy 127.0.0.1:8096
+	}
+
 	handle /v1/oa/* {
 		reverse_proxy 127.0.0.1:8096
 	}
@@ -119,6 +127,14 @@ __API_DOMAIN__ {
 
 	handle_path /livekit* {
 		reverse_proxy 127.0.0.1:7880
+	}
+
+	handle /v1/common/pcupdater/* {
+		reverse_proxy 127.0.0.1:8096
+	}
+
+	handle /api/v1/common/pcupdater/* {
+		reverse_proxy 127.0.0.1:8096
 	}
 
 	handle /v1/oa/* {

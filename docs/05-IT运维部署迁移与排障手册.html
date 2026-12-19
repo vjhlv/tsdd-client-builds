@@ -521,7 +521,7 @@
 </svg>
 
       <span class="brand-title">恩普内部通信 · IT 运维部署、迁移与排障手册</span>
-      <span class="ver-pill">v1.5.4</span>
+      <span class="ver-pill">v1.5.5</span>
     </div>
     <div class="top-actions">
       
@@ -554,7 +554,7 @@
 <a class="toc-item lvl-3" href="#51-日常高频运维命令速查">5.1 日常高频运维命令速查</a>
 <a class="toc-item lvl-3" href="#52-不同物理内存规格调优对照表">5.2 不同物理内存规格调优对照表</a>
 <a class="toc-item lvl-3" href="#53-定时自动热备3-2-1-异机同步与-5-分钟硬件告警巡检crontab">5.3 定时自动热备、3-2-1 异机同步与 5 分钟硬件告警巡检（Crontab）</a>
-<a class="toc-item lvl-3" href="#54-it-运维级-top-9-故障快速排查表">5.4 IT 运维级 Top 9 故障快速排查表</a>
+<a class="toc-item lvl-3" href="#54-it-运维级-top-10-故障快速排查表">5.4 IT 运维级 Top 10 故障快速排查表</a>
       </nav>
     </aside>
 
@@ -564,7 +564,7 @@
           <h1>05 - 恩普内部通信（EnpuIM v1.5.1）IT 运维部署、迁移与排障手册</h1>
           <div class="hero-meta">
             <span>📘 单文件离线图文版（图片全部内嵌，离线秒开）</span>
-            <span>🕒 生成时间：2026-12-19 09:59 UTC+8</span>
+            <span>🕒 生成时间：2026-12-19 10:46 UTC+8</span>
             <span>✅ 内嵌零外网依赖高清矢量架构图</span>
           </div>
         </div>
@@ -576,7 +576,7 @@
 <h2 id="一全栈技术架构与服务组件端口清单">一、全栈技术架构与服务组件端口清单</h2>
 <h3 id="11-系统服务拓扑">1.1 系统服务拓扑</h3>
 <div class="diagram-card">
-<div class="diagram-title">恩普内部通信（EnpuIM v1.5.4）全栈私有化服务与端口拓扑</div>
+<div class="diagram-title">恩普内部通信（EnpuIM v1.5.5）全栈私有化服务与端口拓扑</div>
 <svg class="diagram-svg" viewBox="0 0 1040 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="全栈服务拓扑">
   <defs>
     <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -791,8 +791,8 @@ sudo bash /opt/enpu-im/server/uninstall.sh</code></pre></div>
 <div class="code-box"><div class="code-head"><span>CRON</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code>0 3 * * * /bin/bash /opt/enpu-im/server/backup.sh &gt;/var/log/enpu-backup.log 2&gt;&amp;1
 30 4 * * 0 find /opt/tsdd-backups -name &quot;enpu-im-backup-*.tar.gz*&quot; -mtime +30 -delete
 */5 * * * * /bin/bash /opt/enpu-im/server/scripts/ops-watchdog.sh --admin-uids oa_super_admin &gt;/var/log/enpu-watchdog.log 2&gt;&amp;1</code></pre></div>
-<h3 id="54-it-运维级-top-9-故障快速排查表">5.4 IT 运维级 Top 9 故障快速排查表</h3>
-<div class="table-wrap"><table><thead><tr><th>#</th><th>故障现象</th><th>排查命令与定位要点</th><th>解决方案</th></tr></thead><tbody><tr><td><strong>1</strong></td><td><strong>HTTPS 无法打开或证书签发失败 / 内网无法回流</strong></td><td><code>ss -tlnp | grep -E &#x27;:80 |:443 &#x27;</code>；<code>journalctl -u caddy -n 80</code>；<code>dig +short api.&lt;域名&gt;</code>；运行 <code>healthcheck.sh</code> 观察是否仅回流报 <code>[WARN]</code></td><td>停掉抢占 80/443 的 nginx/apache；确认 4 条 DNS A 记录指向公网 IP 并放行 <code>80/443</code>；若外网正常仅公司内网打不开，请按 <a href="./06-物理服务器Debian13上线演练与网络安全方案.html#41-方案-a首选-企业固定公网-ip-出口防火墙端口映射-dmz">《06 手册》4.1 节</a> 配置内网 Split-DNS 或路由器 Hairpin NAT</td></tr><tr><td><strong>2</strong></td><td><strong>网页版正常，手机 App 一直「连接中」</strong></td><td><code>nc -zv &lt;公网IP&gt; 5100</code>；检查 <code>.env</code> 中 <code>WK_EXTERNAL_TCPADDR</code></td><td>手机原生端直连 <code>5100/tcp</code>（非 443），必须放行服务器安全组及公司出口防火墙 <code>5100/tcp</code></td></tr><tr><td><strong>3</strong></td><td><strong>1v1 音视频接通后无声/黑屏或秒断</strong></td><td><code>systemctl status coturn enpu-rtc</code>；检查 <code>/etc/turnserver.conf</code> 中的 <code>external-ip</code></td><td>放行 <code>3478/tcp+udp</code> 与 <code>49160-49600/udp</code>；若服务器在 NAT 后，确认 <code>turnserver.conf</code> 已配置 <code>external-ip=&lt;公网IP&gt;/&lt;内网IP&gt;</code></td></tr><tr><td><strong>4</strong></td><td><strong>群多人会议进不去或共享屏幕卡死</strong></td><td><code>systemctl status enpu-livekit</code>；<code>journalctl -u enpu-livekit -n 80</code></td><td>确认 <code>7881/tcp</code> 与 <code>50000-50200/udp</code> 已放行；确认 Caddy 已反代 <code>/livekit</code> 至 <code>127.0.0.1:7880</code>；核查公网上行带宽是否打满</td></tr><tr><td><strong>5</strong></td><td><strong>聊天发图片裂图或下载附件 404</strong></td><td><code>curl -I https://minio.&lt;域名&gt;/minio/health/live</code></td><td>确认 <code>tsdd-minio</code> 正常运行且 <code>.env</code> 中 <code>TS_MINIO_DOWNLOADURL</code> 与实际 HTTPS MinIO 域名一致</td></tr><tr><td><strong>6</strong></td><td><strong>OA 后台新建员工或改密提示 502</strong></td><td><code>journalctl -u enpu-oa -n 80</code>；核对 <code>tsdd-server</code> 是否在线</td><td><code>enpu-oa</code> 依赖本地 <code>http://127.0.0.1:8090</code> 与 <code>TS_ADMINPWD</code> 鉴权，确认 <code>tsdd-server</code> 运行正常且 <code>.env</code> 密码一致后重启 <code>enpu-oa</code></td></tr><tr><td><strong>7</strong></td><td><strong>物理机意外断电重启后部分服务未起来</strong></td><td><code>docker ps -a</code>；<code>systemctl status caddy enpu-oa enpu-rtc enpu-livekit coturn</code></td><td>执行 <code>cd /opt/tsdd &amp;&amp; docker compose up -d</code>，检查 <code>/data</code> RAID 分区挂载是否正常（<code>df -h</code>），再跑 <code>healthcheck.sh</code> 全面复核</td></tr><tr><td><strong>8</strong></td><td><strong>下载页不显示新上传的安装包或版本旧</strong></td><td>检查 <code>/var/www/tsdd-download/</code> 文件名与权限</td><td>核对 6 个文件名符合标准命名，重新执行 <code>render-download-page.py</code> 或在 OA 后台「版本与更新」重新保存触发刷新</td></tr><tr><td><strong>9</strong></td><td><strong>新账号在组织架构免加好友发单聊提示「你已被禁言或全员禁言」</strong></td><td><code>grep &#x27;^WK_WHITELISTOFFOFPERSON=&#x27; /opt/tsdd/.env</code>；查 <code>wukongim/logs/info.log</code> 是否报 <code>ReasonNotInWhitelist</code></td><td>将 <code>/opt/tsdd/.env</code> 中 <code>WK_WHITELISTOFFOFPERSON</code> 设为 <code>true</code>（v1.5.3+ 已默认开启），执行 <code>cd /opt/tsdd &amp;&amp; docker compose up -d wukongim</code> 重建生效</td></tr></tbody></table></div>
+<h3 id="54-it-运维级-top-10-故障快速排查表">5.4 IT 运维级 Top 10 故障快速排查表</h3>
+<div class="table-wrap"><table><thead><tr><th>#</th><th>故障现象</th><th>排查命令与定位要点</th><th>解决方案</th></tr></thead><tbody><tr><td><strong>1</strong></td><td><strong>HTTPS 无法打开或证书签发失败 / 内网无法回流</strong></td><td><code>ss -tlnp | grep -E &#x27;:80 |:443 &#x27;</code>；<code>journalctl -u caddy -n 80</code>；<code>dig +short api.&lt;域名&gt;</code>；运行 <code>healthcheck.sh</code> 观察是否仅回流报 <code>[WARN]</code></td><td>停掉抢占 80/443 的 nginx/apache；确认 4 条 DNS A 记录指向公网 IP 并放行 <code>80/443</code>；若外网正常仅公司内网打不开，请按 <a href="./06-物理服务器Debian13上线演练与网络安全方案.html#41-方案-a首选-企业固定公网-ip-出口防火墙端口映射-dmz">《06 手册》4.1 节</a> 配置内网 Split-DNS 或路由器 Hairpin NAT</td></tr><tr><td><strong>2</strong></td><td><strong>网页版正常，手机 App 一直「连接中」</strong></td><td><code>nc -zv &lt;公网IP&gt; 5100</code>；检查 <code>.env</code> 中 <code>WK_EXTERNAL_TCPADDR</code></td><td>手机原生端直连 <code>5100/tcp</code>（非 443），必须放行服务器安全组及公司出口防火墙 <code>5100/tcp</code></td></tr><tr><td><strong>3</strong></td><td><strong>1v1 音视频接通后无声/黑屏或秒断</strong></td><td><code>systemctl status coturn enpu-rtc</code>；检查 <code>/etc/turnserver.conf</code> 中的 <code>external-ip</code></td><td>放行 <code>3478/tcp+udp</code> 与 <code>49160-49600/udp</code>；若服务器在 NAT 后，确认 <code>turnserver.conf</code> 已配置 <code>external-ip=&lt;公网IP&gt;/&lt;内网IP&gt;</code></td></tr><tr><td><strong>4</strong></td><td><strong>群多人会议进不去或共享屏幕卡死</strong></td><td><code>systemctl status enpu-livekit</code>；<code>journalctl -u enpu-livekit -n 80</code></td><td>确认 <code>7881/tcp</code> 与 <code>50000-50200/udp</code> 已放行；确认 Caddy 已反代 <code>/livekit</code> 至 <code>127.0.0.1:7880</code>；核查公网上行带宽是否打满</td></tr><tr><td><strong>5</strong></td><td><strong>聊天发图片裂图或下载附件 404</strong></td><td><code>curl -I https://minio.&lt;域名&gt;/minio/health/live</code></td><td>确认 <code>tsdd-minio</code> 正常运行且 <code>.env</code> 中 <code>TS_MINIO_DOWNLOADURL</code> 与实际 HTTPS MinIO 域名一致</td></tr><tr><td><strong>6</strong></td><td><strong>OA 后台新建员工或改密提示 502</strong></td><td><code>journalctl -u enpu-oa -n 80</code>；核对 <code>tsdd-server</code> 是否在线</td><td><code>enpu-oa</code> 依赖本地 <code>http://127.0.0.1:8090</code> 与 <code>TS_ADMINPWD</code> 鉴权，确认 <code>tsdd-server</code> 运行正常且 <code>.env</code> 密码一致后重启 <code>enpu-oa</code></td></tr><tr><td><strong>7</strong></td><td><strong>物理机意外断电重启后部分服务未起来</strong></td><td><code>docker ps -a</code>；<code>systemctl status caddy enpu-oa enpu-rtc enpu-livekit coturn</code></td><td>执行 <code>cd /opt/tsdd &amp;&amp; docker compose up -d</code>，检查 <code>/data</code> RAID 分区挂载是否正常（<code>df -h</code>），再跑 <code>healthcheck.sh</code> 全面复核</td></tr><tr><td><strong>8</strong></td><td><strong>下载页不显示新上传的安装包或版本旧</strong></td><td>检查 <code>/var/www/tsdd-download/</code> 文件名与权限</td><td>核对 6 个文件名符合标准命名，重新执行 <code>render-download-page.py</code> 或在 OA 后台「版本与更新」重新保存触发刷新</td></tr><tr><td><strong>9</strong></td><td><strong>新账号在组织架构免加好友发单聊提示「你已被禁言或全员禁言」</strong></td><td><code>grep &#x27;^WK_WHITELISTOFFOFPERSON=&#x27; /opt/tsdd/.env</code>；查 <code>wukongim/logs/info.log</code> 是否报 <code>ReasonNotInWhitelist</code></td><td>将 <code>/opt/tsdd/.env</code> 中 <code>WK_WHITELISTOFFOFPERSON</code> 设为 <code>true</code>（v1.5.3+ 已默认开启），执行 <code>cd /opt/tsdd &amp;&amp; docker compose up -d wukongim</code> 重建生效</td></tr><tr><td><strong>10</strong></td><td><strong>电脑客户端「检测更新」弹窗没有「更新」按钮或文字被截断</strong></td><td><code>curl -sS https://api.&lt;域名&gt;/v1/common/pcupdater/latest.yml</code> 查看 <code>path</code>/<code>url</code> 与 <code>sha512</code></td><td>确认 Caddy 已将 <code>/v1/common/pcupdater/*</code> 反代至 <code>127.0.0.1:8096</code>（<code>enpu-oa</code>），返回标准 YAML、单层 <code>/download/*.exe</code> 地址及 Base64 SHA-512 校验码（v1.5.5+ 已内置接管修复）</td></tr></tbody></table></div>
         </div>
 
         <footer class="doc-footer">

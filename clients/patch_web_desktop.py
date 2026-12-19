@@ -242,6 +242,14 @@ body[theme-mode=dark] .wk-message-base-bubble-box.recv .wk-message-base-bubble {
 body[theme-mode=dark] .wk-message-text-recv {
   color: #E5E7EB !important;
 }
+
+.wk-versioncheckview-updateinfo pre {
+  white-space: pre-wrap !important;
+  word-break: break-word !important;
+  overflow-x: hidden !important;
+  font-family: inherit !important;
+  line-height: 1.65 !important;
+}
 """
 
 

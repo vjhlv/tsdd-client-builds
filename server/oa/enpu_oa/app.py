@@ -19,7 +19,7 @@ from .routers.auth_router import router as auth_router
 from .routers.im_admin_router import router as im_admin_router
 from .routers.org_router import router as org_router
 from .routers.rbac_router import router as rbac_router
-from .routers.release_router import router as release_router, sync_to_tsdd_app_version
+from .routers.release_router import pcupdater_router, router as release_router, sync_to_tsdd_app_version
 from .routers.workflow_router import router as workflow_router
 from .seed import seed_all_defaults, seed_releases_from_manifest
 
@@ -81,6 +81,10 @@ def create_app(custom_settings: OaSettings | None = None) -> FastAPI:
     # 双前缀同时挂载，完美兼容 api.<域名>/v1/oa/* 与 <网页域名>/api/v1/oa/*
     app.include_router(api_bundle, prefix="/v1/oa")
     app.include_router(api_bundle, prefix="/api/v1/oa")
+
+    # 接管桌面端 electron-updater 更新清单（修复双重 URL 与 SHA-512 格式不匹配）
+    app.include_router(pcupdater_router, prefix="/v1")
+    app.include_router(pcupdater_router, prefix="/api/v1")
 
     @app.get("/oa-web", response_class=HTMLResponse, include_in_schema=False)
     @app.get("/oa-web/", response_class=HTMLResponse, include_in_schema=False)

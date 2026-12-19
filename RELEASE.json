@@ -1,8 +1,8 @@
 {
-  "current_version": "1.5.4",
-  "version_code": 15,
+  "current_version": "1.5.5",
+  "version_code": 16,
   "release_date": "2026-12-19",
-  "hero_tagline": "电脑端新消息与来电任务栏橙色闪烁、托盘红点闪烁提醒，企业免好友直聊、多人音视频会议与 Debian 13 物理机五层安全加固",
+  "hero_tagline": "修复桌面端自动更新弹窗缺少「更新」按钮问题，支持新消息任务栏与托盘红点闪烁、企业免好友直聊与统一安全管理中心",
   "is_force": false,
   "packages": {
     "android": "EnpuIM-Android.apk",
@@ -13,6 +13,18 @@
     "macos_intel": "EnpuIM-macOS-x64.dmg"
   },
   "releases": [
+    {
+      "version": "1.5.5",
+      "version_code": 16,
+      "date": "2026-12-19",
+      "title": "修复电脑客户端自动更新弹窗缺少「更新」按钮及文案截断问题",
+      "is_force": false,
+      "notes": [
+        "修复已安装 Windows / macOS 电脑客户端检查更新时，弹窗长期只显示文字、不出现「更新」按钮的问题：由服务端统一接管桌面端更新清单接口（/v1/common/pcupdater/latest*.yml），消除底层接口重复拼接下载地址（/v1/https://...）导致的后台静默下载失败。",
+        "修正桌面端安装包校验码格式为 Electron 官方要求的 Base64 SHA-512 并补齐文件体积与发布时间字段，确保后台下载完成后 100% 校验通过并弹出进度条及「取消 / 更新」按钮，同时新增 Win7 兼容版与 Intel Mac 更新清单支持。",
+        "优化更新日志排版与防循环机制：服务端自动对更新说明做中文宽度软换行避免旧版客户端弹窗横向截断；同步补充客户端防溢出样式，并联动热更新基线防止重装后反复弹窗提醒。"
+      ]
+    },
     {
       "version": "1.5.4",
       "version_code": 15,

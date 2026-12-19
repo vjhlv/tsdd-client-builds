@@ -5,6 +5,7 @@ TangSengDaoDao 原生 app_version 表自动同步与下载中心更新日志联�
 
 from __future__ import annotations
 
+import base64
 import datetime
 import hashlib
 import json
@@ -13,10 +14,12 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
@@ -39,8 +42,17 @@ PACKAGE_SPECS = [
     ("macos_intel", "macOS (Intel)", ["*x64*.dmg", "*amd64*.dmg"]),
 ]
 
-# 文件 SHA-256 内存缓存: (path, mtime_ns, size) -> sha256_hex
-_SHA_CACHE: dict[tuple[str, int, int], str] = {}
+# 文件哈希内存缓存: (path, mtime_ns, size) -> {"sha256": hex, "sha512_b64": base64}
+_SHA_CACHE: dict[tuple[str, int, int], dict[str, str]] = {}
+
+PCUPDATER_MANIFEST_MAP: dict[str, str] = {
+    "latest.yml": "windows",
+    "latest-win7.yml": "windows_win7",
+    "latest-mac.yml": "macos",
+    "latest-mac-x64.yml": "macos_intel",
+}
+
+pcupdater_router = APIRouter(prefix="/common/pcupdater", tags=["pcupdater"])
 
 
 class ReleasePayload(BaseModel):
@@ -78,18 +90,87 @@ def has_newer_version(
     return False
 
 
-def _calc_file_sha256(fpath: Path) -> str:
+def _calc_file_hashes(fpath: Path) -> dict[str, str]:
     st = fpath.stat()
     key = (str(fpath), st.st_mtime_ns, st.st_size)
     if key in _SHA_CACHE:
         return _SHA_CACHE[key]
-    h = hashlib.sha256()
+    h256 = hashlib.sha256()
+    h512 = hashlib.sha512()
     with fpath.open("rb") as fp:
         for chunk in iter(lambda: fp.read(1024 * 1024), b""):
-            h.update(chunk)
-    digest = h.hexdigest()
-    _SHA_CACHE[key] = digest
-    return digest
+            h256.update(chunk)
+            h512.update(chunk)
+    digests = {
+        "sha256": h256.hexdigest(),
+        "sha512_b64": base64.b64encode(h512.digest()).decode("ascii"),
+    }
+    _SHA_CACHE[key] = digests
+    return digests
+
+
+def _calc_file_sha256(fpath: Path) -> str:
+    return _calc_file_hashes(fpath)["sha256"]
+
+
+def _wrap_cjk_line(line: str, max_width: int = 48) -> list[str]:
+    """按东亚显示宽度软换行，避免桌面端旧版更新弹窗出现横向滚动条与文字截断。"""
+    s = line.strip()
+    if not s:
+        return []
+    out: list[str] = []
+    buf: list[str] = []
+    width = 0
+    for ch in s:
+        cw = 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+        if width + cw > max_width and buf:
+            out.append("".join(buf))
+            buf = [ch]
+            width = cw
+        else:
+            buf.append(ch)
+            width += cw
+    if buf:
+        out.append("".join(buf))
+    return out
+
+
+def _resolve_desktop_binary_version(cur_rel: SysRelease) -> str:
+    """
+    若配置了 OA_HOTFIX_CLIENT_BASE=<基线版本>:<当前热更版本> 且当前版本为纯服务端/网页热更新，
+    向桌面端 autoUpdater 返回实际安装包对应的基线版本号，防止用户升级后反复弹窗。
+    """
+    hotfix_pair = os.environ.get("OA_HOTFIX_CLIENT_BASE", "").strip()
+    if ":" in hotfix_pair:
+        base_ver, hotfix_ver = [x.strip().lstrip("v") for x in hotfix_pair.split(":", 1)]
+        if base_ver and hotfix_ver and cur_rel.version.lstrip("v") == hotfix_ver:
+            return base_ver
+    return cur_rel.version.lstrip("v")
+
+
+def _build_pcupdater_yaml(
+    *,
+    version: str,
+    file_url: str,
+    sha512_b64: str,
+    size_bytes: int,
+    release_date_iso: str,
+    release_notes: str,
+) -> str:
+    notes_lines = release_notes.splitlines() if release_notes else []
+    indented_notes = "\n".join(f"  {ln}" for ln in notes_lines) if notes_lines else "  常规体验优化与问题修复"
+    return (
+        f"version: {json.dumps(version, ensure_ascii=False)}\n"
+        f"files:\n"
+        f"  - url: {json.dumps(file_url, ensure_ascii=False)}\n"
+        f"    sha512: {json.dumps(sha512_b64)}\n"
+        f"    size: {int(size_bytes)}\n"
+        f"path: {json.dumps(file_url, ensure_ascii=False)}\n"
+        f"sha512: {json.dumps(sha512_b64)}\n"
+        f"releaseDate: {json.dumps(release_date_iso)}\n"
+        f"releaseNotes: |-\n"
+        f"{indented_notes}\n"
+    )
 
 
 def scan_download_packages(settings: OaSettings, base_web_url: str) -> list[dict[str, Any]]:
@@ -107,8 +188,12 @@ def scan_download_packages(settings: OaSettings, base_web_url: str) -> list[dict
                     break
         if matched and matched.is_file():
             st = matched.stat()
-            sha_full = _calc_file_sha256(matched)
+            hashes = _calc_file_hashes(matched)
+            sha_full = hashes["sha256"]
             dt_str = datetime.datetime.fromtimestamp(st.st_mtime, tz=tz).strftime("%Y-%m-%d %H:%M")
+            dt_iso = datetime.datetime.fromtimestamp(st.st_mtime, tz=datetime.timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%S.000Z"
+            )
             url = f"{base_web_url}/download/{matched.name}" if base_web_url else f"/download/{matched.name}"
             out.append(
                 {
@@ -119,8 +204,10 @@ def scan_download_packages(settings: OaSettings, base_web_url: str) -> list[dict
                     "size_bytes": st.st_size,
                     "size_mb": f"{st.st_size / (1024 * 1024):.2f} MB",
                     "updated_at": dt_str,
+                    "updated_iso": dt_iso,
                     "sha256": sha_full,
                     "sha256_short": sha_full[:12],
+                    "sha512_b64": hashes["sha512_b64"],
                     "download_url": url,
                 }
             )
@@ -134,8 +221,10 @@ def scan_download_packages(settings: OaSettings, base_web_url: str) -> list[dict
                     "size_bytes": 0,
                     "size_mb": "未上传",
                     "updated_at": "",
+                    "updated_iso": "",
                     "sha256": "",
                     "sha256_short": "",
+                    "sha512_b64": "",
                     "download_url": f"{base_web_url}/download/" if base_web_url else "/download/",
                 }
             )
@@ -231,7 +320,9 @@ def sync_to_tsdd_app_version(db: Session, settings: OaSettings, current_rel: Sys
         pkg_by_plat = {p["platform"]: p for p in packages}
         for os_name in ("android", "ios", "web", "windows", "macos"):
             dl_url = _resolve_platform_download_url(os_name, base_web_url, packages)
-            sig = pkg_by_plat.get(os_name, {}).get("sha256", "")
+            pkg = pkg_by_plat.get(os_name, {})
+            # Electron autoUpdater 要求 Base64 编码的 SHA-512，移动端/Web 保留 SHA-256
+            sig = pkg.get("sha512_b64", "") if os_name in ("windows", "macos") else pkg.get("sha256", "")
             existing = db.execute(
                 text("SELECT id FROM `app_version` WHERE `os` = :os AND `app_version` = :ver LIMIT 1"),
                 {"os": os_name, "ver": rel.version},
@@ -549,3 +640,67 @@ def delete_release(
     base_web_url = _resolve_base_web_url(settings, request)
     trigger_rerender_download_page(db, settings, base_web_url=base_web_url)
     return {"deleted": release_id}
+
+
+@pcupdater_router.get("/{filename:path}", include_in_schema=False)
+def serve_electron_pcupdater(
+    filename: str,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> Response:
+    """
+    接管桌面端 electron-updater 更新清单请求（/v1/common/pcupdater/latest*.yml）。
+    修复原生 TangSengDaoDao 返回双重拼接地址（/v1/https://...）及 SHA-256 误充当 SHA-512
+    导致已安装桌面端静默下载/校验失败、弹窗长期缺少「更新」按钮的问题。
+    """
+    clean_name = filename.strip().lstrip("/")
+    if not clean_name or ".." in clean_name or "/" in clean_name:
+        raise HTTPException(status_code=404, detail="更新资源不存在")
+
+    settings: OaSettings = getattr(request.app.state, "settings", None) or build_settings()
+    base_web_url = _resolve_base_web_url(settings, request)
+    lower_name = clean_name.lower()
+
+    # 若旧版客户端相对路径请求安装包本体，302 跳转至真实下载中心静态文件
+    if lower_name not in PCUPDATER_MANIFEST_MAP:
+        dl_root = settings.download_dir.resolve()
+        candidate = (dl_root / clean_name).resolve()
+        if dl_root in candidate.parents and candidate.is_file():
+            target = f"{base_web_url}/download/{candidate.name}" if base_web_url else f"/download/{candidate.name}"
+            return RedirectResponse(url=target, status_code=302)
+        return Response(status_code=204)
+
+    plat_key = PCUPDATER_MANIFEST_MAP[lower_name]
+    cur_rel = _get_current_release(db)
+    if not cur_rel:
+        return Response(status_code=204)
+
+    packages = scan_download_packages(settings, base_web_url)
+    pkg = next((p for p in packages if p["platform"] == plat_key), None)
+    if not pkg or not pkg["exists"] or not pkg["sha512_b64"]:
+        return Response(status_code=204)
+
+    desktop_ver = _resolve_desktop_binary_version(cur_rel)
+    target_rel = db.scalars(select(SysRelease).where(SysRelease.version == desktop_ver)).first() or cur_rel
+    notes = loads_json(target_rel.notes_json, [])
+    wrapped_lines: list[str] = []
+    wrapped_lines.extend(_wrap_cjk_line(f"v{target_rel.version} {target_rel.title}".strip(), max_width=46))
+    for idx, line in enumerate(notes[:6], start=1):
+        wrapped_lines.extend(_wrap_cjk_line(f"{idx}. {str(line).strip()}", max_width=46))
+
+    release_date_iso = pkg["updated_iso"] or datetime.datetime.now(datetime.timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%S.000Z"
+    )
+    yml_body = _build_pcupdater_yaml(
+        version=desktop_ver,
+        file_url=pkg["download_url"],
+        sha512_b64=pkg["sha512_b64"],
+        size_bytes=pkg["size_bytes"],
+        release_date_iso=release_date_iso,
+        release_notes="\n".join(wrapped_lines),
+    )
+    return Response(
+        content=yml_body,
+        media_type="text/yaml; charset=utf-8",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+    )
