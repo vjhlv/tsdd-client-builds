@@ -2,6 +2,11 @@
 
 > 本文件与根目录 [`RELEASE.json`](./RELEASE.json) 保持同步，五端客户端构建、在线检查更新接口及下载中心更新记录均统一以 `RELEASE.json` 为单一权威数据源。
 
+## v1.5.6 (2026-12-19) · 修复电脑端左侧功能菜单卡死问题，新增登录页「记住密码」与「自动登录」
+- 彻底修复 `EnpuOaBridge.tsx` 全局浮层 `EnpuOaPersistentHost` 在上游 `historyRoutePaths`（`display: block/none` 不卸载路由）机制下永不隐藏导致左侧「会话 / 审批工作台 / 组织架构 / 通讯录」无法切换的问题：移除全局浮层，改回在 `.enpu-oa-route-host` 内直接渲染保活 `<iframe>`，同时优化 Win7 主进程托盘菜单缓存、`setOverlayIcon` 兼容保护与 `preload` 通知回调去重。
+- 固定 Electron 主窗口加载路径（移除 `createMainWindow` 的随机 `sid`，仅保留新建多窗口随机 `sid`），解决每次重启电脑端丢失登录态的问题；登录界面新增「记住密码」「自动登录」「密码显隐切换」与「回车键登录」，且与手动「退出登录」及冷启动自动登录控制联动。
+- 同步更新自动化测试 `clients/tests/test_desktop_flash_patch.py`、《04 - 管理员与全端软件安装使用手册》与全部单文件离线 HTML 手册。
+
 ## v1.5.5 (2026-12-19) · 修复电脑客户端自动更新弹窗缺少「更新」按钮及文案截断问题
 1. 由 `enpu-oa` 统一接管 `/v1/common/pcupdater/latest*.yml` 与 `/api/v1/common/pcupdater/latest*.yml`（并在 `server/caddy/Caddyfile.template` 同步增加反代规则），彻底修复原生 TangSengDaoDao 返回双重拼接地址（`/v1/https://...`）导致后台静默下载 404 失败的问题。
 2. 补齐 `electron-updater` 所需标准 YAML 字段（`version`、`files[].url/sha512/size`、`path`、`sha512`、`releaseDate`、`releaseNotes`），并将桌面端校验码从 hex SHA-256 修正为真实 Base64 SHA-512（同步修复 `sync_to_tsdd_app_version` 写入 `app_version.signature`），同时补齐 `latest-win7.yml` 与 `latest-mac-x64.yml` 清单支持。

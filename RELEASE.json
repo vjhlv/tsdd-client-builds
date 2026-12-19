@@ -1,8 +1,8 @@
 {
-  "current_version": "1.5.5",
-  "version_code": 16,
+  "current_version": "1.5.6",
+  "version_code": 17,
   "release_date": "2026-12-19",
-  "hero_tagline": "修复桌面端自动更新弹窗缺少「更新」按钮问题，支持新消息任务栏与托盘红点闪烁、企业免好友直聊与统一安全管理中心",
+  "hero_tagline": "修复 Win7/电脑端左侧功能菜单卡死，新增登录界面记住密码与自动登录，支持新消息闪烁提醒与自动更新",
   "is_force": false,
   "packages": {
     "android": "EnpuIM-Android.apk",
@@ -13,6 +13,17 @@
     "macos_intel": "EnpuIM-macOS-x64.dmg"
   },
   "releases": [
+    {
+      "version": "1.5.6",
+      "version_code": 17,
+      "date": "2026-12-19",
+      "title": "修复电脑端左侧功能菜单卡死问题，新增登录页「记住密码」与「自动登录」",
+      "is_force": false,
+      "notes": [
+        "彻底修复 Windows 7 兼容版及电脑客户端切换「会话 / 审批工作台 / 组织架构 / 通讯录」时左侧功能菜单卡死无法切换的问题，保留秒切体验，并针对 Win7 精简系统托盘与通知监听开销。",
+        "登录界面新增「记住密码」与「自动登录」勾选开关，修复桌面端重启后登录态丢失的问题：下次打开软件自动直进聊天主界面无需重输密码，支持按回车键直登与密码明文切换；手动点「退出登录」后停在已预填账密的登录页方便切换账号。"
+      ]
+    },
     {
       "version": "1.5.5",
       "version_code": 16,

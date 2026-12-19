@@ -180,6 +180,65 @@ body {
   box-shadow: 0 0 0 3px rgba(74, 144, 226, 0.14);
 }
 
+.enpu-login-pwd-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.enpu-login-pwd-wrap input {
+  width: 100%;
+  box-sizing: border-box;
+  padding-right: 44px !important;
+}
+
+.enpu-login-pwd-toggle {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: none;
+  background: transparent;
+  color: #64748B;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 4px 6px;
+  line-height: 1;
+}
+
+.enpu-login-pwd-toggle:hover {
+  color: #4A90E2;
+}
+
+.enpu-login-options {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 10px 2px 14px;
+  font-size: 13px;
+  color: #475569;
+  user-select: none;
+}
+
+.enpu-login-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.enpu-login-check input[type="checkbox"] {
+  width: 15px !important;
+  height: 15px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  accent-color: #4A90E2;
+  cursor: pointer;
+}
+
+body[theme-mode=dark] .enpu-login-options {
+  color: #CBD5E1;
+}
+
 body[theme-mode=dark] {
   --wk-color-theme: #5B9FF0 !important;
   --wk-color-secondary: #17202E !important;
@@ -612,10 +671,21 @@ export function getTaskbarBadgeIcon(): string {
     new_tray_block = '''let flashTimer: any = null;
 let trayUnreadIcon: any = null;
 let taskbarBadgeImg: any = null;
+let trayContextMenu: any = null;
 let currentUnreadCount: number = 0;
 let lastUnreadCount: number = 0;
+let lastAppliedUnread: number = -1;
+let lastAppliedFlashing: boolean = false;
 let isAttentionFlashing: boolean = false;
 let enpuAttentionIpcBound: boolean = false;
+const isWin7Host: boolean = (() => {
+  try {
+    const osMod = require("os");
+    return process.platform === "win32" && /^6\\.1\\./.test(String(osMod.release() || ""));
+  } catch (_e) {
+    return false;
+  }
+})();
 
 function needWindowAttention(): boolean {
   if (!mainWindow || mainWindow.isDestroyed()) {
@@ -645,7 +715,10 @@ function ensureTrayAssets(): void {
   if (!trayUnreadIcon) {
     trayUnreadIcon = getUnreadMessageTrayIcon();
   }
-  if (!taskbarBadgeImg && isWin) {
+  if (!trayContextMenu) {
+    trayContextMenu = Menu.buildFromTemplate(trayMenu);
+  }
+  if (!taskbarBadgeImg && isWin && !isWin7Host) {
     try {
       const badgePath = getTaskbarBadgeIcon();
       if (fs.existsSync(badgePath)) {
@@ -658,9 +731,14 @@ function ensureTrayAssets(): void {
   }
 }
 
-function applyStaticTrayAndBadge(): void {
+function applyStaticTrayAndBadge(force: boolean = false): void {
   ensureTrayAssets();
   const unread = Math.max(0, Number(currentUnreadCount) || 0);
+  if (!force && unread === lastAppliedUnread && !lastAppliedFlashing) {
+    return;
+  }
+  lastAppliedUnread = unread;
+  lastAppliedFlashing = false;
   if (tray && !tray.isDestroyed()) {
     try {
       tray.setImage(unread > 0 && isWin ? trayUnreadIcon : trayIcon);
@@ -676,7 +754,7 @@ function applyStaticTrayAndBadge(): void {
       app.setBadgeCount(unread);
     } catch (_e) {}
   }
-  if (isWin && mainWindow && !mainWindow.isDestroyed()) {
+  if (isWin && !isWin7Host && mainWindow && !mainWindow.isDestroyed()) {
     try {
       if (unread > 0 && taskbarBadgeImg) {
         mainWindow.setOverlayIcon(taskbarBadgeImg, `${unread} 条未读消息`);
@@ -688,22 +766,23 @@ function applyStaticTrayAndBadge(): void {
 }
 
 function stopAttentionFlash(): void {
+  const wasFlashing = isAttentionFlashing || Boolean(flashTimer);
   if (flashTimer) {
     clearInterval(flashTimer);
     flashTimer = null;
   }
   isAttentionFlashing = false;
-  if (mainWindow && !mainWindow.isDestroyed()) {
+  if (wasFlashing && mainWindow && !mainWindow.isDestroyed()) {
     try {
       mainWindow.flashFrame(false);
     } catch (_e) {}
   }
-  applyStaticTrayAndBadge();
+  applyStaticTrayAndBadge(wasFlashing);
 }
 
 function startAttentionFlash(urgent: boolean = false): void {
   ensureTrayAssets();
-  applyStaticTrayAndBadge();
+  applyStaticTrayAndBadge(false);
   if (!needWindowAttention()) {
     return;
   }
@@ -735,6 +814,7 @@ function startAttentionFlash(urgent: boolean = false): void {
     return;
   }
   isAttentionFlashing = true;
+  lastAppliedFlashing = true;
   if (flashTimer) {
     clearInterval(flashTimer);
     flashTimer = null;
@@ -766,7 +846,6 @@ function updateTray(unread: number = 0, isFlash: boolean = false): any {
   }
 
   if (settings.showOnTray) {
-    const contextmenu = Menu.buildFromTemplate(trayMenu);
     ensureTrayAssets();
 
     const applyUpdate = () => {
@@ -775,7 +854,7 @@ function updateTray(unread: number = 0, isFlash: boolean = false): any {
         tray.setToolTip("恩普内部通信");
 
         tray.on("right-click", () => {
-          tray.popUpContextMenu(contextmenu);
+          tray.popUpContextMenu(trayContextMenu);
         });
 
         tray.on("click", () => {
@@ -792,7 +871,7 @@ function updateTray(unread: number = 0, isFlash: boolean = false): any {
       } else if (isFlash) {
         startAttentionFlash(false);
       } else {
-        applyStaticTrayAndBadge();
+        applyStaticTrayAndBadge(false);
       }
     };
 
@@ -860,6 +939,12 @@ function updateTray(unread: number = 0, isFlash: boolean = false): any {
         assert cnt == 1, "Electron main/index.ts 未匹配到 conversation-anager-unread-count IPC 监听"
         em = em2
 
+    # 固定主窗口加载路径（移除随机 sid，使重启电脑客户端后登录态持久保留，多窗口新建窗口仍保持随机 sid）
+    em = em.replace(
+        "mainWindow.loadFile(WEB_URL, { query: { sid: getRandomSid() } });",
+        "mainWindow.loadFile(WEB_URL);",
+    )
+
     # 对齐 Windows AppUserModelId 为 electron-builder.js 的 appId ("com.enpu.im")
     em = re.sub(
         r'app\.setAppUserModelId\("[^"]*"\);',
@@ -867,6 +952,29 @@ function updateTray(unread: number = 0, isFlash: boolean = false): any {
         em,
     )
     elec_main.write_text(em, encoding="utf-8", newline="\n")
+
+    # 2b. apps/web/src-election/preload/index.ts：通知点击回调改为覆盖式绑定，避免收到多条消息后叠加监听器
+    preload_ts = SRC / "apps/web/src-election/preload/index.ts"
+    if preload_ts.exists():
+        pt = preload_ts.read_text(encoding="utf-8").replace("\r\n", "\n")
+        old_onclick = """  onClicked: (callback: (data: any) => void) => {
+    console.log("onClicked");
+    ipcRenderer.on('notification-clicked', (event, data) => callback(data));
+  },
+  onActionClicked: (callback: (data: any) => void) => {
+    ipcRenderer.on('notification-action-clicked', (event, data) => callback(data));
+  },"""
+        new_onclick = """  onClicked: (callback: (data: any) => void) => {
+    ipcRenderer.removeAllListeners('notification-clicked');
+    ipcRenderer.on('notification-clicked', (_event: any, data: any) => callback(data));
+  },
+  onActionClicked: (callback: (data: any) => void) => {
+    ipcRenderer.removeAllListeners('notification-action-clicked');
+    ipcRenderer.on('notification-action-clicked', (_event: any, data: any) => callback(data));
+  },"""
+        if old_onclick in pt:
+            pt = pt.replace(old_onclick, new_onclick, 1)
+            preload_ts.write_text(pt, encoding="utf-8", newline="\n")
 
     # 3. apps/web/src-election/main/notification.ts：原生系统通知展示时自动联动任务栏与托盘闪烁
     notif_ts = SRC / "apps/web/src-election/main/notification.ts"
@@ -917,6 +1025,380 @@ function updateTray(unread: number = 0, isFlash: boolean = false): any {
         mod_file.write_text(mt, encoding="utf-8", newline="\n")
 
     print("[Web/Desktop] 电脑端新消息与来电任务栏闪烁、托盘红点闪烁及 AppUserModelId 对齐补丁完成")
+
+
+def patch_login_remember_and_autologin():
+    """为登录界面增加「记住密码」「自动登录」「回车登录」「密码显隐切换」及冷启动自动登录控制"""
+    # 1. packages/tsdaodaobase/src/App.tsx：手动退出时标记跳过一次自动登录；未勾自动登录时冷启动回到预填登录页
+    app_tsx = SRC / "packages/tsdaodaobase/src/App.tsx"
+    a = app_tsx.read_text(encoding="utf-8").replace("\r\n", "\n")
+    if "enpu_runtime_alive" not in a:
+        startup_anchor = "    WKApp.loginInfo.load(); // 加载登录信息"
+        if startup_anchor in a:
+            cold_guard = (
+                "    try {\n"
+                '      const isColdLaunch = !sessionStorage.getItem("enpu_runtime_alive");\n'
+                '      sessionStorage.setItem("enpu_runtime_alive", "1");\n'
+                '      if (isColdLaunch && localStorage.getItem("enpu_auto_login") === "0") {\n'
+                "        WKApp.loginInfo.logout();\n"
+                "      }\n"
+                "    } catch (_e) {}\n"
+                + startup_anchor
+            )
+            a = a.replace(startup_anchor, cold_guard, 1)
+
+    if "enpu_manual_logout_once" not in a:
+        logout_anchor = "  logout() {\n    WKApp.loginInfo.logout();"
+        if logout_anchor in a:
+            logout_patch = (
+                "  logout() {\n"
+                "    try {\n"
+                '      localStorage.setItem("enpu_manual_logout_once", "1");\n'
+                "    } catch (_e) {}\n"
+                "    WKApp.loginInfo.logout();"
+            )
+            a = a.replace(logout_anchor, logout_patch, 1)
+    app_tsx.write_text(a, encoding="utf-8", newline="\n")
+
+    # 2. packages/tsdaodaologin/src/login.tsx：增强登录界面（记住密码 + 自动登录 + 回车提交 + 密码显隐）
+    login_tsx = SRC / "packages/tsdaodaologin/src/login.tsx"
+    enhanced_login = '''import React, { Component } from "react";
+import { Button, Spin, Toast } from '@douyinfe/semi-ui';
+import './login.css'
+import QRCode from 'qrcode.react';
+import { WKApp, Provider } from "@tsdaodao/base"
+import { LoginType, LoginVM } from "./login_vm";
+import classNames from "classnames";
+
+const KEY_SAVED_PHONE = "enpu_saved_phone_v1";
+const KEY_SAVED_CRED = "enpu_saved_cred_v1";
+const KEY_REMEMBER_PWD = "enpu_remember_pwd";
+const KEY_AUTO_LOGIN = "enpu_auto_login";
+const KEY_MANUAL_LOGOUT = "enpu_manual_logout_once";
+const CRED_MASK = "EnpuIM#2026!Key";
+
+function encodeLocalCred(plain: string): string {
+    try {
+        const utf8 = unescape(encodeURIComponent(plain));
+        let out = "";
+        for (let i = 0; i < utf8.length; i++) {
+            out += String.fromCharCode(utf8.charCodeAt(i) ^ CRED_MASK.charCodeAt(i % CRED_MASK.length));
+        }
+        return btoa(out);
+    } catch (_e) {
+        return "";
+    }
+}
+
+function decodeLocalCred(encoded: string): string {
+    if (!encoded) return "";
+    try {
+        const raw = atob(encoded);
+        let out = "";
+        for (let i = 0; i < raw.length; i++) {
+            out += String.fromCharCode(raw.charCodeAt(i) ^ CRED_MASK.charCodeAt(i % CRED_MASK.length));
+        }
+        return decodeURIComponent(escape(out));
+    } catch (_e) {
+        return "";
+    }
+}
+
+function formatFullPhone(rawPhone: string): string {
+    const clean = (rawPhone || "").trim();
+    if (clean.length === 11 && clean.substring(0, 1) === "1") {
+        return `0086${clean}`;
+    }
+    if (clean.startsWith("+")) {
+        return `00${clean.substring(1)}`;
+    }
+    if (!clean.startsWith("00")) {
+        return `00${clean}`;
+    }
+    return clean;
+}
+
+type LoginState = {
+    phone: string
+    password: string
+    rememberPwd: boolean
+    autoLogin: boolean
+    showPassword: boolean
+    autoLoggingIn: boolean
+}
+
+class Login extends Component<any, LoginState> {
+    private vmRef?: LoginVM;
+    private autoLoginTried: boolean = false;
+    private autoTimer?: number;
+
+    constructor(props: any) {
+        super(props);
+        const isDesktop = Boolean(
+            typeof window !== "undefined" &&
+            ((window as any).__POWERED_ELECTRON__ || (window as any).__TAURI_IPC__)
+        );
+        let savedPhone = "";
+        let savedPwd = "";
+        let rememberPwd = true;
+        let autoLogin = isDesktop;
+        try {
+            savedPhone = localStorage.getItem(KEY_SAVED_PHONE) || "";
+            const remFlag = localStorage.getItem(KEY_REMEMBER_PWD);
+            if (remFlag !== null) {
+                rememberPwd = remFlag === "1";
+            }
+            const autoFlag = localStorage.getItem(KEY_AUTO_LOGIN);
+            if (autoFlag !== null) {
+                autoLogin = autoFlag === "1";
+            }
+            if (rememberPwd) {
+                savedPwd = decodeLocalCred(localStorage.getItem(KEY_SAVED_CRED) || "");
+            }
+        } catch (_e) {}
+
+        this.state = {
+            phone: savedPhone,
+            password: savedPwd,
+            rememberPwd,
+            autoLogin: rememberPwd && autoLogin,
+            showPassword: false,
+            autoLoggingIn: false,
+        };
+    }
+
+    componentDidMount() {
+        const { phone, password, rememberPwd, autoLogin } = this.state;
+        let manualLogout = false;
+        try {
+            manualLogout = localStorage.getItem(KEY_MANUAL_LOGOUT) === "1";
+        } catch (_e) {}
+
+        if (autoLogin && rememberPwd && phone && password && !manualLogout && !this.autoLoginTried) {
+            this.autoLoginTried = true;
+            this.autoTimer = window.setTimeout(() => {
+                if (this.vmRef && !WKApp.loginInfo.isLogined()) {
+                    this.setState({ autoLoggingIn: true });
+                    this.doSubmitLogin(this.vmRef, true);
+                }
+            }, 180);
+        }
+    }
+
+    componentWillUnmount() {
+        if (this.autoTimer !== undefined) {
+            window.clearTimeout(this.autoTimer);
+        }
+    }
+
+    private persistLoginPrefs(phone: string, password: string, rememberPwd: boolean, autoLogin: boolean) {
+        try {
+            localStorage.setItem(KEY_SAVED_PHONE, phone.trim());
+            localStorage.setItem(KEY_REMEMBER_PWD, rememberPwd ? "1" : "0");
+            localStorage.setItem(KEY_AUTO_LOGIN, rememberPwd && autoLogin ? "1" : "0");
+            if (rememberPwd && password) {
+                localStorage.setItem(KEY_SAVED_CRED, encodeLocalCred(password));
+            } else {
+                localStorage.removeItem(KEY_SAVED_CRED);
+            }
+        } catch (_e) {}
+    }
+
+    private async doSubmitLogin(vm: LoginVM, isAuto: boolean = false) {
+        const phone = (this.state.phone || "").trim();
+        const password = this.state.password || "";
+        if (!phone) {
+            if (!isAuto) Toast.error("手机号不能为空！");
+            this.setState({ autoLoggingIn: false });
+            return;
+        }
+        if (!password) {
+            if (!isAuto) Toast.error("密码不能为空！");
+            this.setState({ autoLoggingIn: false });
+            return;
+        }
+        vm.username = phone;
+        vm.password = password;
+        this.persistLoginPrefs(phone, password, this.state.rememberPwd, this.state.autoLogin);
+        try {
+            await vm.requestLoginWithUsernameAndPwd(formatFullPhone(phone), password);
+            try {
+                localStorage.removeItem(KEY_MANUAL_LOGOUT);
+                sessionStorage.setItem("enpu_runtime_alive", "1");
+            } catch (_e) {}
+        } catch (err: any) {
+            this.setState({ autoLoggingIn: false });
+            if (isAuto) {
+                try {
+                    localStorage.setItem(KEY_MANUAL_LOGOUT, "1");
+                } catch (_e) {}
+            }
+            Toast.error(err?.msg || (isAuto ? "自动登录失败，请重新输入密码" : "登录失败，请检查账号或密码"));
+        }
+    }
+
+    render() {
+        const { phone, password, rememberPwd, autoLogin, showPassword, autoLoggingIn } = this.state;
+        return <Provider create={() => {
+            const vm = new LoginVM();
+            vm.username = phone;
+            vm.password = password;
+            this.vmRef = vm;
+            return vm;
+        }} render={(vm: LoginVM) => {
+            this.vmRef = vm;
+            return <div className="wk-login">
+                <div className="wk-login-content">
+                    <div className="wk-login-content-phonelogin" style={{ "display": vm.loginType === LoginType.phone ? "block" : "none" }}>
+                        <div className="wk-login-content-logo">
+                            <img src={`${process.env.PUBLIC_URL}/logo.png`} alt="logo" />
+                        </div>
+                        <div className="wk-login-content-slogan">
+                            恩普内部通信
+                        </div>
+                        <div className="enpu-login-sub">
+                            安全高效的企业内部通信平台
+                        </div>
+                        <div className="wk-login-content-form">
+                            <input
+                                type="text"
+                                placeholder="手机号"
+                                autoComplete="username"
+                                value={phone}
+                                onChange={(e) => {
+                                    const val = e.target.value;
+                                    vm.username = val;
+                                    this.setState({ phone: val });
+                                }}
+                                onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                        this.doSubmitLogin(vm, false);
+                                    }
+                                }}
+                            />
+                            <div className="enpu-login-pwd-wrap">
+                                <input
+                                    type={showPassword ? "text" : "password"}
+                                    placeholder="密码"
+                                    autoComplete="current-password"
+                                    value={password}
+                                    onChange={(e) => {
+                                        const val = e.target.value;
+                                        vm.password = val;
+                                        this.setState({ password: val });
+                                    }}
+                                    onKeyDown={(e) => {
+                                        if (e.key === "Enter") {
+                                            this.doSubmitLogin(vm, false);
+                                        }
+                                    }}
+                                />
+                                <button
+                                    type="button"
+                                    className="enpu-login-pwd-toggle"
+                                    tabIndex={-1}
+                                    onClick={() => this.setState({ showPassword: !showPassword })}
+                                >
+                                    {showPassword ? "隐藏" : "显示"}
+                                </button>
+                            </div>
+                            <div className="enpu-login-options">
+                                <label className="enpu-login-check">
+                                    <input
+                                        type="checkbox"
+                                        checked={rememberPwd}
+                                        onChange={(e) => {
+                                            const checked = e.target.checked;
+                                            const nextAuto = checked ? autoLogin : false;
+                                            this.setState({ rememberPwd: checked, autoLogin: nextAuto });
+                                            this.persistLoginPrefs(phone, password, checked, nextAuto);
+                                        }}
+                                    />
+                                    <span>记住密码</span>
+                                </label>
+                                <label className="enpu-login-check">
+                                    <input
+                                        type="checkbox"
+                                        checked={autoLogin}
+                                        onChange={(e) => {
+                                            const checked = e.target.checked;
+                                            const nextRem = checked ? true : rememberPwd;
+                                            this.setState({ autoLogin: checked, rememberPwd: nextRem });
+                                            this.persistLoginPrefs(phone, password, nextRem, checked);
+                                        }}
+                                    />
+                                    <span>自动登录</span>
+                                </label>
+                            </div>
+                            <div className="wk-login-content-form-buttons">
+                                <Button
+                                    loading={vm.loginLoading || autoLoggingIn}
+                                    className="wk-login-content-form-ok"
+                                    type='primary'
+                                    theme='solid'
+                                    onClick={() => this.doSubmitLogin(vm, false)}
+                                >
+                                    {autoLoggingIn ? "正在自动登录..." : "登录"}
+                                </Button>
+                            </div>
+                            <div className="wk-login-content-form-others">
+                                <div className="wk-login-content-form-scanlogin" onClick={() => {
+                                    vm.loginType = LoginType.qrcode
+                                }}>
+                                    扫描登录
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div className={classNames("wk-login-content-scanlogin", vm.loginType === LoginType.qrcode ? "wk-login-content-scanlogin-show" : undefined)}>
+                        <Spin size="large" spinning={vm.qrcodeLoading}>
+                            <div className="wk-login-content-scanlogin-qrcode">
+                                {
+                                    vm.qrcodeLoading || !vm.qrcode ? undefined : <QRCode value={vm.qrcode} size={280} fgColor={WKApp.config.themeColor}></QRCode>
+                                }
+                                {
+                                    <div className={classNames("wk-login-content-scanlogin-qrcode-avatar", vm.showAvatar() ? "wk-login-content-scanlogin-qrcode-avatar-show" : undefined)}>
+                                        {vm.showAvatar() ? <img src={WKApp.shared.avatarUser(vm.uid!)}></img> : undefined}
+                                    </div>
+                                }
+                                {
+                                    !vm.autoRefresh ? <div className="wk-login-content-scanlogin-qrcode-expire">
+                                        <p>二维码已失效，点击刷新</p>
+                                        <img onClick={() => {
+                                            vm.reStartAdvance()
+                                        }} src={require("./assets/refresh.png")}></img>
+                                    </div> : undefined
+                                }
+                            </div>
+                        </Spin>
+                        <div className="wk-login-content-scanlogin-qrcode-title">
+                            <h3>使用手机{WKApp.config.appName}扫码登录</h3>
+                        </div>
+                        <div className="wk-login-content-scanlogin-qrcode-desc">
+                            <ul>
+                                <li>在手机上打开{WKApp.config.appName}</li>
+                                <li>进入 <b>消息</b> &nbsp; &gt; &nbsp; <b>+</b> &nbsp; &gt; &nbsp;<b>扫一扫</b></li>
+                                <li>将你的手机摄像头对准上面二维码进行扫描</li>
+                                <li>在手机上确认登录</li>
+                            </ul>
+                        </div>
+                        <div className="wk-login-footer-buttons">
+                            <button onClick={() => {
+                                vm.loginType = LoginType.phone
+                            }}>使用手机号登录</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        }}>
+        </Provider>
+    }
+}
+
+export default Login
+'''
+    login_tsx.write_text(enhanced_login, encoding="utf-8", newline="\n")
+    print("[Web/Desktop] 登录界面「记住密码 + 自动登录 + 回车提交」补丁完成")
 
 
 def patch_html_strings_and_css():
@@ -1080,6 +1562,7 @@ if __name__ == "__main__":
     patch_win7_compat()
     patch_enpu_oa()
     patch_desktop_notification_flash()
+    patch_login_remember_and_autologin()
     patch_html_strings_and_css()
     patch_icons()
-    print("[Web/Desktop] 方案B + WebRTC 音视频通话 + 企业审批与组织架构 + 桌面端消息闪烁提醒补丁应用成功！")
+    print("[Web/Desktop] 方案B + WebRTC 音视频通话 + 企业审批与组织架构 + 桌面端消息闪烁提醒 + 记住密码自动登录补丁应用成功！")

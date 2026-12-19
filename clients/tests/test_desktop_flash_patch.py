@@ -145,6 +145,7 @@ import { join } from "path";
 import logo, { getNoMessageTrayIcon } from "./logo";
 import TSDD_FONFIG from "./confing";
 import { electronNotificationManager } from "./notification";
+import { getRandomSid } from "./utils/search";
 
 let forceQuit = false;
 let mainWindow: any;
@@ -212,8 +213,17 @@ function createMenu() {
   void forceQuit;
 }
 
+const createNewWindow = () => {
+  const newWindow = new BrowserWindow({});
+  const WEB_URL = join(__dirname, "../build/index.html");
+  newWindow.loadFile(WEB_URL, { query: { sid: getRandomSid() } });
+  return newWindow;
+};
+
 const createMainWindow = async () => {
   mainWindow = new BrowserWindow({});
+  const WEB_URL = join(__dirname, "../build/index.html");
+  mainWindow.loadFile(WEB_URL, { query: { sid: getRandomSid() } });
   // 会话未读消息消息数量托盘提醒
   ipcMain.on("conversation-anager-unread-count", (event, num) => {
     // const isFlag = num > 0 && isWin ? true : false;
@@ -234,10 +244,32 @@ app.on("ready", () => {
   updateTray();
 });
 ''',
+        "apps/web/src-election/main/utils/search.ts": "export function getRandomSid() { return 'abc123'; }\n",
+        "apps/web/src-election/preload/index.ts": '''import { contextBridge, ipcRenderer } from "electron";
+
+contextBridge.exposeInMainWorld("__POWERED_ELECTRON__", true);
+contextBridge.exposeInMainWorld("electronNotification", {
+  show: (options: any) => ipcRenderer.invoke('show-native-notification', options),
+  onClicked: (callback: (data: any) => void) => {
+    console.log("onClicked");
+    ipcRenderer.on('notification-clicked', (event, data) => callback(data));
+  },
+  onActionClicked: (callback: (data: any) => void) => {
+    ipcRenderer.on('notification-action-clicked', (event, data) => callback(data));
+  },
+});
+''',
         "packages/tsdaodaobase/src/App.tsx": '''export default class WKApp {
   appName: string = "唐僧叨叨";
   appVersion: string = "1.0.0";
   themeColor: string = "#E46342";
+  startup() {
+    WKApp.loginInfo.load(); // 加载登录信息
+  }
+  logout() {
+    WKApp.loginInfo.logout();
+    window.location.reload();
+  }
 }
 ''',
         "packages/tsdaodaobase/src/App.css": (
@@ -306,6 +338,7 @@ def _run_patch(src_dir: Path, win7: bool = False) -> None:
     mod.patch_win7_compat()
     mod.patch_enpu_oa()
     mod.patch_desktop_notification_flash()
+    mod.patch_login_remember_and_autologin()
     mod.patch_html_strings_and_css()
     mod.patch_icons()
 
@@ -342,11 +375,32 @@ def test_desktop_flash_patch_idempotent_and_icons_generated(tmp_path: Path):
     # 4. notification.ts 与 module.tsx 后台兜底联动
     assert 'ipcMain.emit("enpu-attention-notify"' in notif_ts
     assert 'send?.("enpu-attention-notify"' in mod_tsx
-    # 5. EnpuRtc.tsx 含来电强闪烁与服务端能力探测
+    # 5. EnpuRtc.tsx 含来电强闪烁与服务端能力探测；EnpuOaBridge.tsx 已移除阻挡菜单的 EnpuOaPersistentHost
     rtc_tsx = (sandbox / "packages/tsdaodaobase/src/EnpuRtc/index.tsx").read_text(encoding="utf-8")
     assert "probeGroupCapability" in rtc_tsx
     assert "livekit_configured" in rtc_tsx
     assert 'send?.("enpu-attention-notify", { kind: "call", urgent: true })' in rtc_tsx
+
+    oa_tsx = (sandbox / "packages/tsdaodaobase/src/EnpuOa/index.tsx").read_text(encoding="utf-8")
+    assert "EnpuOaPersistentHost" not in oa_tsx
+    assert 'className="enpu-oa-iframe"' in oa_tsx
+
+    # 5b. 主窗口已移除随机 sid（重启保活会话），多窗口新建仍保留随机 sid；preload 通知监听去重
+    assert "mainWindow.loadFile(WEB_URL);" in main_ts
+    assert "mainWindow.loadFile(WEB_URL, { query: { sid: getRandomSid() } });" not in main_ts
+    assert "newWindow.loadFile(WEB_URL, { query: { sid: getRandomSid() } });" in main_ts
+    assert "isWin7Host" in main_ts
+    preload_ts = (sandbox / "apps/web/src-election/preload/index.ts").read_text(encoding="utf-8")
+    assert "ipcRenderer.removeAllListeners('notification-clicked')" in preload_ts
+
+    # 5c. App.tsx 与 login.tsx 已具备记住密码、自动登录、回车提交与手动退出保护
+    app_tsx = (sandbox / "packages/tsdaodaobase/src/App.tsx").read_text(encoding="utf-8")
+    assert "enpu_runtime_alive" in app_tsx
+    assert "enpu_manual_logout_once" in app_tsx
+    login_tsx = (sandbox / "packages/tsdaodaologin/src/login.tsx").read_text(encoding="utf-8")
+    assert "记住密码" in login_tsx and "自动登录" in login_tsx
+    assert "encodeLocalCred" in login_tsx and "decodeLocalCred" in login_tsx
+    assert 'e.key === "Enter"' in login_tsx
 
     # 6. 全套恩普托盘与未读红点角标图标已生成且尺寸/颜色准确
     expected_icons = {
@@ -394,6 +448,8 @@ def test_patched_electron_main_passes_strict_tsc(tmp_path: Path):
   export const Tray: any;
   export const session: any;
   export const Notification: any;
+  export const contextBridge: any;
+  export const ipcRenderer: any;
   export type BrowserWindow = any;
 }
 declare namespace Electron {
@@ -430,7 +486,7 @@ declare function clearInterval(id: any): void;
                     "noEmit": True,
                     "types": [],
                 },
-                "include": ["ambient-check.d.ts", "main/**/*.ts"],
+                "include": ["ambient-check.d.ts", "main/**/*.ts", "preload/**/*.ts"],
             }
         ),
         encoding="utf-8",
