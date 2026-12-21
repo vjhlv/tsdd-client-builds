@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """恩普内部通信（方案B · 雾光淡蓝）iOS 客户端定制与 Xcode 16/26 兼容补丁脚本（参数化支持任意 API URL）"""
+import base64
 import json
 import os
 import re
+import ssl
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
@@ -500,10 +502,50 @@ def patch_oa_integration():
     print(f"[iOS] WKWebView 免登审批工作台/组织架构与 WebKit.framework ({xcconfig_patched} 份) 集成完成")
 
 
+def _load_internal_ca_der_b64() -> str:
+    ca_file = ASSETS / "enpu-internal-ca.crt"
+    if not ca_file.is_file():
+        return ""
+    pem_text = ca_file.read_text(encoding="utf-8")
+    der_bytes = ssl.PEM_cert_to_DER_cert(pem_text)
+    return base64.b64encode(der_bytes).decode("ascii")
+
+
+def patch_internal_ca_trust():
+    """若 ASSETS/enpu-internal-ca.crt 存在，将 DER Base64 锚点注入 iOS 端针对 SERVER_IP 的证书链校验"""
+    der_b64 = _load_internal_ca_der_b64()
+    if not der_b64:
+        print("[iOS] 未检测到 enpu-internal-ca.crt，跳过内网根证书锚点注入")
+        return
+
+    trusted_host = (parsed.hostname or "").strip().lower()
+    dst_dir = SRC / "TangSengDaoDao"
+    for fname in ("EnpuOaManager.m", "EnpuRtcManager.m"):
+        fpath = dst_dir / fname
+        if not fpath.is_file():
+            continue
+        txt = fpath.read_text(encoding="utf-8").replace("\r\n", "\n")
+        txt = re.sub(
+            r'#define\s+ENPU_INTERNAL_CA_DER_B64\s+@"[^"]*"',
+            f'#define ENPU_INTERNAL_CA_DER_B64 @"{der_b64}"',
+            txt,
+            count=1,
+        )
+        txt = re.sub(
+            r'#define\s+ENPU_TRUSTED_SERVER_HOST\s+@"[^"]*"',
+            f'#define ENPU_TRUSTED_SERVER_HOST @"{trusted_host}"',
+            txt,
+            count=1,
+        )
+        fpath.write_text(txt, encoding="utf-8", newline="\n")
+    print(f"[iOS] 已注入内网 CA DER 锚点 (host={trusted_host}, b64_len={len(der_b64)})")
+
+
 if __name__ == "__main__":
     patch_xcode_compat()
     patch_api_and_branding()
     patch_webrtc_integration()
     patch_oa_integration()
+    patch_internal_ca_trust()
     patch_icons_and_launch()
     print("[iOS] 方案B + WebRTC 1v1 音视频通话 + 企业审批与组织架构全部定制补丁应用成功！")

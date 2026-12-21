@@ -290,12 +290,14 @@ apply_ufw() {
   ufw allow 80/tcp comment 'EnpuIM HTTP ACME/Redirect'
   ufw allow 443/tcp comment 'EnpuIM HTTPS Caddy'
   ufw allow 443/udp comment 'EnpuIM HTTP3/QUIC'
-  ufw allow 5200/tcp comment 'EnpuIM WuKongIM TCP/WS'
+  ufw allow 8443/tcp comment 'EnpuIM Admin HTTPS (single-IP mode)'
+  ufw allow 9443/tcp comment 'EnpuIM MinIO HTTPS (single-IP mode)'
+  ufw allow 5100/tcp comment 'EnpuIM WuKongIM TCP'
   ufw allow 3478/tcp comment 'EnpuIM coturn TURN TCP'
   ufw allow 3478/udp comment 'EnpuIM coturn STUN/TURN UDP'
   ufw allow 7881/tcp comment 'EnpuIM LiveKit ICE/TCP'
   ufw allow 50000:50200/udp comment 'EnpuIM LiveKit WebRTC Media UDP'
-  ufw allow 49152:49400/udp comment 'EnpuIM coturn Relay UDP'
+  ufw allow 49160:49600/udp comment 'EnpuIM coturn Relay UDP'
 
   ufw --force enable
 }
@@ -364,10 +366,10 @@ table inet enpu_filter {
 
         # SSH 与恩普业务最小暴露端口
         ${SSH_NFT_RULE}
-        tcp dport { 80, 443, 5200, 3478, 7881 } accept
+        tcp dport { 80, 443, 8443, 9443, 5100, 3478, 7881 } accept
         udp dport { 443, 3478 } accept
         udp dport 50000-50200 accept
-        udp dport 49152-49400 accept
+        udp dport 49160-49600 accept
 
         # 显式拒绝内部敏感服务端口从外网入站
         iifname "${EXT_IF}" tcp dport { 3306, 6379, 5001, 7880, 8090, 8091, 8095, 9000, 9001 } drop

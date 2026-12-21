@@ -1,8 +1,8 @@
 {
-  "current_version": "1.5.6",
-  "version_code": 17,
-  "release_date": "2026-12-19",
-  "hero_tagline": "修复 Win7/电脑端左侧功能菜单卡死，新增登录界面记住密码与自动登录，支持新消息闪烁提醒与自动更新",
+  "current_version": "1.5.7",
+  "version_code": 18,
+  "release_date": "2026-12-21",
+  "hero_tagline": "支持纯内网单 IP HTTPS 免域名部署与内网根证书全端信任，修复防火墙端口配置，客户端开箱直连内网物理服务器",
   "is_force": false,
   "packages": {
     "android": "EnpuIM-Android.apk",
@@ -13,6 +13,18 @@
     "macos_intel": "EnpuIM-macOS-x64.dmg"
   },
   "releases": [
+    {
+      "version": "1.5.7",
+      "version_code": 18,
+      "date": "2026-12-21",
+      "title": "纯内网单 IP HTTPS 免域名部署、全端内网根证书自动信任与防火墙端口修复",
+      "is_force": false,
+      "notes": [
+        "新增纯内网单 IP HTTPS 免域名部署模式（--tls-internal 或私有 IPv4 自动识别）：Caddy 自动合并单站入口（不设 X-Frame-Options 保护五端 iframe 嵌套），独立映射 8443（底层管理后台）与 9443（MinIO 对象存储），自动签发并导出 Caddy Local CA 根证书供全端信任。",
+        "六端客户端（Windows 10/11、Windows 7 兼容版、macOS arm64/x64、Android、iOS）全面适配内网单 IP HTTPS：Electron 桌面端统一注入自有主机证书校验与 Node tls/https 根证书信任（保障自动更新与下载可用），Android 注入 network_security_config，iOS 注入 DER 根证书锚点校验，开箱即连无需手动配置。",
+        "修复 Debian 13 加固脚本防火墙规则：修正 UFW/nftables 误写的 5200/tcp 为 5100/tcp、49152-49400/udp 为 49160-49600/udp，新增放行 8443/tcp 与 9443/tcp；内网模式下 coturn 自动放行私有网段对端媒体转发（保留防本机回环与链路本地 SSRF 限制），健康巡检支持纯 IPv4 与自定义端口直连。"
+      ]
+    },
     {
       "version": "1.5.6",
       "version_code": 17,

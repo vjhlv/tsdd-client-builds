@@ -469,6 +469,62 @@ class TestScenario2InspurNF5280M5DryRunRender:
             f"非 NAT 场景 turnserver.conf 应渲染单 IP external-ip=203.0.113.88：\n{turn_text}"
         )
 
+    def test_dry_run_render_private_single_ip_internal_tls(self, tmp_path: Path) -> None:
+        """纯内网单 IP (192.168.2.50) 部署应自动启用单站合并、tls internal、:8443/:9443 与内网 coturn 放行。"""
+        out_dir = tmp_path / "rendered_lan_ip"
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        res = run_git_bash(
+            [
+                to_bash_path(SERVER_DIR / "install.sh"),
+                "--dry-run-render",
+                to_bash_path(out_dir),
+                "--ip",
+                "192.168.2.50",
+                "--lan-ip",
+                "192.168.2.50",
+                "--email",
+                "ops@enpu.local",
+            ],
+            extra_env={"MOCK_MEM_MB": "32768"},
+        )
+        assert res.returncode == 0, f"纯内网单 IP 演练失败：\n{res.stdout}\n{res.stderr}"
+
+        # 1) .env 验证
+        env_text = find_rendered_file(out_dir, [".env"]).read_text(encoding="utf-8")
+        assert "USE_INTERNAL_TLS=1" in env_text
+        assert "ADMIN_DOMAIN=192.168.2.50:8443" in env_text
+        assert "TS_EXTERNAL_BASEURL=https://192.168.2.50" in env_text
+        assert "TS_EXTERNAL_WEBLOGINURL=https://192.168.2.50" in env_text
+        assert "TS_MINIO_DOWNLOADURL=https://192.168.2.50:9443" in env_text
+        assert "sslip.io" not in env_text, "纯内网私有 IP 严禁再拼接 sslip.io"
+
+        # 2) Caddyfile 验证：单主站块 + tls internal + 无重复块 + 无 X-Frame-Options
+        caddy_text = find_rendered_file(out_dir, ["caddy/Caddyfile"]).read_text(encoding="utf-8")
+        caddy_active = strip_comments(caddy_text)
+        assert caddy_active.count("https://192.168.2.50 {") == 1, (
+            f"单 IP 合并模式只能有 1 个 https://192.168.2.50 站点块：\n{caddy_text}"
+        )
+        assert "http://192.168.2.50:80 {" in caddy_active
+        assert "https://192.168.2.50:8443 {" in caddy_active
+        assert "https://192.168.2.50:9443 {" in caddy_active
+        assert caddy_active.count("tls internal") >= 3
+        assert "X-Frame-Options" not in caddy_active, (
+            "单 IP 合并模式严禁配置 X-Frame-Options（会破坏五端 iframe 嵌入）"
+        )
+        assert "handle /v1/*" in caddy_active
+        assert "reverse_proxy 127.0.0.1:8090" in caddy_active
+        assert "reverse_proxy 127.0.0.1:18082" in caddy_active
+
+        # 3) turnserver.conf 验证：移除私有网段限制但保留本机回环/链路本地 SSRF 防护
+        turn_text = find_rendered_file(out_dir, ["rtc/turnserver.conf"]).read_text(encoding="utf-8")
+        assert "denied-peer-ip=192.168.0.0-192.168.255.255" not in turn_text
+        assert "denied-peer-ip=10.0.0.0-10.255.255.255" not in turn_text
+        assert "denied-peer-ip=172.16.0.0-172.31.255.255" not in turn_text
+        assert "no-loopback-peers" in turn_text
+        assert "denied-peer-ip=127.0.0.0-127.255.255.255" in turn_text
+        assert "denied-peer-ip=169.254.0.0-169.254.255.255" in turn_text
+
 
 # ===========================================================================
 # 演练场景 3：RAID1 /data 软链接备份与字节级还原演练
@@ -710,6 +766,13 @@ class TestScenario4HardeningAndWatchdogAlerting:
         assert "192.168.10.0/24" in fw_text, "apply-firewall.sh 未渲染 --ssh-allow-cidr"
         for blocked_port in ("3306", "6379", "5001", "7880", "8090", "8091", "8095", "9000", "9001"):
             assert blocked_port in fw_text, f"DOCKER-USER 封堵列表遗漏内部端口 {blocked_port}"
+        assert "5100/tcp" in fw_text and "5200/tcp" not in fw_text, "apply-firewall.sh 必须放行 5100/tcp 而非误写的 5200/tcp"
+        assert "49160:49600/udp" in fw_text and "49152:49400/udp" not in fw_text, "apply-firewall.sh 必须放行 49160:49600/udp"
+        assert "8443/tcp" in fw_text and "9443/tcp" in fw_text, "apply-firewall.sh 必须放行 8443/tcp 与 9443/tcp"
+        nft_text = find_rendered_file(harden_out, ["etc/nftables.d/99-enpu-im.nft"]).read_text(encoding="utf-8")
+        assert "5100" in nft_text and "5200" not in nft_text
+        assert "49160-49600" in nft_text and "49152-49400" not in nft_text
+        assert "8443" in nft_text and "9443" in nft_text
         fw_syntax = run_git_bash(["-n", to_bash_path(fw_script)])
         assert fw_syntax.returncode == 0, f"生成的 apply-firewall.sh 语法错误：\n{fw_syntax.stderr}"
 

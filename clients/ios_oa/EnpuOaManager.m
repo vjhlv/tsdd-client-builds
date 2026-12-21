@@ -5,10 +5,63 @@
 
 #import "EnpuOaManager.h"
 #import <WebKit/WebKit.h>
+#import <Security/Security.h>
 #import <WuKongBase/WuKongBase.h>
 #import <objc/message.h>
 
+#ifndef ENPU_INTERNAL_CA_DER_B64
+#define ENPU_INTERNAL_CA_DER_B64 @""
+#endif
+#ifndef ENPU_TRUSTED_SERVER_HOST
+#define ENPU_TRUSTED_SERVER_HOST @""
+#endif
+
 NS_ASSUME_NONNULL_BEGIN
+
+static BOOL enpuOaEvaluateChallenge(NSURLAuthenticationChallenge *challenge, NSURLCredential * _Nullable * _Nullable outCred) {
+    NSString *caB64 = ENPU_INTERNAL_CA_DER_B64;
+    NSString *trustedHost = ENPU_TRUSTED_SERVER_HOST;
+    if (caB64.length == 0 || trustedHost.length == 0) {
+        return NO;
+    }
+    NSURLProtectionSpace *space = challenge.protectionSpace;
+    if (![space.authenticationMethod isEqualToString:NSURLAuthenticationMethodServerTrust]) {
+        return NO;
+    }
+    NSString *host = space.host.lowercaseString ?: @"";
+    if (![host isEqualToString:trustedHost.lowercaseString]) {
+        return NO;
+    }
+    SecTrustRef serverTrust = space.serverTrust;
+    if (!serverTrust) {
+        return NO;
+    }
+    NSData *derData = [[NSData alloc] initWithBase64EncodedString:caB64 options:0];
+    if (!derData) {
+        return NO;
+    }
+    SecCertificateRef caCert = SecCertificateCreateWithData(NULL, (__bridge CFDataRef)derData);
+    if (!caCert) {
+        return NO;
+    }
+    CFArrayRef anchors = CFArrayCreate(NULL, (const void **)&caCert, 1, &kCFTypeArrayCallBacks);
+    SecTrustSetAnchorCertificates(serverTrust, anchors);
+    SecTrustSetAnchorCertificatesOnly(serverTrust, true);
+    BOOL ok = NO;
+    if (@available(iOS 12.0, *)) {
+        ok = SecTrustEvaluateWithError(serverTrust, NULL);
+    } else {
+        SecTrustResultType result = kSecTrustResultInvalid;
+        ok = (SecTrustEvaluate(serverTrust, &result) == errSecSuccess) &&
+             (result == kSecTrustResultUnspecified || result == kSecTrustResultProceed);
+    }
+    CFRelease(anchors);
+    CFRelease(caCert);
+    if (ok && outCred) {
+        *outCred = [NSURLCredential credentialForTrust:serverTrust];
+    }
+    return ok;
+}
 
 static NSString * const kEnpuOaScriptHandlerName = @"enpuOaBridge";
 static NSString * const kEnpuOaApprovalBotUid = @"u_enpu_approval";
@@ -491,6 +544,17 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
         }
     }
     return nil;
+}
+
+- (void)webView:(WKWebView *)webView
+didReceiveAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge
+completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential * _Nullable))completionHandler {
+    NSURLCredential *cred = nil;
+    if (enpuOaEvaluateChallenge(challenge, &cred)) {
+        completionHandler(NSURLSessionAuthChallengeUseCredential, cred);
+        return;
+    }
+    completionHandler(NSURLSessionAuthChallengePerformDefaultHandling, nil);
 }
 
 - (void)webView:(WKWebView *)webView

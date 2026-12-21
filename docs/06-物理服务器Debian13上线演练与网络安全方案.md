@@ -318,7 +318,7 @@ flowchart LR
 
 我们的双保险策略：
 1. **源头收敛**：`docker-compose.yml` 中除 WuKongIM 手机长连接 `5100/tcp` 外，MySQL(`3306`)、Redis(`6379`)、MinIO(`9000`/`9001`)、WuKongIM API(`5001`/`5200`)、TSServer(`8090`)、Web(`18082`/`18083`) 全部强制绑定 `127.0.0.1`；
-2. **内核防绕过**：`optimize-and-harden-debian13.sh --apply-firewall`（支持 `--ext-if <外网网卡名>`，默认自动探测）在宿主机配置 UFW 最小入站规则的同时，落盘 **`/etc/enpu-im/apply-firewall.sh`**、**`/etc/nftables.d/99-enpu-im.nft`** 与开机自启 **`enpu-docker-user-firewall.service`**，通过 `DOCKER-USER` 链明确丢弃任何从外网物理网卡进入容器网络访问 `3306, 6379, 5001, 7880, 8090, 8091, 8095, 9000, 9001` 的数据包。
+2. **内核防绕过**：`optimize-and-harden-debian13.sh --apply-firewall`（支持 `--ext-if <外网网卡名>`，默认自动探测）在宿主机配置 UFW 最小入站规则（放行 `80/tcp`、`443/tcp+udp`、`8443/tcp`、`9443/tcp`、`5100/tcp`、`3478/tcp+udp`、`7881/tcp`、`49160:49600/udp`、`50000:50200/udp`）的同时，落盘 **`/etc/enpu-im/apply-firewall.sh`**、**`/etc/nftables.d/99-enpu-im.nft`** 与开机自启 **`enpu-docker-user-firewall.service`**，通过 `DOCKER-USER` 链明确丢弃任何从外网物理网卡进入容器网络访问 `3306, 6379, 5001, 7880, 8090, 8091, 8095, 9000, 9001` 的数据包。
 
 ### 5.2 第 2 层：SSH 密钥登录与内网段隔离
 

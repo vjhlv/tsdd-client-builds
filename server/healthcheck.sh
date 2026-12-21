@@ -16,6 +16,11 @@ FAIL_COUNT=0
 WARN_COUNT=0
 HAIRPIN_WARNED=0
 
+is_ipv4() {
+  local host="${1:-}"
+  [[ "${host}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]
+}
+
 extract_host() {
   local url="$1"
   local rest="${url#*://}"
@@ -23,24 +28,51 @@ extract_host() {
   printf "%s" "${hostport%%:*}"
 }
 
+extract_port() {
+  local url="$1"
+  local rest="${url#*://}"
+  local hostport="${rest%%/*}"
+  if [[ "${hostport}" == *:* ]]; then
+    printf "%s" "${hostport##*:}"
+  else
+    if [[ "${url}" == https://* ]]; then
+      printf "443"
+    else
+      printf "80"
+    fi
+  fi
+}
+
 check_https_endpoint() {
   local url="$1"
-  local domain local_code direct_code
+  local domain port local_code direct_code
   domain="$(extract_host "${url}")"
+  port="$(extract_port "${url}")"
 
   if [[ "${url}" == https://* && -n "${domain}" ]]; then
-    local_code="$(curl -fsS -o /dev/null -w '%{http_code}' --max-time 8 --resolve "${domain}:443:127.0.0.1" "${url}" 2>/dev/null || echo 000)"
+    if is_ipv4 "${domain}"; then
+      # 纯内网单 IP HTTPS 模式（含 :8443 / :9443 端口）直接请求 IP，跳过 --resolve
+      local_code="$(curl -fsS -o /dev/null -w '%{http_code}' --max-time 8 "${url}" 2>/dev/null || echo 000)"
+      if [[ "${local_code}" == "200" ]]; then
+        ok "HTTPS ${local_code} (纯内网 IP 直连正常) -> ${url}"
+      else
+        fail "HTTPS ${local_code} (纯内网 IP 直连异常，请确认 Caddy 运行与 CA 证书已信任) -> ${url}"
+      fi
+      return
+    fi
+
+    local_code="$(curl -fsS -o /dev/null -w '%{http_code}' --max-time 8 --resolve "${domain}:${port}:127.0.0.1" "${url}" 2>/dev/null || echo 000)"
     if [[ "${local_code}" == "200" ]]; then
       direct_code="$(curl -fsS -o /dev/null -w '%{http_code}' --max-time 5 "${url}" 2>/dev/null || echo 000)"
       if [[ "${direct_code}" == "200" ]]; then
         ok "HTTPS ${local_code} (本机 Caddy+TLS 与公网回流均正常) -> ${url}"
       else
-        ok "HTTPS ${local_code} (本机 --resolve 127.0.0.1 Caddy+TLS 正常) -> ${url}"
+        ok "HTTPS ${local_code} (本机 --resolve 127.0.0.1:${port} Caddy+TLS 正常) -> ${url}"
         warn "公网域名回流探测返回 HTTP ${direct_code} -> ${url}；服务本身运行正常，请在企业路由器开启 Hairpin NAT（内网回流）或配置内网 Split-DNS 指向本机内网 IP"
         HAIRPIN_WARNED=1
       fi
     else
-      fail "HTTPS ${local_code} (本机 --resolve ${domain}:443:127.0.0.1 链路异常) -> ${url}"
+      fail "HTTPS ${local_code} (本机 --resolve ${domain}:${port}:127.0.0.1 链路异常) -> ${url}"
     fi
   else
     local_code="$(curl -fsS -o /dev/null -w '%{http_code}' --max-time 8 "${url}" 2>/dev/null || echo 000)"
@@ -159,27 +191,41 @@ if [[ -f "${ENV_FILE}" ]]; then
 
   WSS_HTTP="${TS_EXTERNAL_WEBLOGINURL}/ws"
   WS_DOMAIN="$(extract_host "${WSS_HTTP}")"
-  ws_local_code="$(curl --http1.1 -s -o /dev/null -w '%{http_code}' --max-time 4 \
-    --resolve "${WS_DOMAIN}:443:127.0.0.1" \
-    -H "Connection: Upgrade" -H "Upgrade: websocket" \
-    -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" -H "Sec-WebSocket-Version: 13" \
-    "${WSS_HTTP}" || true)"
-  ws_local_code="${ws_local_code:-000}"
-  if [[ "${ws_local_code}" == "101" ]]; then
-    ws_direct_code="$(curl --http1.1 -s -o /dev/null -w '%{http_code}' --max-time 4 \
+  WS_PORT="$(extract_port "${WSS_HTTP}")"
+  if is_ipv4 "${WS_DOMAIN}"; then
+    ws_local_code="$(curl --http1.1 -s -o /dev/null -w '%{http_code}' --max-time 4 \
       -H "Connection: Upgrade" -H "Upgrade: websocket" \
       -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" -H "Sec-WebSocket-Version: 13" \
       "${WSS_HTTP}" || true)"
-    ws_direct_code="${ws_direct_code:-000}"
-    if [[ "${ws_direct_code}" == "101" ]]; then
-      ok "WSS 握手成功 (HTTP 101，本机与公网回流均正常) -> ${WSS_HTTP}"
+    ws_local_code="${ws_local_code:-000}"
+    if [[ "${ws_local_code}" == "101" ]]; then
+      ok "WSS 握手成功 (HTTP 101，纯内网 IP 直连正常) -> ${WSS_HTTP}"
     else
-      ok "WSS 握手成功 (HTTP 101，本机 --resolve 127.0.0.1 正常) -> ${WSS_HTTP}"
-      warn "WSS 公网域名回流握手返回 HTTP ${ws_direct_code} -> ${WSS_HTTP}；请开启路由器 Hairpin NAT（内网回流）或配置内网 Split-DNS"
-      HAIRPIN_WARNED=1
+      fail "WSS 纯内网 IP 握手异常 (HTTP ${ws_local_code}) -> ${WSS_HTTP}"
     fi
   else
-    fail "WSS 本机握手异常 (HTTP ${ws_local_code}) -> ${WSS_HTTP}"
+    ws_local_code="$(curl --http1.1 -s -o /dev/null -w '%{http_code}' --max-time 4 \
+      --resolve "${WS_DOMAIN}:${WS_PORT}:127.0.0.1" \
+      -H "Connection: Upgrade" -H "Upgrade: websocket" \
+      -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" -H "Sec-WebSocket-Version: 13" \
+      "${WSS_HTTP}" || true)"
+    ws_local_code="${ws_local_code:-000}"
+    if [[ "${ws_local_code}" == "101" ]]; then
+      ws_direct_code="$(curl --http1.1 -s -o /dev/null -w '%{http_code}' --max-time 4 \
+        -H "Connection: Upgrade" -H "Upgrade: websocket" \
+        -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" -H "Sec-WebSocket-Version: 13" \
+        "${WSS_HTTP}" || true)"
+      ws_direct_code="${ws_direct_code:-000}"
+      if [[ "${ws_direct_code}" == "101" ]]; then
+        ok "WSS 握手成功 (HTTP 101，本机与公网回流均正常) -> ${WSS_HTTP}"
+      else
+        ok "WSS 握手成功 (HTTP 101，本机 --resolve 127.0.0.1 正常) -> ${WSS_HTTP}"
+        warn "WSS 公网域名回流握手返回 HTTP ${ws_direct_code} -> ${WSS_HTTP}；请开启路由器 Hairpin NAT（内网回流）或配置内网 Split-DNS"
+        HAIRPIN_WARNED=1
+      fi
+    else
+      fail "WSS 本机握手异常 (HTTP ${ws_local_code}) -> ${WSS_HTTP}"
+    fi
   fi
 
   if [[ "${HAIRPIN_WARNED}" -eq 1 ]]; then

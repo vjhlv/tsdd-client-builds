@@ -2,6 +2,12 @@
 
 > 本文件与根目录 [`RELEASE.json`](./RELEASE.json) 保持同步，五端客户端构建、在线检查更新接口及下载中心更新记录均统一以 `RELEASE.json` 为单一权威数据源。
 
+## v1.5.7 (2026-12-21) · 纯内网单 IP HTTPS 免域名部署、全端内网根证书自动信任与防火墙端口修复
+- 升级 `server/install.sh` 支持纯内网单 IP HTTPS 模式（新增 `is_private_ipv4()` 与 `--tls-internal`）：私有 IPv4 未指定域名时自动合并单主站（不设 `X-Frame-Options` 保护五端 `<iframe>`），独立暴露 `:8443`（底层管理后台）与 `:9443`（MinIO HTTPS），Caddy 重载后自动将 Local CA 安装至宿主机并导出 `enpu-internal-ca.crt` 至下载目录；内网模式下 `coturn` 自动放行私有网段对端转发（保留 `127.0.0.0/8`、`169.254.0.0/16` 与 `no-loopback-peers` 防本机 SSRF）。
+- 修复 `server/scripts/optimize-and-harden-debian13.sh` 防火墙端口配置：`5200/tcp` 修正为 `5100/tcp`，`49152:49400/udp` 修正为 `49160:49600/udp`，新增放行 `8443/tcp` 与 `9443/tcp`；升级 `server/healthcheck.sh` 兼容纯 IPv4 直连（跳过 `--resolve`）与带端口 URL；修复 `clients/oa_web/src/App.tsx` 中 `resolveAuditAdminUrl()` 纯 IP 场景错误拼接 `admin.<ip>` 的问题。
+- 全平台客户端内网 CA 信任适配：`clients/patch_web_desktop.py` 将自有服务端证书校验提升至全部 Electron 桌面端通用生效并注入 `enpu-internal-ca.crt` 到 Node `tls`/`https` 信任根；`clients/patch_android.py` 注入 `res/raw/enpu_internal_ca.crt` 与 `res/xml/enpu_network_security_config.xml`；`clients/patch_ios.py`（及 `EnpuOaManager.m`、`EnpuRtcManager.m`）注入 DER Base64 CA 锚点并在 `NSURLSession`/`WKWebView` 回调中严格校验服务端证书链。
+- 同步更新 `server/tests/test_debian13_physical_rehearsal.py` 新增纯内网单 IP 演练断言，并同步刷新三份图文手册及单文件离线 HTML。
+
 ## v1.5.6 (2026-12-19) · 修复电脑端左侧功能菜单卡死问题，新增登录页「记住密码」与「自动登录」
 - 彻底修复 `EnpuOaBridge.tsx` 全局浮层 `EnpuOaPersistentHost` 在上游 `historyRoutePaths`（`display: block/none` 不卸载路由）机制下永不隐藏导致左侧「会话 / 审批工作台 / 组织架构 / 通讯录」无法切换的问题：移除全局浮层，改回在 `.enpu-oa-route-host` 内直接渲染保活 `<iframe>`，同时优化 Win7 主进程托盘菜单缓存、`setOverlayIcon` 兼容保护与 `preload` 通知回调去重。
 - 固定 Electron 主窗口加载路径（移除 `createMainWindow` 的随机 `sid`，仅保留新建多窗口随机 `sid`），解决每次重启电脑端丢失登录态的问题；登录界面新增「记住密码」「自动登录」「密码显隐切换」与「回车键登录」，且与手动「退出登录」及冷启动自动登录控制联动。

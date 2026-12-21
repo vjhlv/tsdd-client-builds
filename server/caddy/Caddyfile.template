@@ -1,4 +1,6 @@
 # Managed by enpu-im server/install.sh
+# 说明：本模板用于多域名（WEB_DOMAIN != API_DOMAIN）公网部署；
+# 纯内网单 IP/单域名合并模式（WEB_DOMAIN == API_DOMAIN 或 --tls-internal）由 server/install.sh 动态渲染统一主站块。
 {
 	email __ACME_EMAIL__
 }

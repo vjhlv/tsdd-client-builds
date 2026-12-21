@@ -60,12 +60,16 @@ function resolveManualUrl(apiBase: string): string {
   }
 }
 
+// 纯 IPv4 地址（内网单 IP 模式）访问 :8443 底层管理后台
 function resolveAuditAdminUrl(apiBase: string): string {
   try {
     const raw = extractRawOrigin(apiBase) || window.location.origin;
     const u = new URL(raw, window.location.origin);
     let host = u.hostname;
     if (host === "127.0.0.1" || host === "localhost") return "";
+    if (/^(\d{1,3}\.){3}\d{1,3}$/.test(host)) {
+      return `${u.protocol}//${host}:8443/home`;
+    }
     if (host.startsWith("api.")) host = host.slice(4);
     else if (host.startsWith("admin.")) host = host.slice(6);
     const portPart = u.port ? `:${u.port}` : "";

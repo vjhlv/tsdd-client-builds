@@ -853,8 +853,56 @@ def patch_enpu_oa():
     print(f"[Android] 已生成方案B OA 图标: {approval_icon.name}, {org_icon.name}")
 
 
+def patch_internal_ca_security_config():
+    """若 ASSETS/enpu-internal-ca.crt 存在，自动写入 Android Network Security Config 信任该企业内网根证书"""
+    ca_file = ASSETS / "enpu-internal-ca.crt"
+    if not ca_file.is_file():
+        print("[Android] 未检测到 enpu-internal-ca.crt，跳过内网根证书注入")
+        return
+
+    raw_dir = SRC / "app/src/main/res/raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    ca_dst = raw_dir / "enpu_internal_ca.crt"
+    write_lf(ca_dst, ca_file.read_text(encoding="utf-8"))
+
+    xml_dir = SRC / "app/src/main/res/xml"
+    xml_dir.mkdir(parents=True, exist_ok=True)
+    nsc_xml = """<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="@raw/enpu_internal_ca" />
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
+"""
+    write_lf(xml_dir / "enpu_network_security_config.xml", nsc_xml)
+
+    manifest = SRC / "app/src/main/AndroidManifest.xml"
+    mf = manifest.read_text(encoding="utf-8").replace("\r\n", "\n")
+    if "android:networkSecurityConfig=" in mf:
+        mf = re.sub(
+            r'android:networkSecurityConfig="[^"]*"',
+            'android:networkSecurityConfig="@xml/enpu_network_security_config"',
+            mf,
+            count=1,
+        )
+    else:
+        assert "<application" in mf, "AndroidManifest.xml 未找到 <application"
+        mf = mf.replace(
+            "<application",
+            '<application\n        android:networkSecurityConfig="@xml/enpu_network_security_config"',
+            1,
+        )
+    write_lf(manifest, mf)
+    print("[Android] 已注入 enpu_internal_ca.crt 与 enpu_network_security_config.xml")
+
+
 if __name__ == "__main__":
     patch_api_and_gradle()
+    patch_internal_ca_security_config()
     patch_background_push_and_keepalive()
     patch_webrtc_rtc()
     patch_enpu_oa()

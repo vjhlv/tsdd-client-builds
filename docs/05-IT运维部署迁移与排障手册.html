@@ -521,7 +521,7 @@
 </svg>
 
       <span class="brand-title">恩普内部通信 · IT 运维部署、迁移与排障手册</span>
-      <span class="ver-pill">v1.5.6</span>
+      <span class="ver-pill">v1.5.7</span>
     </div>
     <div class="top-actions">
       
@@ -564,7 +564,7 @@
           <h1>05 - 恩普内部通信（EnpuIM v1.5.1）IT 运维部署、迁移与排障手册</h1>
           <div class="hero-meta">
             <span>📘 单文件离线图文版（图片全部内嵌，离线秒开）</span>
-            <span>🕒 生成时间：2026-12-19 11:47 UTC+8</span>
+            <span>🕒 生成时间：2026-12-21 21:55 UTC+8</span>
             <span>✅ 内嵌零外网依赖高清矢量架构图</span>
           </div>
         </div>
@@ -576,7 +576,7 @@
 <h2 id="一全栈技术架构与服务组件端口清单">一、全栈技术架构与服务组件端口清单</h2>
 <h3 id="11-系统服务拓扑">1.1 系统服务拓扑</h3>
 <div class="diagram-card">
-<div class="diagram-title">恩普内部通信（EnpuIM v1.5.6）全栈私有化服务与端口拓扑</div>
+<div class="diagram-title">恩普内部通信（EnpuIM v1.5.7）全栈私有化服务与端口拓扑</div>
 <svg class="diagram-svg" viewBox="0 0 1040 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="全栈服务拓扑">
   <defs>
     <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -712,12 +712,16 @@ sudo bash server/install.sh \
 --domain im.enpu.com \
 --email ops@enpu.com \
 --sms-code 886699</code></pre></div></li></ol>
-<h4 id="场景-b无域名极速测试部署自动通过-sslipio-签发-https-证书">场景 B：无域名极速测试部署（自动通过 <code>sslip.io</code> 签发 HTTPS 证书）</h4>
+<h4 id="场景-b纯内网单-ip-https-部署免域名自动签发并导出-caddy-local-ca">场景 B：纯内网单 IP HTTPS 部署（免域名，自动签发并导出 Caddy Local CA）</h4>
+<p>当 <code>--ip</code> 为私有 IPv4（<code>10.*</code>、<code>172.16-31.*</code>、<code>192.168.*</code>、<code>127.*</code>）且未指定 <code>--domain</code> 时，<code>install.sh</code> 自动启用纯内网单 IP HTTPS 模式（亦可显式传 <code>--tls-internal</code>）：</p>
+<ul><li>统一主站：<code>https://&lt;内网IP&gt;/</code>（合并网页端、<code>/v1/*</code> API、<code>/oa-web/</code>、<code>/rtc-web/</code>、<code>/livekit</code>、<code>/ws</code> 与 <code>/download/</code>，且严禁添加 <code>X-Frame-Options</code>）；</li><li>底层管理后台：<code>https://&lt;内网IP&gt;:8443/</code>；</li><li>对象存储 MinIO HTTPS：<code>https://&lt;内网IP&gt;:9443/</code>；</li><li>自动将 Caddy Local CA 安装到宿主机系统信任根，并导出 <code>${DOWNLOAD_DIR}/enpu-internal-ca.crt</code>；内网模式下 <code>coturn</code> 自动放行私有网段对端媒体转发（保留 <code>127.0.0.0/8</code> 与 <code>169.254.0.0/16</code> 防 SSRF）。</li></ul>
+<div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code>sudo bash server/install.sh --ip 192.168.2.50 --lan-ip 192.168.2.50 --skip-swap</code></pre></div>
+<h4 id="场景-c公网无域名极速测试部署自动通过-sslipio-签发-https-证书">场景 C：公网无域名极速测试部署（自动通过 <code>sslip.io</code> 签发 HTTPS 证书）</h4>
 <div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code>git clone https://github.com/vjhlv/tsdd-client-builds.git /opt/enpu-im
 cd /opt/enpu-im
 sudo bash server/install.sh</code></pre></div>
 <h4 id="installsh-常用参数速查"><code>install.sh</code> 常用参数速查</h4>
-<div class="table-wrap"><table><thead><tr><th>参数</th><th>说明</th></tr></thead><tbody><tr><td><code>--domain &lt;DOMAIN&gt;</code></td><td>指定企业主域名（如 <code>im.enpu.com</code>）</td></tr><tr><td><code>--ip &lt;IPv4&gt;</code></td><td>当机器处于 NAT 内网后或无法探测公网 IP 时手动指定公网 IP（如 <code>203.0.113.88</code>）</td></tr><tr><td><code>--lan-ip &lt;IPv4&gt;</code></td><td><strong>物理机/NAT 机房必用</strong>：指定本机内网 IP（如 <code>192.168.10.50</code>，不传则自动探测）；当公网 IP 与内网 IP 不同时自动为 <code>coturn</code> 写入双 IP <code>external-ip=&lt;公网IP&gt;/&lt;内网IP&gt;</code></td></tr><tr><td><code>--email &lt;EMAIL&gt;</code></td><td>Let&#x27;s Encrypt 证书到期提醒邮箱</td></tr><tr><td><code>--admin-pwd &lt;PWD&gt;</code></td><td>自定义 <code>superAdmin</code> 密码（不传则自动生成 14 位随机强密码）</td></tr><tr><td><code>--sms-code &lt;CODE&gt;</code></td><td>内部测试万能注册验证码（默认 <code>886699</code>）</td></tr><tr><td><code>--install-dir &lt;DIR&gt;</code></td><td>指定数据与编排目录（默认 <code>/opt/tsdd</code>）</td></tr><tr><td><code>--livekit-bin &lt;PATH&gt;</code></td><td>国内机房离线/慢速兜底：指定预下载的 <code>livekit-server</code> 二进制或 <code>.tar.gz</code>（亦可直接预置在 <code>server/dist/livekit-server</code> 自动复用）</td></tr><tr><td><code>--github-proxy &lt;URL&gt;</code></td><td>国内机房下载 GitHub Releases 超时时指定加速代理前缀（如 <code>https://ghfast.top/</code>）</td></tr><tr><td><code>--skip-swap</code></td><td>跳过 2GB Swap 自动创建（32G 物理机推荐加上此参数）</td></tr><tr><td><code>--dry-run-render &lt;DIR&gt;</code></td><td><strong>免 root 演练模式</strong>：仅在指定目录完整渲染 <code>.env</code>、<code>Caddyfile</code>、<code>turnserver.conf</code>、<code>livekit.yaml</code> 与 <code>systemd</code> 配置，不修改宿主机状态</td></tr><tr><td><code>--force-reinit-env</code></td><td>强制重新生成 <code>.env</code>（<strong>慎用：已有生产数据库时禁止使用，会重置库密码</strong>）</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>参数</th><th>说明</th></tr></thead><tbody><tr><td><code>--domain &lt;DOMAIN&gt;</code></td><td>指定企业主域名（如 <code>im.enpu.com</code>）</td></tr><tr><td><code>--ip &lt;IPv4&gt;</code></td><td>当机器处于 NAT 内网后或无法探测公网 IP 时手动指定公网 IP（如 <code>203.0.113.88</code>）</td></tr><tr><td><code>--lan-ip &lt;IPv4&gt;</code></td><td><strong>物理机/NAT 机房必用</strong>：指定本机内网 IP（如 <code>192.168.10.50</code>，不传则自动探测）；当公网 IP 与内网 IP 不同时自动为 <code>coturn</code> 写入双 IP <code>external-ip=&lt;公网IP&gt;/&lt;内网IP&gt;</code></td></tr><tr><td><code>--email &lt;EMAIL&gt;</code></td><td>Let&#x27;s Encrypt 证书到期提醒邮箱</td></tr><tr><td><code>--admin-pwd &lt;PWD&gt;</code></td><td>自定义 <code>superAdmin</code> 密码（不传则自动生成 14 位随机强密码）</td></tr><tr><td><code>--sms-code &lt;CODE&gt;</code></td><td>内部测试万能注册验证码（默认 <code>886699</code>）</td></tr><tr><td><code>--install-dir &lt;DIR&gt;</code></td><td>指定数据与编排目录（默认 <code>/opt/tsdd</code>）</td></tr><tr><td><code>--livekit-bin &lt;PATH&gt;</code></td><td>国内机房离线/慢速兜底：指定预下载的 <code>livekit-server</code> 二进制或 <code>.tar.gz</code>（亦可直接预置在 <code>server/dist/livekit-server</code> 自动复用）</td></tr><tr><td><code>--github-proxy &lt;URL&gt;</code></td><td>国内机房下载 GitHub Releases 超时时指定加速代理前缀（如 <code>https://ghfast.top/</code>）</td></tr><tr><td><code>--skip-swap</code></td><td>跳过 2GB Swap 自动创建（32G 物理机推荐加上此参数）</td></tr><tr><td><code>--dry-run-render &lt;DIR&gt;</code></td><td><strong>免 root 演练模式</strong>：仅在指定目录完整渲染 <code>.env</code>、<code>Caddyfile</code>、<code>turnserver.conf</code>、<code>livekit.yaml</code> 与 <code>systemd</code> 配置，不修改宿主机状态</td></tr><tr><td><code>--tls-internal</code></td><td>强制启用 Caddy 内置 Local CA 自签 HTTPS（纯内网私有 IPv4 部署自动开启）</td></tr><tr><td><code>--force-reinit-env</code></td><td>强制重新生成 <code>.env</code>（<strong>慎用：已有生产数据库时禁止使用，会重置库密码</strong>）</td></tr></tbody></table></div>
 <blockquote class="callout"><strong>物理机 Debian 13 (Trixie) 部署最佳实践</strong>：首次执行 <code>install.sh</code> 前，建议依次运行 <code>sudo bash server/scripts/preflight-check.sh</code>（上线前体检）与 <code>sudo bash server/scripts/optimize-and-harden-debian13.sh --apply-firewall</code>（25MB UDP 缓冲/BBR/65535 文件句柄/<code>DOCKER-USER</code> 防绕过/<code>fail2ban</code> 加固），详情参见 <a href="./06-物理服务器Debian13上线演练与网络安全方案.html">《06 手册》第 2~3 章</a>。</blockquote>
 <h3 id="32-opttsddenv-核心参数字典与超管密码管理">3.2 <code>/opt/tsdd/.env</code> 核心参数字典与超管密码管理</h3>
 <div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code># 查看超级管理员当前密码

@@ -493,6 +493,90 @@ def patch_enpu_rtc():
     print("[Web/Desktop] 恩普 1v1 + 多人音视频会议组件、桌面屏幕共享与 Electron 媒体权限补丁完成")
 
 
+def patch_trusted_host_and_internal_ca():
+    """所有 Electron 桌面端通用：严格限定仅信任内置服务端域名/IP，并注入内网 CA 根证书供 Node https / electron-updater 校验"""
+    elec_main = SRC / "apps/web/src-election/main/index.ts"
+    em = elec_main.read_text(encoding="utf-8").replace("\r\n", "\n")
+    ready_anchor = 'app.on("ready", () => {'
+    assert ready_anchor in em, "Electron main/index.ts 未找到 app.on(ready)"
+
+    ca_pem = ""
+    ca_file = ASSETS / "enpu-internal-ca.crt"
+    if ca_file.is_file():
+        ca_pem = ca_file.read_text(encoding="utf-8").strip()
+
+    pre_ready_snippet = f'''// EnpuIM 通用自有服务端 TLS 信任保护（严格限定仅匹配内置 API_HOST/ROOT_DOMAIN，绝不放行第三方域名）
+const ENPU_TRUSTED_API_HOST = {json.dumps(API_HOST)};
+const ENPU_TRUSTED_ROOT_DOMAIN = {json.dumps(ROOT_DOMAIN)};
+const ENPU_INTERNAL_CA_PEM = {json.dumps(ca_pem)};
+const isEnpuTrustedHost = (host: string): boolean => {{
+  const h = (host || "").trim().toLowerCase();
+  if (!h) return false;
+  if (ENPU_TRUSTED_API_HOST && h === ENPU_TRUSTED_API_HOST) return true;
+  if (ENPU_TRUSTED_ROOT_DOMAIN && (h === ENPU_TRUSTED_ROOT_DOMAIN || h.endsWith("." + ENPU_TRUSTED_ROOT_DOMAIN))) return true;
+  return false;
+}};
+if (ENPU_INTERNAL_CA_PEM) {{
+  try {{
+    const httpsMod = require("https");
+    const tlsMod = require("tls");
+    const existingCa = httpsMod.globalAgent?.options?.ca;
+    const baseCa: any[] = Array.isArray(existingCa)
+      ? existingCa.slice()
+      : existingCa
+      ? [existingCa]
+      : (Array.isArray(tlsMod.rootCertificates) ? tlsMod.rootCertificates.slice() : []);
+    baseCa.push(ENPU_INTERNAL_CA_PEM);
+    httpsMod.globalAgent.options.ca = baseCa;
+    const origCreateSecureContext = tlsMod.createSecureContext;
+    if (typeof origCreateSecureContext === "function") {{
+      tlsMod.createSecureContext = function (options: any) {{
+        const opts = options ? Object.assign({{}}, options) : {{}};
+        if (!opts.ca) {{
+          opts.ca = baseCa;
+        }} else if (Array.isArray(opts.ca)) {{
+          opts.ca = opts.ca.concat([ENPU_INTERNAL_CA_PEM]);
+        }} else {{
+          opts.ca = [opts.ca, ENPU_INTERNAL_CA_PEM];
+        }}
+        return origCreateSecureContext.call(this, opts);
+      }};
+    }}
+  }} catch (e) {{
+    console.log("enpu internal CA node trust setup error:", e);
+  }}
+}}
+
+app.on("certificate-error", (event: any, _webContents: any, url: string, _error: any, _certificate: any, callback: (allow: boolean) => void) => {{
+  try {{
+    const host = new URL(url).hostname;
+    if (isEnpuTrustedHost(host)) {{
+      event.preventDefault();
+      callback(true);
+      return;
+    }}
+  }} catch (_e) {{}}
+  callback(false);
+}});
+
+{ready_anchor}
+  try {{
+    session.defaultSession.setCertificateVerifyProc((request: any, callback: (result: number) => void) => {{
+      if (isEnpuTrustedHost(request?.hostname || "")) {{
+        callback(0);
+        return;
+      }}
+      callback(-3);
+    }});
+  }} catch (_e) {{}}'''
+
+    if "ENPU_TRUSTED_ROOT_DOMAIN" not in em:
+        em = em.replace(ready_anchor, pre_ready_snippet, 1)
+    elec_main.write_text(em, encoding="utf-8", newline="\n")
+    ca_status = f"含内网 CA ({len(ca_pem)}B)" if ca_pem else "未内置额外 CA"
+    print(f"[Web/Desktop] 通用自有主机 TLS 信任保护已注入 (trusted={ROOT_DOMAIN}, {ca_status})")
+
+
 def patch_win7_compat():
     """Windows 7 SP1 / 8.1 (32/64 位通用) 专用兼容补丁（Electron 22.3.27 LTS）"""
     if not WIN7_COMPAT:
@@ -527,22 +611,13 @@ def patch_win7_compat():
     assert n_art == 1, "Win7 补丁：electron-builder.js 未匹配到 win.artifactName"
     eb.write_text(e, encoding="utf-8", newline="\n")
 
-    # 3. 主进程注入：老旧 Win7/8 集显自动禁用硬件加速防白屏 + 自有企业域名缺失根证书信任兜底
+    # 3. 主进程注入：老旧 Win7/8 集显自动禁用硬件加速防白屏
     elec_main = SRC / "apps/web/src-election/main/index.ts"
     em = elec_main.read_text(encoding="utf-8").replace("\r\n", "\n")
     ready_anchor = 'app.on("ready", () => {'
     assert ready_anchor in em, "Win7 补丁：Electron main/index.ts 未找到 app.on(ready)"
 
-    win7_pre_ready = f'''// EnpuIM Windows 7 / 8 / 8.1 专用兼容保护（老集显防白屏 + 缺失 ISRG Root X1 根证书时的企业自有域名兜底）
-const ENPU_TRUSTED_API_HOST = {json.dumps(API_HOST)};
-const ENPU_TRUSTED_ROOT_DOMAIN = {json.dumps(ROOT_DOMAIN)};
-const isEnpuTrustedHost = (host: string): boolean => {{
-  const h = (host || "").trim().toLowerCase();
-  if (!h) return false;
-  if (ENPU_TRUSTED_API_HOST && h === ENPU_TRUSTED_API_HOST) return true;
-  if (ENPU_TRUSTED_ROOT_DOMAIN && (h === ENPU_TRUSTED_ROOT_DOMAIN || h.endsWith("." + ENPU_TRUSTED_ROOT_DOMAIN))) return true;
-  return false;
-}};
+    win7_pre_ready = f'''// EnpuIM Windows 7 / 8 / 8.1 老集显防白屏
 try {{
   const osMod = require("os");
   if (process.platform === "win32" && /^(6\\.1|6\\.2|6\\.3)\\./.test(osMod.release())) {{
@@ -550,33 +625,12 @@ try {{
   }}
 }} catch (_e) {{}}
 
-app.on("certificate-error", (event: any, _webContents: any, url: string, _error: any, _certificate: any, callback: (allow: boolean) => void) => {{
-  try {{
-    const host = new URL(url).hostname;
-    if (isEnpuTrustedHost(host)) {{
-      event.preventDefault();
-      callback(true);
-      return;
-    }}
-  }} catch (_e) {{}}
-  callback(false);
-}});
+{ready_anchor}'''
 
-{ready_anchor}
-  try {{
-    session.defaultSession.setCertificateVerifyProc((request: any, callback: (result: number) => void) => {{
-      if (isEnpuTrustedHost(request?.hostname || "")) {{
-        callback(0);
-        return;
-      }}
-      callback(-3);
-    }});
-  }} catch (_e) {{}}'''
-
-    if "ENPU_TRUSTED_ROOT_DOMAIN" not in em:
+    if "disableHardwareAcceleration" not in em:
         em = em.replace(ready_anchor, win7_pre_ready, 1)
     elec_main.write_text(em, encoding="utf-8", newline="\n")
-    print(f"[Web/Desktop] Windows 7 SP1 兼容模式 (Electron 22.3.27, x64+ia32, trusted={ROOT_DOMAIN}) 补丁完成")
+    print(f"[Web/Desktop] Windows 7 SP1 兼容模式 (Electron 22.3.27, x64+ia32) 补丁完成")
 
 
 def patch_enpu_oa():
@@ -1559,6 +1613,7 @@ def patch_icons():
 if __name__ == "__main__":
     patch_api_and_electron_config()
     patch_enpu_rtc()
+    patch_trusted_host_and_internal_ca()
     patch_win7_compat()
     patch_enpu_oa()
     patch_desktop_notification_flash()

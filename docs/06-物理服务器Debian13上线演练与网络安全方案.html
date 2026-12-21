@@ -521,7 +521,7 @@
 </svg>
 
       <span class="brand-title">恩普内部通信 · 物理服务器（Debian 13）上线演练与网络安全方案</span>
-      <span class="ver-pill">v1.5.6</span>
+      <span class="ver-pill">v1.5.7</span>
     </div>
     <div class="top-actions">
       
@@ -571,7 +571,7 @@
           <h1>06 - 恩普内部通信（EnpuIM v1.5.1）物理服务器（Debian 13）上线演练与网络安全方案</h1>
           <div class="hero-meta">
             <span>📘 单文件离线图文版（图片全部内嵌，离线秒开）</span>
-            <span>🕒 生成时间：2026-12-19 11:47 UTC+8</span>
+            <span>🕒 生成时间：2026-12-21 21:55 UTC+8</span>
             <span>✅ 内嵌零外网依赖高清矢量架构图</span>
           </div>
         </div>
@@ -817,7 +817,7 @@ PersistentKeepalive = 25</code></pre></div>
 <h3 id="51-第-1-层l3l4-最小端口暴露-docker-docker-user-防绕过">5.1 第 1 层：L3/L4 最小端口暴露 + Docker <code>DOCKER-USER</code> 防绕过</h3>
 <blockquote class="callout"><strong>最隐蔽的 Linux 安全大坑</strong>：很多运维在宿主机开了 UFW (<code>ufw default deny incoming</code>)，却不知道 <strong>Docker 启动容器映射端口时会直接向内核 <code>iptables PREROUTING/FORWARD</code> 链写入 <code>ACCEPT</code> 规则，从而彻底绕过 UFW</strong>！如果某个容器误映射了 <code>0.0.0.0:3306</code> 或 <code>0.0.0.0:9000</code>，公网就会直接扫到数据库！</blockquote>
 <p>我们的双保险策略：</p>
-<ol><li><strong>源头收敛</strong>：<code>docker-compose.yml</code> 中除 WuKongIM 手机长连接 <code>5100/tcp</code> 外，MySQL(<code>3306</code>)、Redis(<code>6379</code>)、MinIO(<code>9000</code>/<code>9001</code>)、WuKongIM API(<code>5001</code>/<code>5200</code>)、TSServer(<code>8090</code>)、Web(<code>18082</code>/<code>18083</code>) 全部强制绑定 <code>127.0.0.1</code>；</li><li><strong>内核防绕过</strong>：<code>optimize-and-harden-debian13.sh --apply-firewall</code>（支持 <code>--ext-if &lt;外网网卡名&gt;</code>，默认自动探测）在宿主机配置 UFW 最小入站规则的同时，落盘 <strong><code>/etc/enpu-im/apply-firewall.sh</code></strong>、<strong><code>/etc/nftables.d/99-enpu-im.nft</code></strong> 与开机自启 <strong><code>enpu-docker-user-firewall.service</code></strong>，通过 <code>DOCKER-USER</code> 链明确丢弃任何从外网物理网卡进入容器网络访问 <code>3306, 6379, 5001, 7880, 8090, 8091, 8095, 9000, 9001</code> 的数据包。</li></ol>
+<ol><li><strong>源头收敛</strong>：<code>docker-compose.yml</code> 中除 WuKongIM 手机长连接 <code>5100/tcp</code> 外，MySQL(<code>3306</code>)、Redis(<code>6379</code>)、MinIO(<code>9000</code>/<code>9001</code>)、WuKongIM API(<code>5001</code>/<code>5200</code>)、TSServer(<code>8090</code>)、Web(<code>18082</code>/<code>18083</code>) 全部强制绑定 <code>127.0.0.1</code>；</li><li><strong>内核防绕过</strong>：<code>optimize-and-harden-debian13.sh --apply-firewall</code>（支持 <code>--ext-if &lt;外网网卡名&gt;</code>，默认自动探测）在宿主机配置 UFW 最小入站规则（放行 <code>80/tcp</code>、<code>443/tcp+udp</code>、<code>8443/tcp</code>、<code>9443/tcp</code>、<code>5100/tcp</code>、<code>3478/tcp+udp</code>、<code>7881/tcp</code>、<code>49160:49600/udp</code>、<code>50000:50200/udp</code>）的同时，落盘 <strong><code>/etc/enpu-im/apply-firewall.sh</code></strong>、<strong><code>/etc/nftables.d/99-enpu-im.nft</code></strong> 与开机自启 <strong><code>enpu-docker-user-firewall.service</code></strong>，通过 <code>DOCKER-USER</code> 链明确丢弃任何从外网物理网卡进入容器网络访问 <code>3306, 6379, 5001, 7880, 8090, 8091, 8095, 9000, 9001</code> 的数据包。</li></ol>
 <h3 id="52-第-2-层ssh-密钥登录与内网段隔离">5.2 第 2 层：SSH 密钥登录与内网段隔离</h3>
 <p>完成物理机装机后，立即执行以下 SSH 加固（务必先验证公钥可登录再关密码，防止把自己锁在外面）：</p>
 <div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code># 1. 在运维电脑生成并上传 SSH 公钥到物理机

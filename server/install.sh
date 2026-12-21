@@ -38,6 +38,8 @@ GITHUB_PROXY=""
 DRY_RUN_RENDER_DIR=""
 SKIP_SWAP=0
 FORCE_REINIT_ENV=0
+USE_INTERNAL_TLS=0
+INTERNAL_TLS_FLAG=0
 
 log()  { printf "\033[1;34m[EnpuIM]\033[0m %s\n" "$*"; }
 ok()   { printf "\033[1;32m[  OK  ]\033[0m %s\n" "$*"; }
@@ -73,6 +75,7 @@ usage() {
   --livekit-bin <PATH>       指定离线 LiveKit 二进制或 .tar.gz 包路径（优先于在线下载）
   --github-proxy <PREFIX>    指定 GitHub 下载加速代理前缀（如 https://gh-proxy.com/）
   --dry-run-render <DIR>     免 root 纯配置渲染演练模式：将渲染结果输出至 <DIR> 后立即退出
+  --tls-internal             强制启用 Caddy 内置 Local CA 自签 HTTPS（纯内网单 IP 部署自动启用）
   --skip-swap                跳过 2GB Swap 自动创建
   --force-reinit-env         强制重新生成 .env（警告：会重置数据库/MinIO 密码！）
   -h, --help                 显示帮助信息
@@ -96,6 +99,7 @@ while [[ $# -gt 0 ]]; do
     --livekit-bin)      LIVEKIT_BIN_PATH="${2:-}"; shift 2 ;;
     --github-proxy)     GITHUB_PROXY="${2:-}"; shift 2 ;;
     --dry-run-render)   DRY_RUN_RENDER_DIR="${2:-}"; shift 2 ;;
+    --tls-internal)     INTERNAL_TLS_FLAG=1; shift ;;
     --skip-swap)        SKIP_SWAP=1; shift ;;
     --force-reinit-env) FORCE_REINIT_ENV=1; shift ;;
     -h|--help)          usage; exit 0 ;;
@@ -130,6 +134,28 @@ rand_alnum() {
   fi
   [[ "${#out}" -eq "${len}" ]] || err "无法生成长度为 ${len} 的随机密钥"
   printf "%s" "${out}"
+}
+
+is_private_ipv4() {
+  local ip="${1:-}"
+  if [[ "${ip}" =~ ^10\.([0-9]{1,3}\.){2}[0-9]{1,3}$ ]]; then
+    return 0
+  fi
+  if [[ "${ip}" =~ ^172\.(1[6-9]|2[0-9]|3[0-1])\.[0-9]{1,3}\.[0-9]{1,3}$ ]]; then
+    return 0
+  fi
+  if [[ "${ip}" =~ ^192\.168\.[0-9]{1,3}\.[0-9]{1,3}$ ]]; then
+    return 0
+  fi
+  if [[ "${ip}" =~ ^127\.([0-9]{1,3}\.){2}[0-9]{1,3}$ ]]; then
+    return 0
+  fi
+  return 1
+}
+
+is_ipv4_literal() {
+  local ip="${1:-}"
+  [[ "${ip}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]
 }
 
 detect_public_ip() {
@@ -324,6 +350,157 @@ install_livekit_binary() {
 
 render_caddyfile() {
   local target_file="$1"
+  local use_internal="${USE_INTERNAL_TLS}"
+  local tls_directive=""
+  local web_addr="${WEB_DOMAIN}"
+  local admin_addr="${ADMIN_DOMAIN}"
+  local api_addr="${API_DOMAIN}"
+  local minio_addr="${MINIO_DOMAIN}"
+
+  # 纯 IP、含端口或显式 --tls-internal 时均强制使用 https:// 前缀 + tls internal
+  if [[ "${use_internal}" -eq 1 ]] || is_ipv4_literal "${WEB_DOMAIN%%:*}" || [[ "${ADMIN_DOMAIN}" == *:* ]] || [[ "${MINIO_DOMAIN}" == *:* ]]; then
+    use_internal=1
+    tls_directive=$'\ttls internal'
+    [[ "${web_addr}" != https://* && "${web_addr}" != http://* ]] && web_addr="https://${web_addr}"
+    [[ "${admin_addr}" != https://* && "${admin_addr}" != http://* ]] && admin_addr="https://${admin_addr}"
+    [[ "${api_addr}" != https://* && "${api_addr}" != http://* ]] && api_addr="https://${api_addr}"
+    [[ "${minio_addr}" != https://* && "${minio_addr}" != http://* ]] && minio_addr="https://${minio_addr}"
+  fi
+
+  if [[ "${WEB_DOMAIN}" == "${API_DOMAIN}" ]]; then
+    # 单域名 / 单 IP 合并模式：仅生成一个统一主站点块，严禁重复站点块，且绝不加 X-Frame-Options（保护五端 iframe）
+    cat > "${target_file}" <<EOF
+# Managed by enpu-im server/install.sh (single-host unified mode)
+{
+	email ${ACME_EMAIL}
+}
+
+(enpu_security) {
+	header -Server
+	header X-Content-Type-Options "nosniff"
+	header Referrer-Policy "strict-origin-when-cross-origin"
+	header Permissions-Policy "camera=(self), microphone=(self), display-capture=(self), autoplay=(self)"
+
+	@blocked_probes path /.env* /.git* /.svn* /wp-admin* /wp-login* /phpmyadmin* /*.php /*.asp*
+	respond @blocked_probes 403
+
+	request_body {
+		max_size 100MB
+	}
+}
+EOF
+    if [[ "${use_internal}" -eq 1 ]]; then
+      cat >> "${target_file}" <<EOF
+
+http://${WEB_DOMAIN}:80 {
+	redir https://${WEB_DOMAIN}{uri} 308
+}
+EOF
+    fi
+
+    cat >> "${target_file}" <<EOF
+
+${web_addr} {
+${tls_directive}
+	import enpu_security
+	encode zstd gzip
+
+	redir /download /download/ 308
+	handle_path /download/* {
+		root * ${DOWNLOAD_DIR}
+		file_server
+	}
+
+	handle /v1/rtc/* {
+		reverse_proxy 127.0.0.1:8095
+	}
+
+	handle /api/v1/rtc/* {
+		reverse_proxy 127.0.0.1:8095
+	}
+
+	redir /rtc-web /rtc-web/ 308
+	handle /rtc-web* {
+		reverse_proxy 127.0.0.1:8095
+	}
+
+	handle_path /livekit* {
+		reverse_proxy 127.0.0.1:7880
+	}
+
+	handle /v1/common/pcupdater/* {
+		reverse_proxy 127.0.0.1:8096
+	}
+
+	handle /api/v1/common/pcupdater/* {
+		reverse_proxy 127.0.0.1:8096
+	}
+
+	handle /v1/oa/* {
+		reverse_proxy 127.0.0.1:8096
+	}
+
+	handle /api/v1/oa/* {
+		reverse_proxy 127.0.0.1:8096
+	}
+
+	redir /oa-web /oa-web/ 308
+	handle /oa-web* {
+		reverse_proxy 127.0.0.1:8096
+	}
+
+	handle_path /_dicebear/* {
+		reverse_proxy https://api.dicebear.com {
+			header_up Host api.dicebear.com
+		}
+	}
+
+	handle /v1/* {
+		reverse_proxy 127.0.0.1:8090
+	}
+
+	handle_path /ws* {
+		reverse_proxy 127.0.0.1:5200
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:18082
+	}
+}
+
+${admin_addr} {
+${tls_directive}
+	import enpu_security
+	encode zstd gzip
+
+	handle /v1/oa/* {
+		reverse_proxy 127.0.0.1:8096
+	}
+
+	handle /api/v1/oa/* {
+		reverse_proxy 127.0.0.1:8096
+	}
+
+	redir /oa-web /oa-web/ 308
+	handle /oa-web* {
+		reverse_proxy 127.0.0.1:8096
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:18083
+	}
+}
+
+${minio_addr} {
+${tls_directive}
+	header -Server
+	header X-Content-Type-Options "nosniff"
+	reverse_proxy 127.0.0.1:9000
+}
+EOF
+    return 0
+  fi
+
   sed \
     -e "s|__ACME_EMAIL__|${ACME_EMAIL}|g" \
     -e "s|__WEB_DOMAIN__|${WEB_DOMAIN}|g" \
@@ -342,6 +519,15 @@ render_turnserver_conf() {
     -e "s|__TURN_SECRET__|${TURN_SECRET}|g" \
     -e "s|__TURN_REALM__|${BASE_DOMAIN}|g" \
     "${SCRIPT_DIR}/rtc/turnserver.conf.template" > "${target_file}"
+
+  # 纯内网模式（PUBLIC_IP 为私有 IPv4）移除私有网段 denied-peer-ip 限制，仅保留防本机回环/链路本地 SSRF
+  if is_private_ipv4 "${PUBLIC_IP}"; then
+    sed -i \
+      -e '/^denied-peer-ip=10\.0\.0\.0-10\.255\.255\.255$/d' \
+      -e '/^denied-peer-ip=172\.16\.0\.0-172\.31\.255\.255$/d' \
+      -e '/^denied-peer-ip=192\.168\.0\.0-192\.168\.255\.255$/d' \
+      "${target_file}"
+  fi
 }
 
 render_livekit_yaml() {
@@ -382,17 +568,34 @@ fi
 if [[ -z "${BASE_DOMAIN}" ]]; then
   if [[ -n "${WEB_DOMAIN_OVERRIDE}" ]]; then
     BASE_DOMAIN="${WEB_DOMAIN_OVERRIDE}"
+  elif is_private_ipv4 "${PUBLIC_IP}"; then
+    # 纯内网单 IP HTTPS 模式：不拼 sslip.io，直接使用内网 IP + Caddy Local CA
+    BASE_DOMAIN="${PUBLIC_IP}"
+    USE_INTERNAL_TLS=1
+    log "检测到私有内网 IP (${PUBLIC_IP}) 且未指定域名，自动启用纯内网单 IP HTTPS 模式（Caddy Local CA）"
   else
     BASE_DOMAIN="${PUBLIC_IP//./-}.sslip.io"
     log "未指定自定义域名，启用零域名自动 HTTPS 模式：${BASE_DOMAIN}"
   fi
 fi
 
-WEB_DOMAIN="${WEB_DOMAIN_OVERRIDE:-${BASE_DOMAIN}}"
-ADMIN_DOMAIN="${ADMIN_DOMAIN_OVERRIDE:-admin.${BASE_DOMAIN}}"
-API_DOMAIN="${API_DOMAIN_OVERRIDE:-api.${BASE_DOMAIN}}"
-MINIO_DOMAIN="${MINIO_DOMAIN_OVERRIDE:-minio.${BASE_DOMAIN}}"
-WS_DOMAIN="${WS_DOMAIN_OVERRIDE:-${WEB_DOMAIN}}"
+if [[ "${INTERNAL_TLS_FLAG}" -eq 1 ]]; then
+  USE_INTERNAL_TLS=1
+fi
+
+if [[ "${USE_INTERNAL_TLS}" -eq 1 && -z "${API_DOMAIN_OVERRIDE}" && "${BASE_DOMAIN}" == "${PUBLIC_IP}" ]]; then
+  WEB_DOMAIN="${WEB_DOMAIN_OVERRIDE:-${PUBLIC_IP}}"
+  API_DOMAIN="${API_DOMAIN_OVERRIDE:-${PUBLIC_IP}}"
+  WS_DOMAIN="${WS_DOMAIN_OVERRIDE:-${WEB_DOMAIN}}"
+  ADMIN_DOMAIN="${ADMIN_DOMAIN_OVERRIDE:-${PUBLIC_IP}:8443}"
+  MINIO_DOMAIN="${MINIO_DOMAIN_OVERRIDE:-${PUBLIC_IP}:9443}"
+else
+  WEB_DOMAIN="${WEB_DOMAIN_OVERRIDE:-${BASE_DOMAIN}}"
+  ADMIN_DOMAIN="${ADMIN_DOMAIN_OVERRIDE:-admin.${BASE_DOMAIN}}"
+  API_DOMAIN="${API_DOMAIN_OVERRIDE:-api.${BASE_DOMAIN}}"
+  MINIO_DOMAIN="${MINIO_DOMAIN_OVERRIDE:-minio.${BASE_DOMAIN}}"
+  WS_DOMAIN="${WS_DOMAIN_OVERRIDE:-${WEB_DOMAIN}}"
+fi
 
 log "目标部署规划："
 log "  公网 IP   : ${PUBLIC_IP}"
@@ -511,6 +714,8 @@ cat > "${ENV_FILE}" <<EOF
 EXTERNAL_IP=${PUBLIC_IP}
 LAN_IP=${LAN_IP}
 COTURN_EXTERNAL_IP=${COTURN_EXTERNAL_IP}
+USE_INTERNAL_TLS=${USE_INTERNAL_TLS}
+ADMIN_DOMAIN=${ADMIN_DOMAIN}
 MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
 MYSQL_DATABASE=${MYSQL_DATABASE}
 MINIO_ROOT_USER=${MINIO_ROOT_USER}
@@ -813,6 +1018,26 @@ caddy validate --config "${CADDY_FILE}" >/dev/null
 systemctl reload caddy 2>/dev/null || systemctl restart caddy
 ok "Caddy 自动 HTTPS 网关已校验并生效"
 
+# 纯内网单 IP HTTPS 模式：触发本机握手以生成 Caddy Local CA，并幂等安装到系统信任根及下载目录
+if [[ "${USE_INTERNAL_TLS}" -eq 1 ]]; then
+  curl -ksS --max-time 5 -o /dev/null "https://${WEB_DOMAIN}/" 2>/dev/null || true
+  CADDY_LOCAL_CA="/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt"
+  if [[ -f "${CADDY_LOCAL_CA}" ]]; then
+    if [[ ! -f /usr/local/share/ca-certificates/enpu-caddy-local-ca.crt ]] || ! cmp -s "${CADDY_LOCAL_CA}" /usr/local/share/ca-certificates/enpu-caddy-local-ca.crt; then
+      cp -f "${CADDY_LOCAL_CA}" /usr/local/share/ca-certificates/enpu-caddy-local-ca.crt
+      chmod 644 /usr/local/share/ca-certificates/enpu-caddy-local-ca.crt
+      update-ca-certificates >/dev/null 2>&1 || warn "update-ca-certificates 执行警告，请手动检查"
+      ok "已将 Caddy Local CA 根证书安装到宿主机系统信任根"
+    fi
+    mkdir -p "${DOWNLOAD_DIR}"
+    cp -f "${CADDY_LOCAL_CA}" "${DOWNLOAD_DIR}/enpu-internal-ca.crt"
+    chmod 644 "${DOWNLOAD_DIR}/enpu-internal-ca.crt"
+    ok "已导出内网根证书至 ${DOWNLOAD_DIR}/enpu-internal-ca.crt"
+  else
+    warn "未在 ${CADDY_LOCAL_CA} 检测到 Caddy Local CA，请稍后重试握手并导出"
+  fi
+fi
+
 # 8. 打印交付摘要
 cat <<EOF
 
@@ -839,6 +1064,8 @@ cat <<EOF
     - 80/tcp                (HTTPS 证书自动签发与 HTTP 跳转)
     - 443/tcp               (HTTPS 网页端 / API / WSS / RTC信令 / LiveKit WSS / 下载站)
     - 443/udp               (HTTP/3 QUIC，可选推荐)
+    - 8443/tcp              (单 IP 模式底层管理后台 HTTPS)
+    - 9443/tcp              (单 IP 模式 MinIO 对象存储 HTTPS)
     - 5100/tcp              (Android / iOS 原生客户端长连接消息通道)
     - 3478/tcp+udp          (WebRTC STUN/TURN 语音与视频通话打洞与中继)
     - 7881/tcp              (LiveKit SFU RTC over TCP 弱网穿透媒体端口)
