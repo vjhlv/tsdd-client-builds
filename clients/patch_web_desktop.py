@@ -149,6 +149,18 @@ body {
   background: linear-gradient(180deg, #F6F9FC 0%, #EFF3F8 100%) !important;
 }
 
+.wk-login-content-phonelogin {
+  width: 340px;
+  max-width: 92vw;
+  margin: 0 auto !important;
+  box-sizing: border-box;
+}
+
+.wk-login-content-logo {
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
 .wk-login-content-logo img {
   width: 84px !important;
   height: 84px !important;
@@ -166,29 +178,46 @@ body {
   text-align: center;
   color: #64748B;
   font-size: 15px;
-  margin-bottom: 32px;
+  margin-bottom: 28px;
 }
 
-.wk-login-content-form input {
+.wk-login-content-form {
+  width: 320px;
+  max-width: 100%;
+  margin: 28px auto 0 !important;
+  box-sizing: border-box;
+}
+
+.wk-login-content-form input[type="text"],
+.wk-login-content-form input[type="password"] {
+  width: 100% !important;
+  height: 42px !important;
+  box-sizing: border-box !important;
   border-color: #DCE6F0 !important;
   background-color: #FFFFFF !important;
+  color: #172A3E !important;
   border-radius: 8px !important;
+  margin-left: auto;
+  margin-right: auto;
 }
 
-.wk-login-content-form input:focus {
+.wk-login-content-form input[type="text"]:focus,
+.wk-login-content-form input[type="password"]:focus {
   border-color: #4A90E2 !important;
   box-shadow: 0 0 0 3px rgba(74, 144, 226, 0.14);
+  outline: none;
 }
 
 .enpu-login-pwd-wrap {
   position: relative;
   width: 100%;
+  margin: 0 auto 12px;
 }
 
-.enpu-login-pwd-wrap input {
-  width: 100%;
-  box-sizing: border-box;
-  padding-right: 44px !important;
+.enpu-login-pwd-wrap input[type="text"],
+.enpu-login-pwd-wrap input[type="password"] {
+  margin-bottom: 0 !important;
+  padding-right: 52px !important;
 }
 
 .enpu-login-pwd-toggle {
@@ -213,7 +242,10 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin: 10px 2px 14px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0 2px;
+  margin: 10px auto 14px;
   font-size: 13px;
   color: #475569;
   user-select: none;
@@ -233,6 +265,25 @@ body {
   padding: 0 !important;
   accent-color: #4A90E2;
   cursor: pointer;
+}
+
+body[theme-mode=dark] .wk-login {
+  background: linear-gradient(180deg, #17202E 0%, #111824 100%) !important;
+}
+
+body[theme-mode=dark] .wk-login-content-slogan {
+  color: #F1F5F9 !important;
+}
+
+body[theme-mode=dark] .enpu-login-sub {
+  color: #94A3B8;
+}
+
+body[theme-mode=dark] .wk-login-content-form input[type="text"],
+body[theme-mode=dark] .wk-login-content-form input[type="password"] {
+  background-color: #1E293B !important;
+  border-color: #334155 !important;
+  color: #F1F5F9 !important;
 }
 
 body[theme-mode=dark] .enpu-login-options {

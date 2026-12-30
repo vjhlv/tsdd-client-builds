@@ -137,15 +137,27 @@ def _wrap_cjk_line(line: str, max_width: int = 48) -> list[str]:
 
 def _resolve_desktop_binary_version(cur_rel: SysRelease) -> str:
     """
-    若配置了 OA_HOTFIX_CLIENT_BASE=<基线版本>:<当前热更版本> 且当前版本为纯服务端/网页热更新，
-    向桌面端 autoUpdater 返回实际安装包对应的基线版本号，防止用户升级后反复弹窗。
+    若配置了 OA_HOTFIX_CLIENT_BASE=<基线版本>:<热更上限版本>（或仅填 <基线版本>），
+    当当前版本处于热更新区间内时，向客户端检查更新、electron-updater 与原生 app_version 表
+    统一返回实际已打包的客户端基线版本号，避免服务端/网页热修后已装最新包的设备反复弹窗。
     """
     hotfix_pair = os.environ.get("OA_HOTFIX_CLIENT_BASE", "").strip()
+    cur_ver = cur_rel.version.lstrip("v")
+    if not hotfix_pair:
+        return cur_ver
+    cur_t = parse_semver_tuple(cur_ver)
     if ":" in hotfix_pair:
         base_ver, hotfix_ver = [x.strip().lstrip("v") for x in hotfix_pair.split(":", 1)]
-        if base_ver and hotfix_ver and cur_rel.version.lstrip("v") == hotfix_ver:
+        if base_ver and hotfix_ver:
+            base_t = parse_semver_tuple(base_ver)
+            hotfix_t = parse_semver_tuple(hotfix_ver)
+            if base_t <= cur_t <= hotfix_t:
+                return base_ver
+    else:
+        base_ver = hotfix_pair.lstrip("v")
+        if base_ver and cur_t >= parse_semver_tuple(base_ver):
             return base_ver
-    return cur_rel.version.lstrip("v")
+    return cur_ver
 
 
 def _build_pcupdater_yaml(
@@ -316,6 +328,9 @@ def sync_to_tsdd_app_version(db: Session, settings: OaSettings, current_rel: Sys
         except Exception:
             db.rollback()
 
+        target_ver = _resolve_desktop_binary_version(rel)
+        target_t = parse_semver_tuple(target_ver)
+        rel_t = parse_semver_tuple(rel.version)
         safe_desc = full_desc[:950]
         pkg_by_plat = {p["platform"]: p for p in packages}
         for os_name in ("android", "ios", "web", "windows", "macos"):
@@ -323,9 +338,18 @@ def sync_to_tsdd_app_version(db: Session, settings: OaSettings, current_rel: Sys
             pkg = pkg_by_plat.get(os_name, {})
             # Electron autoUpdater 要求 Base64 编码的 SHA-512，移动端/Web 保留 SHA-256
             sig = pkg.get("sha512_b64", "") if os_name in ("windows", "macos") else pkg.get("sha256", "")
+            # 若处于热更新基线模式，清理原生 app_version 表中高于基线的虚高版本行，防止客户端误弹升级提示
+            if target_t < rel_t:
+                all_os_rows = db.execute(
+                    text("SELECT id, app_version FROM `app_version` WHERE `os` = :os"),
+                    {"os": os_name},
+                ).fetchall()
+                stale_ids = [r[0] for r in all_os_rows if parse_semver_tuple(str(r[1] or "")) > target_t]
+                for stale_id in stale_ids:
+                    db.execute(text("DELETE FROM `app_version` WHERE `id` = :id"), {"id": stale_id})
             existing = db.execute(
                 text("SELECT id FROM `app_version` WHERE `os` = :os AND `app_version` = :ver LIMIT 1"),
-                {"os": os_name, "ver": rel.version},
+                {"os": os_name, "ver": target_ver},
             ).fetchone()
             if existing:
                 db.execute(
@@ -349,7 +373,7 @@ def sync_to_tsdd_app_version(db: Session, settings: OaSettings, current_rel: Sys
                         "VALUES (:ver, :os, :is_force, :desc, :dl_url, :sig)"
                     ),
                     {
-                        "ver": rel.version,
+                        "ver": target_ver,
                         "os": os_name,
                         "is_force": int(rel.is_force),
                         "desc": safe_desc,
@@ -358,7 +382,7 @@ def sync_to_tsdd_app_version(db: Session, settings: OaSettings, current_rel: Sys
                     },
                 )
         db.commit()
-        logger.info("已同步正式版本 v%s 至 TangSengDaoDao 原生 app_version 表", rel.version)
+        logger.info("已同步客户端基线版本 v%s（当前系统版本 v%s）至 TangSengDaoDao 原生 app_version 表", target_ver, rel.version)
     except Exception as exc:
         db.rollback()
         logger.warning("同步 TangSengDaoDao app_version 表跳过: %s", exc)
@@ -478,12 +502,10 @@ def check_client_update(
         current_code=version_code,
         latest_code=cur_rel.version_code,
     )
-    hotfix_pair = os.environ.get("OA_HOTFIX_CLIENT_BASE", "").strip()
-    if need_update and ":" in hotfix_pair:
-        base_client_ver, hotfix_ver = [x.strip().lstrip("v") for x in hotfix_pair.split(":", 1)]
-        if base_client_ver and hotfix_ver and cur_rel.version == hotfix_ver:
-            if parse_semver_tuple(current_version) >= parse_semver_tuple(base_client_ver):
-                need_update = False
+    binary_target_ver = _resolve_desktop_binary_version(cur_rel)
+    if need_update and binary_target_ver != cur_rel.version.lstrip("v"):
+        if parse_semver_tuple(current_version) >= parse_semver_tuple(binary_target_ver):
+            need_update = False
 
     all_rels = db.scalars(
         select(SysRelease).order_by(SysRelease.version_code.desc(), SysRelease.id.desc()).limit(15)

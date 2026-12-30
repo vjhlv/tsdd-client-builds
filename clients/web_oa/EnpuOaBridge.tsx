@@ -111,9 +111,6 @@ export class EnpuOaBridge {
 
     // 定时轮询同步红点与登录状态切换（窗口最小化/隐藏时智能休眠暂停发请求）
     this.refreshBadgeFromServer();
-    window.setTimeout(() => {
-      this.checkForUpdates(false);
-    }, 3500);
     this.pollTimer = window.setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
       this.refreshBadgeFromServer();
@@ -148,12 +145,19 @@ export class EnpuOaBridge {
 
   public async checkForUpdates(manual = false): Promise<void> {
     if (!manual && this.checkedUpdateOnce) return;
+    const isElectron = Boolean((window as any).__POWERED_ELECTRON__ || (window as any).__TAURI_IPC__);
+    if (!manual) {
+      // 纯浏览器网页端由服务端实时托管静态资源，不自动弹客户端升级窗；未登录时不在登录页抢跑弹窗
+      if (!isElectron) return;
+      const uid = (WKApp.loginInfo?.uid || "").trim();
+      const token = (WKApp.loginInfo?.token || "").trim();
+      if (!uid || !token) return;
+    }
     const { apiOrigin, oaWebOrigin } = this.getEndpoints();
     const base = apiOrigin || oaWebOrigin;
     if (!base) return;
     this.checkedUpdateOnce = true;
 
-    const isElectron = Boolean((window as any).__POWERED_ELECTRON__ || (window as any).__TAURI_IPC__);
     const ua = typeof navigator !== "undefined" ? navigator.userAgent || "" : "";
     const platform = !isElectron
       ? "web"
@@ -172,6 +176,8 @@ export class EnpuOaBridge {
 
       const latestVer = String(data.latest_version || "");
       const isForce = Boolean(data.is_force);
+      // 桌面端普通更新由主框架 electron-updater 统一提示，此处仅在管理员开启强制更新时弹拦截窗，避免双重弹窗
+      if (!manual && isElectron && !isForce) return;
       if (!manual && !isForce && latestVer) {
         try {
           if (sessionStorage.getItem(`enpu_skip_ver_${latestVer}`) === "1") {
@@ -260,6 +266,11 @@ export class EnpuOaBridge {
     }
     this.lastAuthedUid = uid;
     this.lastBadgeFetchAt = Date.now();
+    if (!this.checkedUpdateOnce && Boolean((window as any).__POWERED_ELECTRON__ || (window as any).__TAURI_IPC__)) {
+      window.setTimeout(() => {
+        this.checkForUpdates(false);
+      }, 3000);
+    }
     const { apiOrigin } = this.getEndpoints();
     if (!apiOrigin) return;
 
@@ -666,7 +677,7 @@ const EnpuAppUpdateModal: React.FC = () => {
           {!upd.isForce && (
             <button
               type="button"
-              className="enpu-oa-modal-btn"
+              className="enpu-update-secondary-btn"
               onClick={() => EnpuOaBridge.shared.closeUpdateModal()}
             >
               稍后提醒

@@ -384,6 +384,12 @@ def test_desktop_flash_patch_idempotent_and_icons_generated(tmp_path: Path):
     oa_tsx = (sandbox / "packages/tsdaodaobase/src/EnpuOa/index.tsx").read_text(encoding="utf-8")
     assert "EnpuOaPersistentHost" not in oa_tsx
     assert 'className="enpu-oa-iframe"' in oa_tsx
+    assert "enpu-update-secondary-btn" in oa_tsx
+    assert "if (!isElectron) return;" in oa_tsx
+    assert "if (!manual && isElectron && !isForce) return;" in oa_tsx
+
+    idx_css = (sandbox / "apps/web/src/index.css").read_text(encoding="utf-8")
+    assert ".wk-login-content-form {\n  width: 320px;" in idx_css
 
     # 5b. 主窗口已移除随机 sid（重启保活会话），多窗口新建仍保留随机 sid；preload 通知监听去重
     assert "mainWindow.loadFile(WEB_URL);" in main_ts

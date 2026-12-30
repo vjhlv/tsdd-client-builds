@@ -2,6 +2,11 @@
 
 > 本文件与根目录 [`RELEASE.json`](./RELEASE.json) 保持同步，五端客户端构建、在线检查更新接口及下载中心更新记录均统一以 `RELEASE.json` 为单一权威数据源。
 
+## v1.5.10 (2026-12-30) · 修复登录界面排版错位与网页端误弹版本升级窗口
+- 修复网页端与电脑桌面端登录界面排版错位：为 `.wk-login-content-phonelogin` 与 `.wk-login-content-form` 增加居中宽度约束（`340px` / `320px`），解决宽屏下密码框、「显示」按钮及「记住密码 / 自动登录」勾选框左右贴边裂开的问题；同步补齐深色模式样式并修复手机窄屏下工作台容器 `left` / `bottom` 偏移。
+- 修复误弹「发现新版本」弹窗与按钮隐形问题：`EnpuOaBridge` 移除登录前抢跑弹窗，网页端不再自动弹升级框，桌面端仅在管理员开启强制更新时弹拦截窗（普通更新交由原生 `electron-updater` 统一提示），并将「稍后提醒」改为高对比度 `.enpu-update-secondary-btn` 样式。
+- 升级服务端 `release_router.py` 热更新基线机制：`OA_HOTFIX_CLIENT_BASE` 支持区间匹配并自动清理原生 MySQL `app_version` 表高于基线的虚高版本行，确保纯服务端/网页热修后已安装最新包的客户端免重复弹窗。
+
 ## v1.5.9 (2026-12-30) · 公网专线直连正式版（im.hbepyy.com:8443）与全平台六端绿锁证书升级
 - 全面切换至企业自有物理服务器公网专线直连（`https://im.hbepyy.com:8443`），适配运营商机房 80/443 入站封锁环境；全平台六端客户端均已按 `https://api.im.hbepyy.com:8443` 重新编译，开箱直连无需手动输入端口。
 - 启用 Cloudflare DNS-01 签发的 Let's Encrypt 真实通配符 TLS 证书（`im.hbepyy.com` / `*.im.hbepyy.com`），并配置免端口快捷跳转域名 `https://chat.hbepyy.com`。

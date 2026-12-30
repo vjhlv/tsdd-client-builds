@@ -159,12 +159,16 @@ def test_hotfix_client_base_suppresses_reinstall_prompt(client: TestClient, admi
     )
     assert r_pub.status_code == 200, r_pub.text
 
-    monkeypatch.setenv("OA_HOTFIX_CLIENT_BASE", "9.9.0:9.9.1")
+    monkeypatch.setenv("OA_HOTFIX_CLIENT_BASE", "9.9.0:9.9.5")
 
     r_base = client.get("/v1/oa/releases/check?platform=windows&current_version=9.9.0&version_code=990")
     assert r_base.status_code == 200
     assert r_base.json()["latest_version"] == "9.9.1"
     assert r_base.json()["has_update"] is False
+
+    r_web_base = client.get("/v1/oa/releases/check?platform=web&current_version=9.9.0&version_code=990")
+    assert r_web_base.status_code == 200
+    assert r_web_base.json()["has_update"] is False
 
     r_old = client.get("/v1/oa/releases/check?platform=windows&current_version=1.3.0&version_code=4")
     assert r_old.status_code == 200

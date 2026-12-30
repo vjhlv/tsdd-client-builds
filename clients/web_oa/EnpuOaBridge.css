@@ -62,7 +62,8 @@ body[theme-mode="dark"] .enpu-oa-route-host {
 
 @media screen and (max-width: 640px) {
   .enpu-oa-route-host {
-    left: 60px;
+    left: 0;
+    bottom: var(--wk-height-layout-tab-min, 60px);
   }
 }
 
@@ -269,4 +270,53 @@ body[theme-mode="dark"] .enpu-oa-modal-panel {
 
 .enpu-update-primary-btn:hover {
   background: #3B7CC9;
+}
+
+.enpu-update-secondary-btn {
+  padding: 8px 16px;
+  border-radius: 8px;
+  border: 1px solid #CBD5E1;
+  background: #FFFFFF;
+  color: #475569;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.enpu-update-secondary-btn:hover {
+  background: #F1F5F9;
+  border-color: #94A3B8;
+  color: #1E293B;
+}
+
+body[theme-mode="dark"] .enpu-update-card {
+  background: #17202E;
+  border-color: #253244;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.55);
+}
+
+body[theme-mode="dark"] .enpu-update-meta {
+  color: #94A3B8;
+  border-bottom-color: #253244;
+}
+
+body[theme-mode="dark"] .enpu-update-notes {
+  color: #E2E8F0;
+}
+
+body[theme-mode="dark"] .enpu-update-footer {
+  background: #111824;
+  border-top-color: #253244;
+}
+
+body[theme-mode="dark"] .enpu-update-secondary-btn {
+  background: #1E293B;
+  border-color: #334155;
+  color: #CBD5E1;
+}
+
+body[theme-mode="dark"] .enpu-update-secondary-btn:hover {
+  background: #273449;
+  color: #F8FAFC;
 }
