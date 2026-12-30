@@ -2,6 +2,11 @@
 
 > 本文件与根目录 [`RELEASE.json`](./RELEASE.json) 保持同步，五端客户端构建、在线检查更新接口及下载中心更新记录均统一以 `RELEASE.json` 为单一权威数据源。
 
+## v1.5.8 (2026-12-30) · 正式域名（im.hbepyy.com）全平台六端发行版与公网/内网证书无缝兼容
+- 预编译发布指向企业正式域名（`im.hbepyy.com` / `api.im.hbepyy.com`）的全平台六端安装包（Android / iOS / Windows 10-11 / Windows 7 / macOS Apple Silicon / macOS Intel），服务器绑定公网 IP 后即可开箱使用。
+- 优化 `clients/ios_oa/EnpuOaManager.m` 与 `clients/ios_rtc/EnpuRtcManager.m` 证书校验策略：`SecTrustSetAnchorCertificatesOnly` 调整为 `false`（校验失败时重置默认锚点），同时兼容 Let's Encrypt 正式证书与企业内网根证书。
+- 修复 `server/install.sh` 由纯内网单 IP 模式重跑 `--domain` 切换公网正式域名时未覆盖 `USE_INTERNAL_TLS` 与 `ADMIN_DOMAIN` 的问题；将 Caddy 探针拦截规则 `handle @blocked_probes { respond 403 }` 同步固化至 `server/caddy/Caddyfile.template` 与 `server/install.sh`。
+
 ## v1.5.7 (2026-12-21) · 纯内网单 IP HTTPS 免域名部署、全端内网根证书自动信任与防火墙端口修复
 - 升级 `server/install.sh` 支持纯内网单 IP HTTPS 模式（新增 `is_private_ipv4()` 与 `--tls-internal`）：私有 IPv4 未指定域名时自动合并单主站（不设 `X-Frame-Options` 保护五端 `<iframe>`），独立暴露 `:8443`（底层管理后台）与 `:9443`（MinIO HTTPS），Caddy 重载后自动将 Local CA 安装至宿主机并导出 `enpu-internal-ca.crt` 至下载目录；内网模式下 `coturn` 自动放行私有网段对端转发（保留 `127.0.0.0/8`、`169.254.0.0/16` 与 `no-loopback-peers` 防本机 SSRF）。
 - 修复 `server/scripts/optimize-and-harden-debian13.sh` 防火墙端口配置：`5200/tcp` 修正为 `5100/tcp`，`49152:49400/udp` 修正为 `49160:49600/udp`，新增放行 `8443/tcp` 与 `9443/tcp`；升级 `server/healthcheck.sh` 兼容纯 IPv4 直连（跳过 `--resolve`）与带端口 URL；修复 `clients/oa_web/src/App.tsx` 中 `resolveAuditAdminUrl()` 纯 IP 场景错误拼接 `admin.<ip>` 的问题。

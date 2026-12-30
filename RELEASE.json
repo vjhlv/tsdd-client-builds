@@ -1,8 +1,8 @@
 {
-  "current_version": "1.5.7",
-  "version_code": 18,
-  "release_date": "2026-12-21",
-  "hero_tagline": "支持纯内网单 IP HTTPS 免域名部署与内网根证书全端信任，修复防火墙端口配置，客户端开箱直连内网物理服务器",
+  "current_version": "1.5.8",
+  "version_code": 19,
+  "release_date": "2026-12-30",
+  "hero_tagline": "正式域名（im.hbepyy.com）全平台六端发行版，优化公网与内网证书无缝切换及网关安全防护",
   "is_force": false,
   "packages": {
     "android": "EnpuIM-Android.apk",
@@ -13,6 +13,18 @@
     "macos_intel": "EnpuIM-macOS-x64.dmg"
   },
   "releases": [
+    {
+      "version": "1.5.8",
+      "version_code": 19,
+      "date": "2026-12-30",
+      "title": "正式域名（im.hbepyy.com）全平台六端发行版与公网/内网证书无缝兼容",
+      "is_force": false,
+      "notes": [
+        "预编译发布指向企业正式域名（im.hbepyy.com / api.im.hbepyy.com）的全平台六端安装包（Android / iOS / Windows 10-11 / Windows 7 / macOS Apple Silicon / macOS Intel），服务器绑定公网 IP 后即可直接安装使用。",
+        "优化 iOS 端 HTTPS 证书校验策略，同时信任系统公共根证书（Let's Encrypt 等正式证书）与企业内网根证书，确保从内网切至正式域名后音视频与工作台均无缝连通。",
+        "修复服务端从纯内网单 IP 模式切换正式域名时的配置幂等性（自动清除旧内网 TLS 标记并更新管理后台域名），同时将 Caddy 敏感扫描路径拦截（/.env、/.git 等返回 403）同步固化至部署模板。"
+      ]
+    },
     {
       "version": "1.5.7",
       "version_code": 18,

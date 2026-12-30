@@ -46,7 +46,7 @@ static BOOL enpuOaEvaluateChallenge(NSURLAuthenticationChallenge *challenge, NSU
     }
     CFArrayRef anchors = CFArrayCreate(NULL, (const void **)&caCert, 1, &kCFTypeArrayCallBacks);
     SecTrustSetAnchorCertificates(serverTrust, anchors);
-    SecTrustSetAnchorCertificatesOnly(serverTrust, true);
+    SecTrustSetAnchorCertificatesOnly(serverTrust, false);
     BOOL ok = NO;
     if (@available(iOS 12.0, *)) {
         ok = SecTrustEvaluateWithError(serverTrust, NULL);
@@ -54,6 +54,9 @@ static BOOL enpuOaEvaluateChallenge(NSURLAuthenticationChallenge *challenge, NSU
         SecTrustResultType result = kSecTrustResultInvalid;
         ok = (SecTrustEvaluate(serverTrust, &result) == errSecSuccess) &&
              (result == kSecTrustResultUnspecified || result == kSecTrustResultProceed);
+    }
+    if (!ok) {
+        SecTrustSetAnchorCertificates(serverTrust, NULL);
     }
     CFRelease(anchors);
     CFRelease(caCert);

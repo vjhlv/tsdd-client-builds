@@ -382,7 +382,9 @@ render_caddyfile() {
 	header Permissions-Policy "camera=(self), microphone=(self), display-capture=(self), autoplay=(self)"
 
 	@blocked_probes path /.env* /.git* /.svn* /wp-admin* /wp-login* /phpmyadmin* /*.php /*.asp*
-	respond @blocked_probes 403
+	handle @blocked_probes {
+		respond 403
+	}
 
 	request_body {
 		max_size 100MB
@@ -682,12 +684,16 @@ if [[ "${IS_DRY_RUN}" -eq 0 && -f "${ENV_FILE}" && "${FORCE_REINIT_ENV}" -eq 0 ]
   log "检测到已有 ${ENV_FILE}，保留现有数据库、MinIO、JWT 与管理员凭据并更新域名配置..."
   SAVED_LAN_IP="${LAN_IP}"
   SAVED_COTURN_EXTERNAL_IP="${COTURN_EXTERNAL_IP}"
+  SAVED_USE_INTERNAL_TLS="${USE_INTERNAL_TLS}"
+  SAVED_ADMIN_DOMAIN="${ADMIN_DOMAIN}"
   set -a
   # shellcheck disable=SC1090
   source "${ENV_FILE}"
   set +a
   LAN_IP="${SAVED_LAN_IP}"
   COTURN_EXTERNAL_IP="${SAVED_COTURN_EXTERNAL_IP}"
+  USE_INTERNAL_TLS="${SAVED_USE_INTERNAL_TLS}"
+  ADMIN_DOMAIN="${SAVED_ADMIN_DOMAIN}"
   ADMIN_PWD="${ADMIN_PWD:-${TS_ADMINPWD:-}}"
   SMS_CODE="${TS_SMSCODE:-${SMS_CODE}}"
 fi

@@ -16,7 +16,9 @@
 	header Permissions-Policy "camera=(self), microphone=(self), display-capture=(self), autoplay=(self)"
 
 	@blocked_probes path /.env* /.git* /.svn* /wp-admin* /wp-login* /phpmyadmin* /*.php /*.asp*
-	respond @blocked_probes 403
+	handle @blocked_probes {
+		respond 403
+	}
 
 	request_body {
 		max_size 100MB
