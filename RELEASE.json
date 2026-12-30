@@ -1,8 +1,8 @@
 {
-  "current_version": "1.5.12",
-  "version_code": 23,
+  "current_version": "1.5.13",
+  "version_code": 24,
   "release_date": "2026-12-30",
-  "hero_tagline": "新员工自主注册默认以手机号为初始昵称，支持手机端修改姓名后管理后台与通讯录实时自动同步",
+  "hero_tagline": "修复修改恩普内部通信号时纯字母或字母加下划线（不含数字）误报格式错误的问题，无需重装即刻生效",
   "is_force": false,
   "packages": {
     "android": "EnpuIM-Android.apk",
@@ -13,6 +13,17 @@
     "macos_intel": "EnpuIM-macOS-x64.dmg"
   },
   "releases": [
+    {
+      "version": "1.5.13",
+      "version_code": 24,
+      "date": "2026-12-30",
+      "title": "修复修改恩普内部通信号时强制要求包含数字的校验缺陷",
+      "is_force": false,
+      "notes": [
+        "修复员工在手机 App 修改「恩普内部通信号」时，输入纯字母或字母加下划线/减号（如 Devil_zhan，不含数字）误报格式错误的问题，现在只要以英文字母开头，支持 6～20 位字母、数字、下划线（_）、减号（-）自由组合。",
+        "本次为服务端热修复，无需重新下载安装手机或电脑客户端，直接点击「完成」即可保存生效，同时保留全员唯一（不区分大小写）及仅限修改一次的规则保护。"
+      ]
+    },
     {
       "version": "1.5.12",
       "version_code": 23,

@@ -2,15 +2,20 @@
 
 > 本文件与根目录 [`RELEASE.json`](./RELEASE.json) 保持同步，五端客户端构建、在线检查更新接口及下载中心更新记录均统一以 `RELEASE.json` 为单一权威数据源。
 
-## v1.5.11 (2026-12-30) · 修复手机端误弹旧版（1.5.8）升级提示与版本号说明错位
-- 彻底修复手机客户端已安装 `v1.5.9` 却误弹 `最新版本：1.5.8`（正文显示 `v1.5.10`）升级弹窗的问题：根因为服务端 `OA_HOTFIX_CLIENT_BASE` 基线误配为 `1.5.8`，且上游 Go `getNewVersion` 与 Android 原生 `TabActivity` 仅判断字符串 `!=` 不比大小，同时 `sync_to_tsdd_app_version()` 写入了当前热更版本说明。
-- 升级 `server/oa/enpu_oa/routers/release_router.py` 与 `app.py`：新增 `common_version_router` 接管 `/v1/common/appversion/*/*` 与 `/v1/common/updater/*/*`（同步更新 `Caddyfile.template` 与 `install.sh`），严格按语义化版本号比大小并从下载目录真实 `.apk`/`.ipa` 自动提取并缓存客户端真实版本号，保证 `app_version` 与 `update_desc` 严格一致；同步优化 `clients/android_oa/EnpuOaManager.kt` 避免未来非强制更新双重弹窗。
-- `server/install.sh` 保留已有 `OA_HOTFIX_CLIENT_BASE` 配置项，并在 `server/oa/tests/test_release_management.py` 与 `test_debian13_physical_rehearsal.py` 补充防降级弹窗回归测试。
+## v1.5.13 (2026-12-30) · 修复修改恩普内部通信号（短号）强制要求包含数字的校验缺陷
+- 在 `server/oa/enpu_oa/routers/im_user_hook_router.py`（`PUT /v1/user/current`）直接接管 `short_no`（恩普内部通信号）校验与原子落库，复用 `auth.py` 缓存反查与 `/v1/user/qrcode` 原生鉴权，彻底修复上游 `TangSengDaoDaoServer` 写死 `!isIncludeNum` 导致 `Devil_zhan` 等不含数字组合误报格式错误的缺陷。
+- 统一校验规则为 `^[A-Za-z][A-Za-z0-9_-]{5,19}$`（以英文字母开头，6～20 位字母、数字、下划线 `_`、减号 `-` 自由组合，不强制包含数字），保留全员大小写不敏感唯一性校验、`short_status=0` 仅限修改一次的原子更新与 `TS_SHORTNO_EDITOFF` 开关控制；纯服务端热修复，无需重装任何客户端。
+- 同步补充单元测试 `test_user_short_no_update_allows_free_combination_without_mandatory_digit`，并刷新离线/在线图文手册。
 
 ## v1.5.12 (2026-12-30) · 新员工自主注册默认以手机号为昵称并支持改名后台自动同步
 - 新增 `im_user_hook_router` 透明代理钩子并接入 Caddy：`POST /v1/user/register` 未填姓名时自动将初始昵称设为申请注册的手机号码（避免 TangSengDaoDao 随机分配花名），注册成功后立即建档入库企业组织架构；`PUT /v1/user/current` 修改昵称后立即失效鉴权缓存并同步至 `enpu_org_member`。
 - 升级 `org_service.py` 同库用户对账机制：`sync_users_from_tsdd_mysql` 支持同步更新已存在员工的 IM 昵称，`GET /v1/oa/org/members` 查询前执行轻量节流对账（`auto_reconcile_im_users_throttled`），实现员工手机端改名与管理员后台改名双向一致。
 - 同步更新 `server/scripts/create-user.sh` 默认昵称为注册手机号，补充单元测试与 Caddy 渲染断言。
+
+## v1.5.11 (2026-12-30) · 修复手机端误弹旧版（1.5.8）升级提示与版本号说明错位
+- 彻底修复手机客户端已安装 `v1.5.9` 却误弹 `最新版本：1.5.8`（正文显示 `v1.5.10`）升级弹窗的问题：根因为服务端 `OA_HOTFIX_CLIENT_BASE` 基线误配为 `1.5.8`，且上游 Go `getNewVersion` 与 Android 原生 `TabActivity` 仅判断字符串 `!=` 不比大小，同时 `sync_to_tsdd_app_version()` 写入了当前热更版本说明。
+- 升级 `server/oa/enpu_oa/routers/release_router.py` 与 `app.py`：新增 `common_version_router` 接管 `/v1/common/appversion/*/*` 与 `/v1/common/updater/*/*`（同步更新 `Caddyfile.template` 与 `install.sh`），严格按语义化版本号比大小并从下载目录真实 `.apk`/`.ipa` 自动提取并缓存客户端真实版本号，保证 `app_version` 与 `update_desc` 严格一致；同步优化 `clients/android_oa/EnpuOaManager.kt` 避免未来非强制更新双重弹窗。
+- `server/install.sh` 保留已有 `OA_HOTFIX_CLIENT_BASE` 配置项，并在 `server/oa/tests/test_release_management.py` 与 `test_debian13_physical_rehearsal.py` 补充防降级弹窗回归测试。
 
 ## v1.5.10 (2026-12-30) · 修复登录界面排版错位与网页端误弹版本升级窗口
 - 修复网页端与电脑桌面端登录界面排版错位：为 `.wk-login-content-phonelogin` 与 `.wk-login-content-form` 增加居中宽度约束（`340px` / `320px`），解决宽屏下密码框、「显示」按钮及「记住密码 / 自动登录」勾选框左右贴边裂开的问题；同步补齐深色模式样式并修复手机窄屏下工作台容器 `left` / `bottom` 偏移。

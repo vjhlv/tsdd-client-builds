@@ -78,6 +78,17 @@ def invalidate_tsdd_auth_cache(uid: str | None = None, token: str | None = None)
             _TSDD_AUTH_CACHE.pop(k, None)
 
 
+def find_cached_uid_by_tsdd_token(token: str) -> str:
+    """从现有鉴权缓存中按 Token 反查未过期的 UID，避免重复请求本地 TSDD"""
+    if not token:
+        return ""
+    now = time.time()
+    for (uid, tok), (exp, _name, _phone) in list(_TSDD_AUTH_CACHE.items()):
+        if tok == token and exp > now:
+            return uid
+    return ""
+
+
 @dataclass
 class CurrentUser:
     uid: str

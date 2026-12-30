@@ -486,3 +486,129 @@ def test_self_register_defaults_nickname_to_phone_and_auto_syncs_nickname_change
     r_check_final = client.get("/v1/oa/org/members?keyword=朱志岗-研发", headers=admin_headers)
     assert r_check_final.json()["total"] == 1
     assert r_check_final.json()["items"][0]["real_name"] == "朱志岗-研发"
+
+
+def test_user_short_no_update_allows_free_combination_without_mandatory_digit(
+    client: TestClient,
+    admin_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """验证修改恩普内部通信号无需强制包含数字，且严格校验登录态、格式、唯一性与一次修改限制"""
+    import json
+    from enpu_oa.im_account_service import _MOCK_IM_USERS
+    from enpu_oa.routers import im_user_hook_router as hook_mod
+
+    # 创建 3 个模拟员工账号（模拟移动端只带 token 头、通过 /v1/user/qrcode 解析归属）
+    users = [
+        ("u_short_a", "13911110001", "张短号A", "REICaaaa1", "qrv_short_a@3", "mob-tok-a"),
+        ("u_short_b", "13911110002", "李短号B", "REICbbbb2", "qrv_short_b@3", "mob-tok-b"),
+        ("u_short_c", "13911110003", "陈短号C", "REICcccc3", "qrv_short_c@3", "mob-tok-c"),
+    ]
+    token_to_qr = {}
+    for uid, phone, name, old_sno, qrv, tok in users:
+        token_to_qr[tok] = qrv
+        _MOCK_IM_USERS[uid] = {
+            "uid": uid,
+            "short_no": old_sno,
+            "short_status": 0,
+            "phone": phone,
+            "name": name,
+            "sex": 1,
+            "status": 1,
+            "qr_vercode": qrv,
+            "password_hash": "",
+        }
+        client.post(
+            "/v1/oa/org/members",
+            headers=admin_headers,
+            json={"uid": uid, "real_name": name, "mobile": phone, "create_im_account": False},
+        )
+
+    forwarded_put_calls: list[tuple[str, str, bytes]] = []
+
+    def _fake_forward(settings, method: str, path: str, headers: dict, content: bytes):
+        if method.upper() == "GET" and path == "/v1/user/qrcode":
+            tok = headers.get("token", "").strip()
+            qrv = token_to_qr.get(tok)
+            if not qrv:
+                return 401, json.dumps({"msg": "请先登录！"}).encode("utf-8"), "application/json"
+            return (
+                200,
+                json.dumps({"data": f"https://api.example.com/v1/qrcode/vercode_{qrv}"}).encode("utf-8"),
+                "application/json",
+            )
+        forwarded_put_calls.append((method, path, content))
+        return 200, json.dumps({"status": 200}).encode("utf-8"), "application/json"
+
+    monkeypatch.setattr(hook_mod, "_forward_to_tsdd", _fake_forward)
+
+    # 1. 无 token 或无效 token -> 401
+    r_no_tok = client.put("/v1/user/current", json={"short_no": "Devil_zhan"})
+    assert r_no_tok.status_code == 401
+
+    r_bad_tok = client.put(
+        "/v1/user/current",
+        headers={"token": "invalid-tok"},
+        json={"short_no": "Devil_zhan"},
+    )
+    assert r_bad_tok.status_code == 401
+
+    # 2. 非法格式 -> 400
+    invalid_values = ["1Devil_z", "_Devil_z", "Dev_z", "a" * 21, "Devil张zhan", "Devil@zhan", 123456]
+    for bad_val in invalid_values:
+        r_inv = client.put(
+            "/v1/user/current",
+            headers={"token": "mob-tok-a"},
+            json={"short_no": bad_val},
+        )
+        assert r_inv.status_code == 400, f"expected 400 for {bad_val!r}, got {r_inv.status_code}: {r_inv.text}"
+
+    # 3. 合法无数字组合 Devil_zhan -> 200，不转发至上游 PUT /v1/user/current
+    r_ok_a = client.put(
+        "/v1/user/current",
+        headers={"token": "mob-tok-a"},
+        json={"short_no": "Devil_zhan"},
+    )
+    assert r_ok_a.status_code == 200, r_ok_a.text
+    assert r_ok_a.json() == {"status": 200}
+    assert _MOCK_IM_USERS["u_short_a"]["short_no"] == "Devil_zhan"
+    assert _MOCK_IM_USERS["u_short_a"]["short_status"] == 1
+    assert forwarded_put_calls == []
+
+    r_oa_a = client.get("/v1/oa/org/members?keyword=13911110001", headers=admin_headers)
+    assert r_oa_a.status_code == 200
+    assert r_oa_a.json()["items"][0]["im_short_no"] == "Devil_zhan"
+
+    # 4. 同一用户第二次修改 -> 400（只允许修改一次）
+    r_second = client.put(
+        "/v1/user/current",
+        headers={"token": "mob-tok-a"},
+        json={"short_no": "Devil_zhan2"},
+    )
+    assert r_second.status_code == 400
+    assert "一次" in r_second.json()["msg"]
+
+    # 5. 其他用户大小写冲突 -> 400（已被占用）
+    r_dup = client.put(
+        "/v1/user/current",
+        headers={"token": "mob-tok-b"},
+        json={"short_no": "devil_zhan"},
+    )
+    assert r_dup.status_code == 400
+    assert "占用" in r_dup.json()["msg"]
+
+    # 6. 其他用户纯字母 / 字母+减号（均无数字）-> 200
+    r_ok_b = client.put(
+        "/v1/user/current",
+        headers={"token": "mob-tok-b"},
+        json={"short_no": "EnpuZhang"},
+    )
+    assert r_ok_b.status_code == 200 and _MOCK_IM_USERS["u_short_b"]["short_no"] == "EnpuZhang"
+
+    r_ok_c = client.put(
+        "/v1/user/current",
+        headers={"token": "mob-tok-c"},
+        json={"short_no": "enpu-chen"},
+    )
+    assert r_ok_c.status_code == 200 and _MOCK_IM_USERS["u_short_c"]["short_no"] == "enpu-chen"
+    assert forwarded_put_calls == []

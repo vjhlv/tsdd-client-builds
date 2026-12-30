@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>05 - 恩普内部通信（EnpuIM v1.5.9）IT 运维部署、迁移与排障手册</title>
+  <title>05 - 恩普内部通信（EnpuIM v1.5.13）IT 运维部署、迁移与排障手册</title>
   <style>
     :root {
       --primary: #4A90E2;
@@ -521,7 +521,7 @@
 </svg>
 
       <span class="brand-title">恩普内部通信 · IT 运维部署、迁移与排障手册</span>
-      <span class="ver-pill">v1.5.12</span>
+      <span class="ver-pill">v1.5.13</span>
     </div>
     <div class="top-actions">
       
@@ -561,10 +561,10 @@
     <main class="main-wrap">
       <article class="doc-sheet">
         <div class="hero-head">
-          <h1>05 - 恩普内部通信（EnpuIM v1.5.9）IT 运维部署、迁移与排障手册</h1>
+          <h1>05 - 恩普内部通信（EnpuIM v1.5.13）IT 运维部署、迁移与排障手册</h1>
           <div class="hero-meta">
             <span>📘 单文件离线图文版（图片全部内嵌，离线秒开）</span>
-            <span>🕒 生成时间：2026-12-30 14:41 UTC+8</span>
+            <span>🕒 生成时间：2026-12-30 14:50 UTC+8</span>
             <span>✅ 内嵌零外网依赖高清矢量架构图</span>
           </div>
         </div>
@@ -576,7 +576,7 @@
 <h2 id="一全栈技术架构与服务组件端口清单">一、全栈技术架构与服务组件端口清单</h2>
 <h3 id="11-系统服务拓扑">1.1 系统服务拓扑</h3>
 <div class="diagram-card">
-<div class="diagram-title">恩普内部通信（EnpuIM v1.5.12）全栈私有化服务与端口拓扑</div>
+<div class="diagram-title">恩普内部通信（EnpuIM v1.5.13）全栈私有化服务与端口拓扑</div>
 <svg class="diagram-svg" viewBox="0 0 1040 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="全栈服务拓扑">
   <defs>
     <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -745,7 +745,7 @@ sudo grep &#x27;^TS_ADMINPWD=&#x27; /opt/tsdd/.env</code></pre></div>
 <p>修改 <code>/opt/tsdd/.env</code> 后执行以下命令使改动生效：</p>
 <div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code>cd /opt/tsdd &amp;&amp; sudo docker compose up -d
 sudo systemctl restart enpu-oa enpu-rtc</code></pre></div>
-<div class="table-wrap"><table><thead><tr><th>配置项</th><th>作用说明</th></tr></thead><tbody><tr><td><code>TS_ADMINPWD</code></td><td>OA 管理中心（<code>/oa-web/</code>）与底层后台（<code>admin.*</code>）共用的 <code>superAdmin</code> 密码</td></tr><tr><td><code>TS_SMSCODE</code></td><td>内部注册验证码；关闭自由注册后可置空或改复杂随机码</td></tr><tr><td><code>WK_WHITELISTOFFOFPERSON</code></td><td>是否关闭个人单聊好友白名单校验（v1.5.3+ 默认 <code>true</code>，支持企业组织架构免加好友直接单聊；若为 <code>false</code> 则未加好友单聊会触发 <code>ReasonNotInWhitelist</code> 并误提示被禁言）</td></tr><tr><td><code>WK_EXTERNAL_TCPADDR</code></td><td>下发给手机原生端的 TCP 长连接地址（<code>&lt;公网IP&gt;:5100</code>）</td></tr><tr><td><code>WK_EXTERNAL_WSSADDR</code></td><td>下发给网页/桌面端的 WebSocket 地址（<code>wss://&lt;主域名&gt;/ws</code>）</td></tr><tr><td><code>TS_MINIO_DOWNLOADURL</code></td><td>聊天图片/文件公网访问基地址（<code>https://minio.&lt;主域名&gt;</code>）</td></tr><tr><td><code>TURN_HOST</code> / <code>TURN_PORT</code> / <code>TURN_SECRET</code></td><td>自建 <code>coturn</code> 中继与动态 HMAC 密钥（修改后需同步更新 <code>/etc/turnserver.conf</code> 并重启 <code>coturn</code> 与 <code>enpu-rtc</code>）</td></tr><tr><td><code>LIVEKIT_API_KEY</code> / <code>LIVEKIT_API_SECRET</code> / <code>LIVEKIT_WS_URL</code></td><td>LiveKit SFU 多人会议鉴权密钥与反代地址（默认 <code>wss://api.&lt;主域名&gt;/livekit</code>）</td></tr><tr><td><code>RTC_MAX_PARTICIPANTS</code></td><td>单场群多人语音/视频会议人数上限（默认 <code>25</code>）</td></tr><tr><td><code>LAN_IP</code></td><td>企业物理机本机内网 IP（NAT 双 IP 穿透时由 <code>install.sh</code> 自动写入）</td></tr><tr><td><code>HTTPS_PORT</code> / <code>TLS_CERT_FILE</code> / <code>TLS_KEY_FILE</code></td><td>自定义公网 HTTPS 端口（默认 <code>443</code>）与外部 DNS-01 TLS 证书/私钥路径（启用后 Caddy 自动关闭 <code>auto_https</code> 端口 80 重定向依赖）</td></tr><tr><td><code>BACKUP_NAS_DIR</code> / <code>BACKUP_REMOTE_SYNC_CMD</code></td><td>可选 3-2-1 异机备份目标目录（挂载 NAS）或 <code>rsync</code>/<code>rclone</code> 同步命令，<code>backup.sh</code> 完成后自动触发</td></tr><tr><td><code>OA_LOGIN_MAX_ATTEMPTS</code> / <code>OA_LOGIN_WINDOW_SECONDS</code> / <code>OA_LOGIN_LOCKOUT_SECONDS</code></td><td>OA 管理后台防暴力破解限流参数（默认 300 秒内错密 5 次锁定 900 秒返回 <code>429</code>；可配合 <code>OA_TRUSTED_PROXIES</code> 校验反向代理真实来源 IP）</td></tr><tr><td><code>OA_HOTFIX_CLIENT_BASE</code></td><td>纯服务端/网页热更新时的客户端安装包基线区间（如 <code>1.5.9:1.5.11</code>）；服务端 <code>enpu-oa</code> 已自动接管 <code>/v1/common/appversion/*/*</code>、<code>/v1/common/updater/*/*</code> 与 <code>latest*.yml</code> 并自动识别已上架 <code>.apk</code>/<code>.ipa</code> 真实版本号，严格按语义化版本比大小，杜绝基线误配或版本倒挂导致的误弹窗</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>配置项</th><th>作用说明</th></tr></thead><tbody><tr><td><code>TS_ADMINPWD</code></td><td>OA 管理中心（<code>/oa-web/</code>）与底层后台（<code>admin.*</code>）共用的 <code>superAdmin</code> 密码</td></tr><tr><td><code>TS_SMSCODE</code></td><td>内部注册验证码；关闭自由注册后可置空或改复杂随机码</td></tr><tr><td><code>WK_WHITELISTOFFOFPERSON</code></td><td>是否关闭个人单聊好友白名单校验（v1.5.3+ 默认 <code>true</code>，支持企业组织架构免加好友直接单聊；若为 <code>false</code> 则未加好友单聊会触发 <code>ReasonNotInWhitelist</code> 并误提示被禁言）</td></tr><tr><td><code>WK_EXTERNAL_TCPADDR</code></td><td>下发给手机原生端的 TCP 长连接地址（<code>&lt;公网IP&gt;:5100</code>）</td></tr><tr><td><code>WK_EXTERNAL_WSSADDR</code></td><td>下发给网页/桌面端的 WebSocket 地址（<code>wss://&lt;主域名&gt;/ws</code>）</td></tr><tr><td><code>TS_MINIO_DOWNLOADURL</code></td><td>聊天图片/文件公网访问基地址（<code>https://minio.&lt;主域名&gt;</code>）</td></tr><tr><td><code>TURN_HOST</code> / <code>TURN_PORT</code> / <code>TURN_SECRET</code></td><td>自建 <code>coturn</code> 中继与动态 HMAC 密钥（修改后需同步更新 <code>/etc/turnserver.conf</code> 并重启 <code>coturn</code> 与 <code>enpu-rtc</code>）</td></tr><tr><td><code>LIVEKIT_API_KEY</code> / <code>LIVEKIT_API_SECRET</code> / <code>LIVEKIT_WS_URL</code></td><td>LiveKit SFU 多人会议鉴权密钥与反代地址（默认 <code>wss://api.&lt;主域名&gt;/livekit</code>）</td></tr><tr><td><code>RTC_MAX_PARTICIPANTS</code></td><td>单场群多人语音/视频会议人数上限（默认 <code>25</code>）</td></tr><tr><td><code>LAN_IP</code></td><td>企业物理机本机内网 IP（NAT 双 IP 穿透时由 <code>install.sh</code> 自动写入）</td></tr><tr><td><code>HTTPS_PORT</code> / <code>TLS_CERT_FILE</code> / <code>TLS_KEY_FILE</code></td><td>自定义公网 HTTPS 端口（默认 <code>443</code>）与外部 DNS-01 TLS 证书/私钥路径（启用后 Caddy 自动关闭 <code>auto_https</code> 端口 80 重定向依赖）</td></tr><tr><td><code>BACKUP_NAS_DIR</code> / <code>BACKUP_REMOTE_SYNC_CMD</code></td><td>可选 3-2-1 异机备份目标目录（挂载 NAS）或 <code>rsync</code>/<code>rclone</code> 同步命令，<code>backup.sh</code> 完成后自动触发</td></tr><tr><td><code>OA_LOGIN_MAX_ATTEMPTS</code> / <code>OA_LOGIN_WINDOW_SECONDS</code> / <code>OA_LOGIN_LOCKOUT_SECONDS</code></td><td>OA 管理后台防暴力破解限流参数（默认 300 秒内错密 5 次锁定 900 秒返回 <code>429</code>；可配合 <code>OA_TRUSTED_PROXIES</code> 校验反向代理真实来源 IP）</td></tr><tr><td><code>OA_HOTFIX_CLIENT_BASE</code></td><td>纯服务端/网页热更新时的客户端安装包基线区间（如 <code>1.5.9:1.5.13</code>）；服务端 <code>enpu-oa</code> 已自动接管 <code>/v1/common/appversion/*/*</code>、<code>/v1/common/updater/*/*</code> 与 <code>latest*.yml</code> 并自动识别已上架 <code>.apk</code>/<code>.ipa</code> 真实版本号，严格按语义化版本比大小，杜绝基线误配或版本倒挂导致的误弹窗</td></tr><tr><td><code>PUT /v1/user/current</code>（代理接管）</td><td>由 <code>enpu-oa</code> 的 <code>im_user_hook_router</code> 透明接管：修改 <code>short_no</code>（恩普内部通信号）时按 <code>^[A-Za-z][A-Za-z0-9_-]{5,19}$</code> 校验（不强制包含数字，保留全员大小写不敏感唯一性与仅限修改一次原子更新）；修改 <code>name</code>（昵称）后立即失效鉴权缓存并同步至 OA 组织架构（可通过 <code>TS_SHORTNO_EDITOFF=1</code> 关闭短号修改）</td></tr></tbody></table></div>
 <h3 id="33-底层-im-系统后台httpsadmin主域名上线安全加固">3.3 底层 IM 系统后台（<code>https://admin.&lt;主域名&gt;/</code>）上线安全加固</h3>
 <p>部署完成后，建议运维人员立即登录 <code>https://admin.&lt;主域名&gt;/</code>（账号 <code>superAdmin</code>）进入「系统设置 / 应用配置」完成以下加固：</p>
 <ol><li><strong>关闭公网自由注册</strong>：统一由人事在 OA 后台 <code>/oa-web/</code>「用户与组织权限」开号，杜绝外部陌生人注册进公司内网聊天系统；</li><li><strong>按需关闭「允许手机号搜好友」</strong>：防止外部遍历公司员工手机号（内部同事直接走 OA「企业通讯录」找人单聊）；</li><li><strong>配置消息撤回时限与群聊人数上限</strong>；</li><li><strong>命令行应急开号脚本</strong>（未填昵称时默认使用注册手机号作为初始昵称，无浏览器时可用）：<div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code>sudo bash /opt/enpu-im/server/scripts/create-user.sh 13800000001 Enpu2026! 测试员工</code></pre></div></li><li><strong>五层纵深网络安全加固（公网物理机必做）</strong>：<div class="sub-li">• 运行 <code>server/scripts/optimize-and-harden-debian13.sh --apply-firewall --ssh-allow-cidr 192.168.10.0/24</code>，落地 UFW 最小端口、Docker <code>DOCKER-USER</code> 防绕过及 <code>fail2ban</code>（自动联动封禁 SSH、OA 后台 5 次错密 <code>[SECURITY][ADMIN_LOGIN_FAIL]</code> 与 RTC 无效 Token 刷接口 <code>[SECURITY][RTC_AUTH_FAIL]</code>）；</div><div class="sub-li">• Caddy 网关已默认隐藏 <code>Server</code>、拦截 <code>/.env*</code>/<code>/.git*</code>/<code>/*.php</code> 扫描探针并限制 100MB 请求体，同时严格保留主站对桌面/移动端 <code>&lt;iframe&gt;</code> 的兼容性（<strong>严禁在主站添加 <code>X-Frame-Options</code></strong>，详见 <a href="./06-物理服务器Debian13上线演练与网络安全方案.html#五五层纵深安全与防攻击体系">《06 手册》第 5 章</a>）。</div></li></ol>
