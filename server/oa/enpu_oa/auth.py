@@ -68,6 +68,16 @@ def invalidate_security_cache(uid: str | None = None) -> None:
         _SECURITY_CTX_CACHE.pop(uid, None)
 
 
+def invalidate_tsdd_auth_cache(uid: str | None = None, token: str | None = None) -> None:
+    """在员工昵称变更时立即失效 Token 鉴权缓存，防止 60s 内旧昵称回退覆盖"""
+    if uid is None and token is None:
+        _TSDD_AUTH_CACHE.clear()
+        return
+    for k in list(_TSDD_AUTH_CACHE.keys()):
+        if (uid is not None and k[0] == uid) or (token is not None and k[1] == token):
+            _TSDD_AUTH_CACHE.pop(k, None)
+
+
 @dataclass
 class CurrentUser:
     uid: str
@@ -270,7 +280,7 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> Current
     if not ok_tsdd:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="登录状态已失效，请重新登录")
 
-    member = ensure_member_registered(db, uid=uid, name=tsdd_name, mobile=tsdd_phone)
+    member = ensure_member_registered(db, uid=uid, name=tsdd_name, mobile=tsdd_phone, sync_existing_name=True)
     return build_user_security_context(db, member)
 
 

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from . import im_account_service
 from .im_account_service import batch_query_im_accounts
 from .models import (
     OrgDept,
@@ -20,6 +22,8 @@ from .models import (
 )
 
 logger = logging.getLogger("enpu-oa.org")
+
+_LAST_IM_RECONCILE_AT: float = 0.0
 
 
 def compute_ancestors(db: Session, parent_id: int) -> str:
@@ -74,12 +78,13 @@ def ensure_member_registered(
     name: str = "",
     mobile: str = "",
     avatar: str = "",
+    sync_existing_name: bool = False,
 ) -> OrgMember:
     """确保已通过 IM 鉴权的用户在企业组织架构中建档并拥有基础角色"""
     member = db.get(OrgMember, uid)
     if member:
         changed = False
-        if name and member.real_name in ("", member.uid):
+        if name and ((sync_existing_name and member.real_name != name) or member.real_name in ("", member.uid)):
             member.real_name = name
             changed = True
         if mobile and not member.mobile:
@@ -97,7 +102,7 @@ def ensure_member_registered(
     member = OrgMember(
         uid=uid,
         emp_no=f"EP{10001 + existing_count}",
-        real_name=name or f"员工_{uid[:6]}",
+        real_name=name or mobile or f"员工_{uid[:6]}",
         mobile=mobile,
         avatar=avatar,
         job_title="系统管理员" if existing_count == 0 else "员工",
@@ -136,30 +141,74 @@ def ensure_member_registered(
 
 
 def sync_users_from_tsdd_mysql(db: Session, bot_uid: str = "u_enpu_approval") -> int:
-    """若与 TangSengDaoDao 共享同一个 MySQL 库，自动将 user 表中的存量真实员工同步至组织架构"""
+    """将 TangSengDaoDao user 表（或离线单测 _MOCK_IM_USERS）中的新注册员工与昵称变更批量同步至组织架构"""
     bind = db.get_bind()
-    if bind.dialect.name != "mysql":
-        return 0
-    try:
-        rows = db.execute(
-            text("SELECT uid, name, phone, status FROM `user` WHERE is_destroy = 0 LIMIT 2000")
-        ).fetchall()
-    except Exception as exc:
-        logger.debug("未检测到同库 TangSengDaoDao user 表，跳过自动同步: %s", exc)
+    records: list[tuple[str, str, str]] = []
+    if bind.dialect.name == "mysql":
+        try:
+            rows = db.execute(
+                text("SELECT uid, name, phone, status FROM `user` WHERE is_destroy = 0 LIMIT 5000")
+            ).fetchall()
+            records = [(str(r[0] or ""), str(r[1] or ""), str(r[2] or "")) for r in rows]
+        except Exception as exc:
+            logger.debug("未检测到同库 TangSengDaoDao user 表，跳过自动同步: %s", exc)
+            return 0
+    else:
+        for u, rec in im_account_service._MOCK_IM_USERS.items():
+            records.append((str(u or ""), str(rec.get("name") or ""), str(rec.get("phone") or "")))
+
+    if not records:
         return 0
 
+    existing_map: dict[str, OrgMember] = {m.uid: m for m in db.scalars(select(OrgMember)).all()}
     synced = 0
-    for row in rows:
-        uid = str(row[0] or "").strip()
+    updated_existing = False
+    for raw_uid, raw_name, raw_phone in records:
+        uid = raw_uid.strip()
         if not uid or uid in ("system", "fileHelper", bot_uid) or uid.startswith("u_"):
             continue
-        if db.get(OrgMember, uid):
+        phone = raw_phone.strip()
+        effective_name = raw_name.strip() or phone or uid
+        existing = existing_map.get(uid)
+        if existing is not None:
+            changed = False
+            if effective_name and existing.real_name != effective_name:
+                existing.real_name = effective_name
+                changed = True
+            if phone and not existing.mobile:
+                existing.mobile = phone
+                changed = True
+            if changed:
+                synced += 1
+                updated_existing = True
             continue
-        name = str(row[1] or uid).strip()
-        phone = str(row[2] or "").strip()
-        ensure_member_registered(db, uid=uid, name=name, mobile=phone)
+        new_m = ensure_member_registered(db, uid=uid, name=effective_name, mobile=phone, sync_existing_name=True)
+        existing_map[uid] = new_m
         synced += 1
+
+    if updated_existing:
+        db.commit()
     return synced
+
+
+def auto_reconcile_im_users_throttled(
+    db: Session,
+    bot_uid: str = "u_enpu_approval",
+    min_interval_sec: float = 2.0,
+) -> int:
+    """列表查询前轻量节流对账，确保手机端改昵称/自主注册在后台与通讯录自动实时可见"""
+    global _LAST_IM_RECONCILE_AT
+    is_mysql = db.get_bind().dialect.name == "mysql"
+    now = time.monotonic()
+    if is_mysql and (now - _LAST_IM_RECONCILE_AT) < min_interval_sec:
+        return 0
+    _LAST_IM_RECONCILE_AT = now
+    changed = sync_users_from_tsdd_mysql(db, bot_uid=bot_uid)
+    if changed > 0:
+        from .auth import invalidate_security_cache
+
+        invalidate_security_cache()
+    return changed
 
 
 def build_dept_tree(db: Session, include_disabled: bool = False) -> list[dict[str, Any]]:

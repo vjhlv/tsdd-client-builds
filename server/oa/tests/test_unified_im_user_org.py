@@ -386,3 +386,103 @@ def test_unbound_oa_member_upgrade_to_im_migrates_uid_cleanly(client: TestClient
     assert len(matched) == 1
     assert matched[0]["uid"] == new_uid
     assert matched[0]["im_bound"] is True
+
+
+def test_self_register_defaults_nickname_to_phone_and_auto_syncs_nickname_change(
+    client: TestClient,
+    admin_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """验证自主注册未填昵称默认取手机号、注册失败原样透传、改昵称双向自动同步"""
+    import json
+    from enpu_oa.im_account_service import _MOCK_IM_USERS
+    from enpu_oa.routers import im_user_hook_router as hook_mod
+
+    captured_payloads: list[dict] = []
+
+    def _fake_forward(settings, method: str, path: str, headers: dict, content: bytes):
+        body = json.loads(content.decode("utf-8")) if content else {}
+        captured_payloads.append({"method": method, "path": path, "body": body})
+        if path == "/v1/user/register":
+            if body.get("code") != "886699":
+                return 400, json.dumps({"msg": "验证码错误"}).encode("utf-8"), "application/json"
+            uid = f"selfreg_{body.get('phone')}"
+            _MOCK_IM_USERS[uid] = {
+                "uid": uid,
+                "short_no": f"EP{str(body.get('phone'))[-4:]}",
+                "phone": str(body.get("phone") or ""),
+                "name": str(body.get("name") or ""),
+                "sex": 1,
+                "status": 1,
+                "password_hash": "",
+            }
+            return (
+                200,
+                json.dumps({"uid": uid, "name": body.get("name"), "phone": body.get("phone")}).encode("utf-8"),
+                "application/json",
+            )
+        if path == "/v1/user/current":
+            target_uid = headers.get("x-oa-uid") or headers.get("X-OA-UID") or ""
+            if target_uid in _MOCK_IM_USERS and "name" in body:
+                _MOCK_IM_USERS[target_uid]["name"] = str(body["name"]).strip()
+            return 200, json.dumps({"status": 200}).encode("utf-8"), "application/json"
+        return 404, b'{"msg":"not found"}', "application/json"
+
+    monkeypatch.setattr(hook_mod, "_forward_to_tsdd", _fake_forward)
+
+    # 1. 注册未填 name 且验证码正确 -> 自动以手机号作为初始昵称并建档 OA
+    r_ok = client.post(
+        "/v1/user/register",
+        json={"zone": "0086", "phone": "19803220557", "code": "886699", "password": "Password123!"},
+    )
+    assert r_ok.status_code == 200, r_ok.text
+    assert captured_payloads[-1]["body"]["name"] == "19803220557"
+    assert r_ok.json()["name"] == "19803220557"
+
+    r_search_phone = client.get("/v1/oa/org/members?keyword=19803220557", headers=admin_headers)
+    assert r_search_phone.status_code == 200
+    items = r_search_phone.json()["items"]
+    assert len(items) == 1
+    reg_uid = items[0]["uid"]
+    assert items[0]["real_name"] == "19803220557"
+
+    # 2. 注册显式传入 name -> 保留传入值
+    r_named = client.post(
+        "/v1/user/register",
+        json={"zone": "0086", "phone": "13900001111", "code": "886699", "name": "李显式", "password": "Password123!"},
+    )
+    assert r_named.status_code == 200
+    assert captured_payloads[-1]["body"]["name"] == "李显式"
+
+    # 3. 验证码错误 -> 原样透传 400 且不写入 OA OrgMember
+    r_bad = client.post(
+        "/v1/user/register",
+        json={"zone": "0086", "phone": "13900002222", "code": "000000", "password": "Password123!"},
+    )
+    assert r_bad.status_code == 400
+    assert r_bad.json()["msg"] == "验证码错误"
+    assert client.get("/v1/oa/org/members?keyword=13900002222", headers=admin_headers).json()["total"] == 0
+
+    # 4. 员工在手机 App 修改昵称为「朱志岗」 -> OA 后台列表与搜索自动同步
+    r_upd = client.put(
+        "/v1/user/current",
+        headers={"token": "fake-tok", "X-OA-UID": reg_uid},
+        json={"name": "朱志岗"},
+    )
+    assert r_upd.status_code == 200
+    r_search_new = client.get("/v1/oa/org/members?keyword=朱志岗", headers=admin_headers)
+    assert r_search_new.status_code == 200
+    assert r_search_new.json()["total"] == 1
+    assert r_search_new.json()["items"][0]["real_name"] == "朱志岗"
+
+    # 5. 管理员在 OA 后台编辑改名为「朱志岗-研发」 -> IM 与 OA 双向一致不回退
+    r_admin_edit = client.put(
+        f"/v1/oa/org/members/{reg_uid}",
+        headers=admin_headers,
+        json={"real_name": "朱志岗-研发", "mobile": "19803220557"},
+    )
+    assert r_admin_edit.status_code == 200
+    assert _MOCK_IM_USERS[reg_uid]["name"] == "朱志岗-研发"
+    r_check_final = client.get("/v1/oa/org/members?keyword=朱志岗-研发", headers=admin_headers)
+    assert r_check_final.json()["total"] == 1
+    assert r_check_final.json()["items"][0]["real_name"] == "朱志岗-研发"

@@ -496,6 +496,22 @@ ${tls_directive}
 		reverse_proxy 127.0.0.1:8096
 	}
 
+	handle /v1/user/register {
+		reverse_proxy 127.0.0.1:8096
+	}
+
+	handle /api/v1/user/register {
+		reverse_proxy 127.0.0.1:8096
+	}
+
+	handle /v1/user/current {
+		reverse_proxy 127.0.0.1:8096
+	}
+
+	handle /api/v1/user/current {
+		reverse_proxy 127.0.0.1:8096
+	}
+
 	handle /v1/oa/* {
 		reverse_proxy 127.0.0.1:8096
 	}

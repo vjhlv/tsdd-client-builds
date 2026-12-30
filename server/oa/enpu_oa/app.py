@@ -17,6 +17,7 @@ from .im_notifier import ensure_approval_bot_in_tsdd
 from .org_service import sync_users_from_tsdd_mysql
 from .routers.auth_router import router as auth_router
 from .routers.im_admin_router import router as im_admin_router
+from .routers.im_user_hook_router import im_user_hook_router
 from .routers.org_router import router as org_router
 from .routers.rbac_router import router as rbac_router
 from .routers.release_router import (
@@ -92,6 +93,10 @@ def create_app(custom_settings: OaSettings | None = None) -> FastAPI:
     app.include_router(pcupdater_router, prefix="/api/v1")
     app.include_router(common_version_router, prefix="/v1")
     app.include_router(common_version_router, prefix="/api/v1")
+
+    # 透明接管自主注册（未填昵称默认取手机号）与修改个人昵称（0 延迟同步 OA 组织架构）
+    app.include_router(im_user_hook_router, prefix="/v1")
+    app.include_router(im_user_hook_router, prefix="/api/v1")
 
     @app.get("/oa-web", response_class=HTMLResponse, include_in_schema=False)
     @app.get("/oa-web/", response_class=HTMLResponse, include_in_schema=False)

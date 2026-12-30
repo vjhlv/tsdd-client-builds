@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
-from ..auth import CurrentUser, get_current_user, invalidate_security_cache, require_perm
+from ..auth import CurrentUser, get_current_user, invalidate_security_cache, invalidate_tsdd_auth_cache, require_perm
 from ..config import OaSettings, build_settings
 from ..db import get_db
 from ..im_account_service import (
@@ -32,6 +32,7 @@ from ..models import (
     WfTask,
 )
 from ..org_service import (
+    auto_reconcile_im_users_throttled,
     batch_get_member_details,
     build_dept_tree,
     compute_ancestors,
@@ -269,6 +270,7 @@ def delete_dept(
 
 @router.get("/members")
 def list_members(
+    request: Request,
     dept_id: int = Query(0),
     include_sub: bool = Query(True),
     keyword: str = Query(""),
@@ -277,6 +279,8 @@ def list_members(
     user: CurrentUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    settings: OaSettings = getattr(request.app.state, "settings", None) or build_settings()
+    auto_reconcile_im_users_throttled(db, bot_uid=settings.approval_bot_uid)
     stmt = select(OrgMember)
     if status == 0:
         stmt = stmt.where(OrgMember.employment_status != 3)
@@ -549,6 +553,7 @@ def update_member(
     _apply_member_relations(db, member, body)
     if is_bound:
         sync_im_profile_fields(db, member.uid, member.real_name, sex=body.sex)
+        invalidate_tsdd_auth_cache(uid=member.uid)
 
     # 若员工办理离职（status == 3），自动解除其部门主管职务并同步封禁其 IM 聊天登录、踢下线
     if member.employment_status == 3:

@@ -1,8 +1,8 @@
 {
-  "current_version": "1.5.11",
-  "version_code": 22,
+  "current_version": "1.5.12",
+  "version_code": 23,
   "release_date": "2026-12-30",
-  "hero_tagline": "企业公网专线直连正式版（im.hbepyy.com:8443），修复手机端误弹旧版升级提醒并优化登录排版",
+  "hero_tagline": "新员工自主注册默认以手机号为初始昵称，支持手机端修改姓名后管理后台与通讯录实时自动同步",
   "is_force": false,
   "packages": {
     "android": "EnpuIM-Android.apk",
@@ -13,6 +13,17 @@
     "macos_intel": "EnpuIM-macOS-x64.dmg"
   },
   "releases": [
+    {
+      "version": "1.5.12",
+      "version_code": 23,
+      "date": "2026-12-30",
+      "title": "新员工自主注册默认以手机号为昵称并支持改名后台自动同步",
+      "is_force": false,
+      "notes": [
+        "规范新员工自主注册初始昵称：员工在手机端自主注册账号时，系统默认将初始昵称设为申请注册的手机号码（不再随机分配网名），并自动归入企业组织架构。",
+        "打通聊天端与管理后台姓名实时双向同步：员工在手机 App 或电脑端修改个人昵称后，OA 管理后台「用户与组织权限」与全员「企业通讯录」自动同步最新姓名，无需管理员手动点击同步。"
+      ]
+    },
     {
       "version": "1.5.11",
       "version_code": 22,

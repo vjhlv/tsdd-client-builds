@@ -7,6 +7,11 @@
 - 升级 `server/oa/enpu_oa/routers/release_router.py` 与 `app.py`：新增 `common_version_router` 接管 `/v1/common/appversion/*/*` 与 `/v1/common/updater/*/*`（同步更新 `Caddyfile.template` 与 `install.sh`），严格按语义化版本号比大小并从下载目录真实 `.apk`/`.ipa` 自动提取并缓存客户端真实版本号，保证 `app_version` 与 `update_desc` 严格一致；同步优化 `clients/android_oa/EnpuOaManager.kt` 避免未来非强制更新双重弹窗。
 - `server/install.sh` 保留已有 `OA_HOTFIX_CLIENT_BASE` 配置项，并在 `server/oa/tests/test_release_management.py` 与 `test_debian13_physical_rehearsal.py` 补充防降级弹窗回归测试。
 
+## v1.5.12 (2026-12-30) · 新员工自主注册默认以手机号为昵称并支持改名后台自动同步
+- 新增 `im_user_hook_router` 透明代理钩子并接入 Caddy：`POST /v1/user/register` 未填姓名时自动将初始昵称设为申请注册的手机号码（避免 TangSengDaoDao 随机分配花名），注册成功后立即建档入库企业组织架构；`PUT /v1/user/current` 修改昵称后立即失效鉴权缓存并同步至 `enpu_org_member`。
+- 升级 `org_service.py` 同库用户对账机制：`sync_users_from_tsdd_mysql` 支持同步更新已存在员工的 IM 昵称，`GET /v1/oa/org/members` 查询前执行轻量节流对账（`auto_reconcile_im_users_throttled`），实现员工手机端改名与管理员后台改名双向一致。
+- 同步更新 `server/scripts/create-user.sh` 默认昵称为注册手机号，补充单元测试与 Caddy 渲染断言。
+
 ## v1.5.10 (2026-12-30) · 修复登录界面排版错位与网页端误弹版本升级窗口
 - 修复网页端与电脑桌面端登录界面排版错位：为 `.wk-login-content-phonelogin` 与 `.wk-login-content-form` 增加居中宽度约束（`340px` / `320px`），解决宽屏下密码框、「显示」按钮及「记住密码 / 自动登录」勾选框左右贴边裂开的问题；同步补齐深色模式样式并修复手机窄屏下工作台容器 `left` / `bottom` 偏移。
 - 修复误弹「发现新版本」弹窗与按钮隐形问题：`EnpuOaBridge` 移除登录前抢跑弹窗，网页端不再自动弹升级框，桌面端仅在管理员开启强制更新时弹拦截窗（普通更新交由原生 `electron-updater` 统一提示），并将「稍后提醒」改为高对比度 `.enpu-update-secondary-btn` 样式。

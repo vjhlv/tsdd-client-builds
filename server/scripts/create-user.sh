@@ -25,7 +25,7 @@ source "${ENV_FILE}"
 set +a
 
 SMS_CODE="${TS_SMSCODE:-886699}"
-NAME_VAL="${NICKNAME:-员工${PHONE: -4}}"
+NAME_VAL="${NICKNAME:-${PHONE}}"
 
 # 调用本地业务 API 注册用户（TangSengDaoDao /v1/user/register 接口）
 PAYLOAD="$(python3 -c 'import json,sys; print(json.dumps({
