@@ -521,7 +521,7 @@
 </svg>
 
       <span class="brand-title">恩普内部通信 · IT 运维部署、迁移与排障手册</span>
-      <span class="ver-pill">v1.5.8</span>
+      <span class="ver-pill">v1.5.9</span>
     </div>
     <div class="top-actions">
       
@@ -564,7 +564,7 @@
           <h1>05 - 恩普内部通信（EnpuIM v1.5.1）IT 运维部署、迁移与排障手册</h1>
           <div class="hero-meta">
             <span>📘 单文件离线图文版（图片全部内嵌，离线秒开）</span>
-            <span>🕒 生成时间：2026-12-30 09:29 UTC+8</span>
+            <span>🕒 生成时间：2026-12-30 11:43 UTC+8</span>
             <span>✅ 内嵌零外网依赖高清矢量架构图</span>
           </div>
         </div>
@@ -576,7 +576,7 @@
 <h2 id="一全栈技术架构与服务组件端口清单">一、全栈技术架构与服务组件端口清单</h2>
 <h3 id="11-系统服务拓扑">1.1 系统服务拓扑</h3>
 <div class="diagram-card">
-<div class="diagram-title">恩普内部通信（EnpuIM v1.5.8）全栈私有化服务与端口拓扑</div>
+<div class="diagram-title">恩普内部通信（EnpuIM v1.5.9）全栈私有化服务与端口拓扑</div>
 <svg class="diagram-svg" viewBox="0 0 1040 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="全栈服务拓扑">
   <defs>
     <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -698,7 +698,7 @@ sudo mkdir -p /data/enpu-miniodata /data/enpu-backups /opt/tsdd
 sudo ln -sfn /data/enpu-miniodata /opt/tsdd/miniodata
 sudo ln -sfn /data/enpu-backups /opt/tsdd-backups</code></pre></div><div class="sub-li">• <strong>效果</strong>：MySQL、Redis、WuKongIM 高频随机读写全部落在高速 SSD 上；聊天图片/视频/文件附件（MinIO）与每日备份包全部自动落在 4TB SAS RAID 1 机械阵列上，既快又省空间。</div></li><li><strong>机房供电、硬件监控与物理机专题蓝图</strong>：<div class="sub-li">• 若服务器为 <strong>800W 单电源</strong>，请务必为机柜配备带 USB 通信口的 <strong>UPS 不间断电源</strong>（配置市电中断 5 分钟后优雅停库关机），并配合 <code>server/scripts/ops-watchdog.sh</code> 每 5 分钟巡检 RAID1/SMART/UPS 状态直推管理员聊天窗口；</div><div class="sub-li">• 2U 机架服务器风扇噪音大，需放置于独立弱电间/机房并保证通风散热；</div><div class="sub-li">• 完整的 BIOS/iBMC 隔离、EP400 分区、Debian 13 装机、25MB UDP 调优、企业防火墙 NAT/Hairpin 回流及 30 分钟割接 SOP，请直接按 <a href="./06-物理服务器Debian13上线演练与网络安全方案.html"><strong>《06 - 物理服务器（Debian 13）上线演练与网络安全方案》</strong></a> 执行。</div></li></ol>
 <h3 id="23-公网-ip-与上行带宽要求">2.3 公网 IP 与上行带宽要求</h3>
-<ul><li><strong>公网 IP</strong>：本地机房部署必须向运营商申请 <strong>固定公网 IP</strong>（否则出差员工用手机 4G/5G 无法连接；注意国内普通家庭/商宽默认封禁 <code>80/443</code> 入站端口，正式环境需使用企业专线或云托管节点）。</li><li><strong>上行带宽测算（关键！）</strong>：多人视频会议与屏幕共享主要消耗服务器<strong>公网上行带宽</strong>（非下行）：<div class="sub-li">• 单聊 1v1 音视频：约 <code>0.5 ~ 1.5 Mbps</code>；</div><div class="sub-li">• 10~25 人高清视频会议 + 1080p 屏幕共享：建议稳定公网上行带宽 <strong>≥ 30 Mbps ~ 50 Mbps</strong>。</div></li></ul>
+<ul><li><strong>公网 IP</strong>：本地机房部署必须向运营商申请 <strong>固定公网 IP</strong>（否则出差员工用手机 4G/5G 无法连接；注意国内部分运营商默认封禁 <code>80/443</code> 入站端口，此时可通过 <code>server/install.sh --https-port 8443 --tls-cert &lt;fullchain&gt; --tls-key &lt;privkey&gt;</code> 搭配 Cloudflare DNS-01 通配符证书启用 <code>:8443</code> 公网直连，并在独立子域如 <code>chat.hbepyy.com</code> 上配置 302 免端口跳转）。</li><li><strong>上行带宽测算（关键！）</strong>：多人视频会议与屏幕共享主要消耗服务器<strong>公网上行带宽</strong>（非下行）：<div class="sub-li">• 单聊 1v1 音视频：约 <code>0.5 ~ 1.5 Mbps</code>；</div><div class="sub-li">• 10~25 人高清视频会议 + 1080p 屏幕共享：建议稳定公网上行带宽 <strong>≥ 30 Mbps ~ 50 Mbps</strong>。</div></li></ul>
 <h3 id="24-云安全组-企业路由器端口映射必开清单">2.4 云安全组 / 企业路由器端口映射必开清单</h3>
 <div class="table-wrap"><table><thead><tr><th>端口</th><th>协议</th><th>方向</th><th>用途说明</th><th>必须开放</th></tr></thead><tbody><tr><td><code>80</code></td><td>TCP</td><td>入站</td><td>Let&#x27;s Encrypt 自动签发/续期 HTTPS 证书与 HTTP 跳 HTTPS</td><td><strong>必须</strong></td></tr><tr><td><code>443</code></td><td>TCP + UDP</td><td>入站</td><td>网页端、OA 后台、下载站、API、MinIO 文件、WSS 聊天与 HTTP/3</td><td><strong>必须</strong></td></tr><tr><td><code>5100</code></td><td>TCP</td><td>入站</td><td>Android / iOS 原生手机客户端长连接消息通道</td><td><strong>必须</strong></td></tr><tr><td><code>3478</code></td><td>TCP + UDP</td><td>入站</td><td><code>coturn</code> STUN/TURN 音视频穿透与中继</td><td><strong>音视频必须</strong></td></tr><tr><td><code>7881</code></td><td>TCP</td><td>入站</td><td>LiveKit SFU 多人会议 RTC over TCP 弱网穿透端口</td><td><strong>多人会议必须</strong></td></tr><tr><td><code>49160-49600</code></td><td>UDP</td><td>入站</td><td>WebRTC TURN 媒体中继动态端口段</td><td><strong>音视频必须</strong></td></tr><tr><td><code>50000-50200</code></td><td>UDP</td><td>入站</td><td>LiveKit SFU 多人语音、视频与屏幕共享直连媒体端口段</td><td><strong>多人会议必须</strong></td></tr><tr><td><code>22</code></td><td>TCP</td><td>入站</td><td>SSH 运维管理（强烈建议限制仅允许管理员固定 IP 访问）</td><td>按需</td></tr></tbody></table></div>
 <hr class="sec-divider" />

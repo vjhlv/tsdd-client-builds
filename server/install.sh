@@ -40,6 +40,9 @@ SKIP_SWAP=0
 FORCE_REINIT_ENV=0
 USE_INTERNAL_TLS=0
 INTERNAL_TLS_FLAG=0
+HTTPS_PORT="443"
+TLS_CERT_FILE=""
+TLS_KEY_FILE=""
 
 log()  { printf "\033[1;34m[EnpuIM]\033[0m %s\n" "$*"; }
 ok()   { printf "\033[1;32m[  OK  ]\033[0m %s\n" "$*"; }
@@ -76,6 +79,9 @@ usage() {
   --github-proxy <PREFIX>    指定 GitHub 下载加速代理前缀（如 https://gh-proxy.com/）
   --dry-run-render <DIR>     免 root 纯配置渲染演练模式：将渲染结果输出至 <DIR> 后立即退出
   --tls-internal             强制启用 Caddy 内置 Local CA 自签 HTTPS（纯内网单 IP 部署自动启用）
+  --https-port <PORT>        指定公网 HTTPS/WSS 监听端口（默认 443；运营商封禁 80/443 时可指定 8443 等）
+  --tls-cert <PATH>          指定外部签发的 TLS 证书 fullchain PEM 文件路径（需与 --tls-key 成对传入）
+  --tls-key <PATH>           指定外部签发的 TLS 私钥 PEM 文件路径（需与 --tls-cert 成对传入）
   --skip-swap                跳过 2GB Swap 自动创建
   --force-reinit-env         强制重新生成 .env（警告：会重置数据库/MinIO 密码！）
   -h, --help                 显示帮助信息
@@ -100,6 +106,9 @@ while [[ $# -gt 0 ]]; do
     --github-proxy)     GITHUB_PROXY="${2:-}"; shift 2 ;;
     --dry-run-render)   DRY_RUN_RENDER_DIR="${2:-}"; shift 2 ;;
     --tls-internal)     INTERNAL_TLS_FLAG=1; shift ;;
+    --https-port)       HTTPS_PORT="${2:-}"; shift 2 ;;
+    --tls-cert)         TLS_CERT_FILE="${2:-}"; shift 2 ;;
+    --tls-key)          TLS_KEY_FILE="${2:-}"; shift 2 ;;
     --skip-swap)        SKIP_SWAP=1; shift ;;
     --force-reinit-env) FORCE_REINIT_ENV=1; shift ;;
     -h|--help)          usage; exit 0 ;;
@@ -116,6 +125,28 @@ fi
 if [[ "${IS_DRY_RUN}" -eq 0 ]]; then
   [[ "${EUID}" -eq 0 ]] || err "请使用 root 权限或 sudo 运行本脚本（配置渲染演练可使用 --dry-run-render <输出目录>）！"
 fi
+
+if ! [[ "${HTTPS_PORT}" =~ ^[0-9]+$ ]] || (( HTTPS_PORT < 1 || HTTPS_PORT > 65535 )); then
+  err "--https-port 参数无效：${HTTPS_PORT}（需为 1~65535 整数）"
+fi
+
+if [[ -n "${TLS_CERT_FILE}" || -n "${TLS_KEY_FILE}" ]]; then
+  [[ -n "${TLS_CERT_FILE}" && -n "${TLS_KEY_FILE}" ]] || err "--tls-cert 与 --tls-key 必须成对同时指定！"
+  if [[ "${IS_DRY_RUN}" -eq 0 ]]; then
+    [[ -r "${TLS_CERT_FILE}" ]] || err "--tls-cert 文件不存在或不可读：${TLS_CERT_FILE}"
+    [[ -r "${TLS_KEY_FILE}" ]] || err "--tls-key 文件不存在或不可读：${TLS_KEY_FILE}"
+  fi
+fi
+
+append_port_if_needed() {
+  local host="$1"
+  local port="$2"
+  if [[ "${port}" != "443" && "${host}" != *:* ]]; then
+    printf "%s:%s" "${host}" "${port}"
+  else
+    printf "%s" "${host}"
+  fi
+}
 
 rand_alnum() {
   local len="${1:-20}"
@@ -357,10 +388,21 @@ render_caddyfile() {
   local api_addr="${API_DOMAIN}"
   local minio_addr="${MINIO_DOMAIN}"
 
-  # 纯 IP、含端口或显式 --tls-internal 时均强制使用 https:// 前缀 + tls internal
-  if [[ "${use_internal}" -eq 1 ]] || is_ipv4_literal "${WEB_DOMAIN%%:*}" || [[ "${ADMIN_DOMAIN}" == *:* ]] || [[ "${MINIO_DOMAIN}" == *:* ]]; then
+  # 仅在纯 IP 或显式 --tls-internal 时启用 tls internal（不得因多域名带 :8443 等非标端口误切为自签证书）
+  if [[ "${use_internal}" -eq 1 ]] || is_ipv4_literal "${WEB_DOMAIN%%:*}"; then
     use_internal=1
     tls_directive=$'\ttls internal'
+    [[ "${web_addr}" != https://* && "${web_addr}" != http://* ]] && web_addr="https://${web_addr}"
+    [[ "${admin_addr}" != https://* && "${admin_addr}" != http://* ]] && admin_addr="https://${admin_addr}"
+    [[ "${api_addr}" != https://* && "${api_addr}" != http://* ]] && api_addr="https://${api_addr}"
+    [[ "${minio_addr}" != https://* && "${minio_addr}" != http://* ]] && minio_addr="https://${minio_addr}"
+  elif [[ -n "${TLS_CERT_FILE}" && -n "${TLS_KEY_FILE}" ]]; then
+    tls_directive=$'\ttls '"${TLS_CERT_FILE} ${TLS_KEY_FILE}"
+  fi
+
+  local global_tls_opts=""
+  if [[ "${HTTPS_PORT}" != "443" || -n "${TLS_CERT_FILE}" || "${WEB_DOMAIN}" == *:* ]]; then
+    global_tls_opts=$'\tauto_https disable_redirects'
     [[ "${web_addr}" != https://* && "${web_addr}" != http://* ]] && web_addr="https://${web_addr}"
     [[ "${admin_addr}" != https://* && "${admin_addr}" != http://* ]] && admin_addr="https://${admin_addr}"
     [[ "${api_addr}" != https://* && "${api_addr}" != http://* ]] && api_addr="https://${api_addr}"
@@ -505,10 +547,12 @@ EOF
 
   sed \
     -e "s|__ACME_EMAIL__|${ACME_EMAIL}|g" \
-    -e "s|__WEB_DOMAIN__|${WEB_DOMAIN}|g" \
-    -e "s|__ADMIN_DOMAIN__|${ADMIN_DOMAIN}|g" \
-    -e "s|__API_DOMAIN__|${API_DOMAIN}|g" \
-    -e "s|__MINIO_DOMAIN__|${MINIO_DOMAIN}|g" \
+    -e "s|__GLOBAL_TLS_OPTS__|${global_tls_opts}|g" \
+    -e "s|__SITE_TLS_DIRECTIVE__|${tls_directive}|g" \
+    -e "s|__WEB_DOMAIN__|${web_addr}|g" \
+    -e "s|__ADMIN_DOMAIN__|${admin_addr}|g" \
+    -e "s|__API_DOMAIN__|${api_addr}|g" \
+    -e "s|__MINIO_DOMAIN__|${minio_addr}|g" \
     "${SCRIPT_DIR}/caddy/Caddyfile.template" > "${target_file}"
 }
 
@@ -592,11 +636,11 @@ if [[ "${USE_INTERNAL_TLS}" -eq 1 && -z "${API_DOMAIN_OVERRIDE}" && "${BASE_DOMA
   ADMIN_DOMAIN="${ADMIN_DOMAIN_OVERRIDE:-${PUBLIC_IP}:8443}"
   MINIO_DOMAIN="${MINIO_DOMAIN_OVERRIDE:-${PUBLIC_IP}:9443}"
 else
-  WEB_DOMAIN="${WEB_DOMAIN_OVERRIDE:-${BASE_DOMAIN}}"
-  ADMIN_DOMAIN="${ADMIN_DOMAIN_OVERRIDE:-admin.${BASE_DOMAIN}}"
-  API_DOMAIN="${API_DOMAIN_OVERRIDE:-api.${BASE_DOMAIN}}"
-  MINIO_DOMAIN="${MINIO_DOMAIN_OVERRIDE:-minio.${BASE_DOMAIN}}"
-  WS_DOMAIN="${WS_DOMAIN_OVERRIDE:-${WEB_DOMAIN}}"
+  WEB_DOMAIN="$(append_port_if_needed "${WEB_DOMAIN_OVERRIDE:-${BASE_DOMAIN}}" "${HTTPS_PORT}")"
+  ADMIN_DOMAIN="$(append_port_if_needed "${ADMIN_DOMAIN_OVERRIDE:-admin.${BASE_DOMAIN}}" "${HTTPS_PORT}")"
+  API_DOMAIN="$(append_port_if_needed "${API_DOMAIN_OVERRIDE:-api.${BASE_DOMAIN}}" "${HTTPS_PORT}")"
+  MINIO_DOMAIN="$(append_port_if_needed "${MINIO_DOMAIN_OVERRIDE:-minio.${BASE_DOMAIN}}" "${HTTPS_PORT}")"
+  WS_DOMAIN="$(append_port_if_needed "${WS_DOMAIN_OVERRIDE:-${WEB_DOMAIN_OVERRIDE:-${BASE_DOMAIN}}}" "${HTTPS_PORT}")"
 fi
 
 log "目标部署规划："
@@ -686,6 +730,9 @@ if [[ "${IS_DRY_RUN}" -eq 0 && -f "${ENV_FILE}" && "${FORCE_REINIT_ENV}" -eq 0 ]
   SAVED_COTURN_EXTERNAL_IP="${COTURN_EXTERNAL_IP}"
   SAVED_USE_INTERNAL_TLS="${USE_INTERNAL_TLS}"
   SAVED_ADMIN_DOMAIN="${ADMIN_DOMAIN}"
+  SAVED_HTTPS_PORT="${HTTPS_PORT}"
+  SAVED_TLS_CERT_FILE="${TLS_CERT_FILE}"
+  SAVED_TLS_KEY_FILE="${TLS_KEY_FILE}"
   set -a
   # shellcheck disable=SC1090
   source "${ENV_FILE}"
@@ -694,6 +741,9 @@ if [[ "${IS_DRY_RUN}" -eq 0 && -f "${ENV_FILE}" && "${FORCE_REINIT_ENV}" -eq 0 ]
   COTURN_EXTERNAL_IP="${SAVED_COTURN_EXTERNAL_IP}"
   USE_INTERNAL_TLS="${SAVED_USE_INTERNAL_TLS}"
   ADMIN_DOMAIN="${SAVED_ADMIN_DOMAIN}"
+  HTTPS_PORT="${SAVED_HTTPS_PORT}"
+  TLS_CERT_FILE="${SAVED_TLS_CERT_FILE}"
+  TLS_KEY_FILE="${SAVED_TLS_KEY_FILE}"
   ADMIN_PWD="${ADMIN_PWD:-${TS_ADMINPWD:-}}"
   SMS_CODE="${TS_SMSCODE:-${SMS_CODE}}"
 fi
@@ -721,6 +771,9 @@ EXTERNAL_IP=${PUBLIC_IP}
 LAN_IP=${LAN_IP}
 COTURN_EXTERNAL_IP=${COTURN_EXTERNAL_IP}
 USE_INTERNAL_TLS=${USE_INTERNAL_TLS}
+HTTPS_PORT=${HTTPS_PORT}
+TLS_CERT_FILE=${TLS_CERT_FILE}
+TLS_KEY_FILE=${TLS_KEY_FILE}
 ADMIN_DOMAIN=${ADMIN_DOMAIN}
 MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
 MYSQL_DATABASE=${MYSQL_DATABASE}
@@ -1067,10 +1120,10 @@ cat <<EOF
   配置文件位置 : ${ENV_FILE}（权限 600，请妥善保管）
 --------------------------------------------------------------------------------
   请在路由器端口映射 / 防火墙放行以下入站端口：
-    - 80/tcp                (HTTPS 证书自动签发与 HTTP 跳转)
-    - 443/tcp               (HTTPS 网页端 / API / WSS / RTC信令 / LiveKit WSS / 下载站)
-    - 443/udp               (HTTP/3 QUIC，可选推荐)
-    - 8443/tcp              (单 IP 模式底层管理后台 HTTPS)
+    - 80/tcp                (标准 443 模式 HTTPS 证书自动签发与 HTTP 跳转；非标端口 DNS-01 模式可不放行)
+    - ${HTTPS_PORT}/tcp               (HTTPS 网页端 / API / WSS / RTC信令 / LiveKit WSS / 下载站)
+    - ${HTTPS_PORT}/udp               (HTTP/3 QUIC，可选推荐)
+    - 8443/tcp              (单 IP 模式底层管理后台 HTTPS 或自定义非标 HTTPS 端口)
     - 9443/tcp              (单 IP 模式 MinIO 对象存储 HTTPS)
     - 5100/tcp              (Android / iOS 原生客户端长连接消息通道)
     - 3478/tcp+udp          (WebRTC STUN/TURN 语音与视频通话打洞与中继)

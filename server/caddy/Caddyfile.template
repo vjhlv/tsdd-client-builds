@@ -3,6 +3,7 @@
 # 纯内网单 IP/单域名合并模式（WEB_DOMAIN == API_DOMAIN 或 --tls-internal）由 server/install.sh 动态渲染统一主站块。
 {
 	email __ACME_EMAIL__
+__GLOBAL_TLS_OPTS__
 }
 
 # 公共安全加固片段（移除指纹、基础响应头、屏蔽敏感扫描路径与合理请求体上限）
@@ -27,6 +28,7 @@
 
 # Web 主站点：刻意不配置防内嵌响应头，确保桌面端 Electron 与移动端 WebView 正常通过 <iframe> 加载 /oa-web/ 和 /rtc-web/
 __WEB_DOMAIN__ {
+__SITE_TLS_DIRECTIVE__
 	import enpu_security
 	encode zstd gzip
 
@@ -84,6 +86,7 @@ __WEB_DOMAIN__ {
 }
 
 __ADMIN_DOMAIN__ {
+__SITE_TLS_DIRECTIVE__
 	import enpu_security
 	encode zstd gzip
 
@@ -106,8 +109,10 @@ __ADMIN_DOMAIN__ {
 }
 
 __API_DOMAIN__ {
+__SITE_TLS_DIRECTIVE__
 	import enpu_security
-	header X-Frame-Options "DENY"
+	@api_non_embed not path /oa-web* /rtc-web*
+	header @api_non_embed X-Frame-Options "DENY"
 	encode zstd gzip
 
 	handle_path /_dicebear/* {
@@ -160,6 +165,7 @@ __API_DOMAIN__ {
 }
 
 __MINIO_DOMAIN__ {
+__SITE_TLS_DIRECTIVE__
 	header -Server
 	header X-Content-Type-Options "nosniff"
 	reverse_proxy 127.0.0.1:9000

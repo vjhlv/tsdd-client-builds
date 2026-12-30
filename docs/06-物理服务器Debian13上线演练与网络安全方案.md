@@ -19,6 +19,10 @@
 
 ---
 
+> **运营商封禁 80/443 实战方案（v1.5.9 已内置支持）**：若机房运营商默认封禁入站 `80/443` 且不予放开，可使用 Cloudflare DNS-01 签发 Let's Encrypt 通配符证书（`im.<域名>` + `*.im.<域名>`），保持 `im` / `api.im` / `admin.im` / `minio.im` 4 条解析为 **DNS Only（灰色云朵）** 以确保国内直连低延迟，并执行：
+> `sudo bash server/install.sh --ip <公网IP> --lan-ip <内网IP> --domain im.<域名> --https-port 8443 --tls-cert /etc/caddy/certs/im.<域名>.crt --tls-key /etc/caddy/certs/im.<域名>.key --email ops@<域名>`
+> 可在独立跳转域名 `chat.<域名>` 上开启 Cloudflare 代理并配置 302 跳转至 `https://im.<域名>:8443`，兼顾免端口访问入口与直连性能。
+
 ## 一、本次物理机上线模拟演练总结（揪出并已修复的 7 大真实隐患对照表）
 
 在物理机到货前，我们对浪潮 NF5280M5（32GB 内存 + 480G SSD + 4TB SAS×2 RAID1 + Debian 13）进行了端到端全链路自动化部署、NAT 双 IP 穿透、软链热备、防攻击压测与硬件故障混沌演练，提前揪出并根治了以下 **7 大真实生产隐患**：

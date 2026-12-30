@@ -2,6 +2,11 @@
 
 > 本文件与根目录 [`RELEASE.json`](./RELEASE.json) 保持同步，五端客户端构建、在线检查更新接口及下载中心更新记录均统一以 `RELEASE.json` 为单一权威数据源。
 
+## v1.5.9 (2026-12-30) · 公网专线直连正式版（im.hbepyy.com:8443）与全平台六端绿锁证书升级
+- 全面切换至企业自有物理服务器公网专线直连（`https://im.hbepyy.com:8443`），适配运营商机房 80/443 入站封锁环境；全平台六端客户端均已按 `https://api.im.hbepyy.com:8443` 重新编译，开箱直连无需手动输入端口。
+- 启用 Cloudflare DNS-01 签发的 Let's Encrypt 真实通配符 TLS 证书（`im.hbepyy.com` / `*.im.hbepyy.com`），并配置免端口快捷跳转域名 `https://chat.hbepyy.com`。
+- 升级 `server/install.sh` 与 `server/caddy/Caddyfile.template`：新增 `--https-port`、`--tls-cert`、`--tls-key` 与 `auto_https disable_redirects` 支持，避免多域名非标端口误切为 `tls internal`；修正 `api.` 子域 `X-Frame-Options` 为 `@api_non_embed not path /oa-web* /rtc-web*` 以保护桌面端 `<iframe>` 嵌套；`ops-watchdog.sh` 新增巡检 `/etc/caddy/certs/*.crt` 到期预警。
+
 ## v1.5.8 (2026-12-30) · 正式域名（im.hbepyy.com）全平台六端发行版与公网/内网证书无缝兼容
 - 预编译发布指向企业正式域名（`im.hbepyy.com` / `api.im.hbepyy.com`）的全平台六端安装包（Android / iOS / Windows 10-11 / Windows 7 / macOS Apple Silicon / macOS Intel），服务器绑定公网 IP 后即可开箱使用。
 - 优化 `clients/ios_oa/EnpuOaManager.m` 与 `clients/ios_rtc/EnpuRtcManager.m` 证书校验策略：`SecTrustSetAnchorCertificatesOnly` 调整为 `false`（校验失败时重置默认锚点），同时兼容 Let's Encrypt 正式证书与企业内网根证书。

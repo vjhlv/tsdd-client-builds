@@ -1,8 +1,8 @@
 {
-  "current_version": "1.5.8",
-  "version_code": 19,
+  "current_version": "1.5.9",
+  "version_code": 20,
   "release_date": "2026-12-30",
-  "hero_tagline": "正式域名（im.hbepyy.com）全平台六端发行版，优化公网与内网证书无缝切换及网关安全防护",
+  "hero_tagline": "企业公网专线直连正式版（im.hbepyy.com:8443），内置公网可信证书与全平台六端高速直连",
   "is_force": false,
   "packages": {
     "android": "EnpuIM-Android.apk",
@@ -13,6 +13,18 @@
     "macos_intel": "EnpuIM-macOS-x64.dmg"
   },
   "releases": [
+    {
+      "version": "1.5.9",
+      "version_code": 20,
+      "date": "2026-12-30",
+      "title": "公网专线直连正式版（im.hbepyy.com:8443）与全平台六端绿锁证书升级",
+      "is_force": false,
+      "notes": [
+        "全面切换至企业自有物理服务器公网专线直连（https://im.hbepyy.com:8443），适配运营商机房 80/443 封锁环境，全平台六端客户端（Android / iOS / Windows 10-11 / Windows 7 / macOS Apple Silicon / macOS Intel）均已内置新服务地址，员工安装即用无需手动填端口。",
+        "通过 Cloudflare DNS-01 签发 Let's Encrypt 真实受信任通配符 TLS 证书（im.hbepyy.com / *.im.hbepyy.com），浏览器与各端原生绿锁信任，零自签证书警告；同步提供免端口快捷跳转入口 https://chat.hbepyy.com。",
+        "增强服务端部署脚本与监控：install.sh 新增 --https-port 与 --tls-cert / --tls-key 外部证书支持（关闭 auto_https 端口 80 依赖），修复 api. 子域下 /oa-web/ 与 /rtc-web/ 的 iframe 嵌入响应头兼容性，并将 /etc/caddy/certs 纳入 ops-watchdog.sh 证书到期巡检。"
+      ]
+    },
     {
       "version": "1.5.8",
       "version_code": 19,

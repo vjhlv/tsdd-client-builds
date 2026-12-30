@@ -525,6 +525,65 @@ class TestScenario2InspurNF5280M5DryRunRender:
         assert "denied-peer-ip=127.0.0.0-127.255.255.255" in turn_text
         assert "denied-peer-ip=169.254.0.0-169.254.255.255" in turn_text
 
+    def test_dry_run_render_custom_https_port_8443_with_dns01_cert(self, tmp_path: Path) -> None:
+        """运营商封禁 80/443 时：使用 --https-port 8443 与 DNS-01 通配符证书应渲染真实 TLS 且保护 iframe。"""
+        out_dir = tmp_path / "rendered_8443_dns01"
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        res = run_git_bash(
+            [
+                to_bash_path(SERVER_DIR / "install.sh"),
+                "--dry-run-render",
+                to_bash_path(out_dir),
+                "--ip",
+                "120.211.62.218",
+                "--lan-ip",
+                "120.211.62.218",
+                "--domain",
+                "im.hbepyy.test",
+                "--https-port",
+                "8443",
+                "--tls-cert",
+                "/etc/caddy/certs/im.hbepyy.test.crt",
+                "--tls-key",
+                "/etc/caddy/certs/im.hbepyy.test.key",
+                "--email",
+                "ops@hbepyy.test",
+            ],
+            extra_env={"MOCK_MEM_MB": "32768"},
+        )
+        assert res.returncode == 0, f"8443 DNS-01 演练失败：\n{res.stdout}\n{res.stderr}"
+
+        env_text = find_rendered_file(out_dir, [".env"]).read_text(encoding="utf-8")
+        assert "USE_INTERNAL_TLS=0" in env_text
+        assert "HTTPS_PORT=8443" in env_text
+        assert "TS_EXTERNAL_WEBLOGINURL=https://im.hbepyy.test:8443" in env_text
+        assert "TS_EXTERNAL_BASEURL=https://api.im.hbepyy.test:8443" in env_text
+        assert "ADMIN_DOMAIN=admin.im.hbepyy.test:8443" in env_text
+        assert "TS_MINIO_DOWNLOADURL=https://minio.im.hbepyy.test:8443" in env_text
+        assert "WK_EXTERNAL_WSSADDR=wss://im.hbepyy.test:8443/ws" in env_text
+        assert "LIVEKIT_WS_URL=wss://api.im.hbepyy.test:8443/livekit" in env_text
+
+        caddy_text = find_rendered_file(out_dir, ["caddy/Caddyfile"]).read_text(encoding="utf-8")
+        caddy_active = strip_comments(caddy_text)
+        assert "auto_https disable_redirects" in caddy_active
+        assert "tls internal" not in caddy_active
+        assert "tls /etc/caddy/certs/im.hbepyy.test.crt /etc/caddy/certs/im.hbepyy.test.key" in caddy_active
+        for host in (
+            "https://im.hbepyy.test:8443",
+            "https://admin.im.hbepyy.test:8443",
+            "https://api.im.hbepyy.test:8443",
+            "https://minio.im.hbepyy.test:8443",
+        ):
+            assert f"{host} {{" in caddy_active, f"Caddyfile 缺少站点块 {host}"
+
+        blocks = parse_caddy_top_level_blocks(caddy_text)
+        web_block = strip_comments(find_caddy_block(blocks, "https://im.hbepyy.test:8443"))
+        assert "X-Frame-Options" not in web_block
+        api_block = strip_comments(find_caddy_block(blocks, "https://api.im.hbepyy.test:8443"))
+        assert "@api_non_embed not path /oa-web* /rtc-web*" in api_block
+        assert 'header @api_non_embed X-Frame-Options "DENY"' in api_block
+
 
 # ===========================================================================
 # 演练场景 3：RAID1 /data 软链接备份与字节级还原演练

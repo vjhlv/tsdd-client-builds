@@ -520,7 +520,13 @@ check_core_services() {
 }
 
 check_tls_certs() {
-  if [[ ! -d "$TLS_CERT_DIR" ]] || ! command -v openssl >/dev/null 2>&1; then
+  if ! command -v openssl >/dev/null 2>&1; then
+    return 0
+  fi
+  local cert_dirs=()
+  [[ -d "$TLS_CERT_DIR" ]] && cert_dirs+=("$TLS_CERT_DIR")
+  [[ -d "/etc/caddy/certs" && "$TLS_CERT_DIR" != "/etc/caddy/certs" ]] && cert_dirs+=("/etc/caddy/certs")
+  if (( ${#cert_dirs[@]} == 0 )); then
     return 0
   fi
   local cert end_date end_ts now_ts remain_days expiring=""
@@ -536,7 +542,7 @@ check_tls_certs() {
         expiring="${expiring} $(basename "$cert")(剩余${remain_days}天);"
       fi
     fi
-  done < <(find "$TLS_CERT_DIR" -type f -name '*.crt' 2>/dev/null || true)
+  done < <(find "${cert_dirs[@]}" -type f -name '*.crt' 2>/dev/null || true)
 
   if [[ -n "$expiring" ]]; then
     emit_fault "tls_cert" "[TLS 证书即将过期预警]" "检测到证书剩余有效期不足 ${CERT_WARN_DAYS} 天:${expiring}，请检查 Caddy ACME 续签日志。"
