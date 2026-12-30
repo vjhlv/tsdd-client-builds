@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>06 - 恩普内部通信（EnpuIM v1.5.1）物理服务器（Debian 13）上线演练与网络安全方案</title>
+  <title>06 - 恩普内部通信（EnpuIM v1.5.9）物理服务器（Debian 13）上线演练与网络安全方案</title>
   <style>
     :root {
       --primary: #4A90E2;
@@ -547,7 +547,7 @@
 <a class="toc-item lvl-3" href="#32-执行方式支持先---dry-run-预演再实机落地">3.2 执行方式（支持先 --dry-run 预演再实机落地）</a>
 <a class="toc-item lvl-2" href="#四企业本地机房三大网络架构方案含架构图与端口映射表">四、企业本地机房三大网络架构方案（含架构图与端口映射表）</a>
 <a class="toc-item lvl-3" href="#41-方案-a首选-企业固定公网-ip-出口防火墙端口映射-dmz">4.1 方案 A（首选 · 企业固定公网 IP + 出口防火墙端口映射 / DMZ）</a>
-<a class="toc-item lvl-3" href="#42-方案-b兜底-运营商封禁-80443-或动态公网-ip">4.2 方案 B（兜底 · 运营商封禁 80/443 或动态公网 IP）</a>
+<a class="toc-item lvl-3" href="#42-方案-b运营商封禁-80443-或无固定公网-ip-的两套实战方案">4.2 方案 B：运营商封禁 80/443 或无固定公网 IP 的两套实战方案</a>
 <a class="toc-item lvl-3" href="#43-方案-c纯内网隔离-政企-vpn-专网模式">4.3 方案 C（纯内网隔离 / 政企 VPN 专网模式）</a>
 <a class="toc-item lvl-2" href="#五五层纵深安全与防攻击体系">五、五层纵深安全与防攻击体系</a>
 <a class="toc-item lvl-3" href="#51-第-1-层l3l4-最小端口暴露-docker-docker-user-防绕过">5.1 第 1 层：L3/L4 最小端口暴露 + Docker DOCKER-USER 防绕过</a>
@@ -568,10 +568,10 @@
     <main class="main-wrap">
       <article class="doc-sheet">
         <div class="hero-head">
-          <h1>06 - 恩普内部通信（EnpuIM v1.5.1）物理服务器（Debian 13）上线演练与网络安全方案</h1>
+          <h1>06 - 恩普内部通信（EnpuIM v1.5.9）物理服务器（Debian 13）上线演练与网络安全方案</h1>
           <div class="hero-meta">
             <span>📘 单文件离线图文版（图片全部内嵌，离线秒开）</span>
-            <span>🕒 生成时间：2026-12-30 12:03 UTC+8</span>
+            <span>🕒 生成时间：2026-12-30 12:10 UTC+8</span>
             <span>✅ 内嵌零外网依赖高清矢量架构图</span>
           </div>
         </div>
@@ -762,8 +762,12 @@ sudo bash server/install.sh \
 <ul><li><strong>做法 1（强烈推荐）：公司内网 DNS 劫持（Split-Horizon DNS）</strong><div class="sub-li">• 在公司内网 DNS 服务器（如 <strong>Windows Server AD DNS</strong>、<strong>爱快/RouterOS 静态 DNS</strong>、<strong>华为/深信服 DNS 代理</strong> 或 <strong>dnsmasq</strong>）添加 4 条内网解析记录：</div><div class="sub-li">• <code>im.enpu.com</code> → <code>192.168.10.50</code></div><div class="sub-li">• <code>api.im.enpu.com</code> → <code>192.168.10.50</code></div><div class="sub-li">• <code>admin.im.enpu.com</code> → <code>192.168.10.50</code></div><div class="sub-li">• <code>minio.im.enpu.com</code> → <code>192.168.10.50</code></div><div class="sub-li">• <strong>效果</strong>：员工在公司连办公网时，所有文字、100MB 审批附件和 25 人视频会议全部走千兆局域网直连 <code>192.168.10.50</code>，丝滑零延迟；走出公司切 4G/5G 时自动走公网 DNS 访问 <code>203.0.113.88</code>，无缝切换且证书域名完全一致！</div><div class="sub-li">• <strong>验证命令</strong>（在办公电脑 CMD / 终端执行）：</div><div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code>nslookup im.enpu.com
 # 预期返回：Address: 192.168.10.50</code></pre></div></li><li><strong>做法 2（备选）：在出口防火墙开启 Hairpin NAT（NAT Loopback / 双向 NAT / 域内 NAT）</strong><div class="sub-li">• <strong>爱快 / OpenWrt / 华硕 / TP-Link 企业路由</strong>：在端口映射页面勾选「<strong>开启内网回流（NAT Loopback）</strong>」。</div><div class="sub-li">• <strong>华为 USG / 飞塔防火墙</strong>：除入向 DNAT 外，新增一条针对「源地址=<code>办公内网段</code>、目的地址=<code>192.168.10.50</code>」的源地址转换（Easy-IP / SNAT），使回包经防火墙正确转发回办公终端。</div></li></ul>
 <hr class="sec-divider" />
-<h3 id="42-方案-b兜底-运营商封禁-80443-或动态公网-ip">4.2 方案 B（兜底 · 运营商封禁 80/443 或动态公网 IP）</h3>
-<p><strong>适用条件</strong>：企业所在写字楼宽带/普通商宽默认封禁 <code>80/443</code> 入站端口，或者运营商只提供动态公网 IP / 仅大内网 NAT（无独立公网 IP）。</p>
+<h3 id="42-方案-b运营商封禁-80443-或无固定公网-ip-的两套实战方案">4.2 方案 B：运营商封禁 80/443 或无固定公网 IP 的两套实战方案</h3>
+<p><strong>适用条件</strong>：企业固定公网 IP 被运营商机房默认封禁 <code>80/443</code> 入站端口，或者仅拥有动态公网 IP / 大内网 NAT（无独立固定公网 IP）。</p>
+<h4 id="1方案-b1有固定公网-ip-但封-80443-首选公网直连">（1）方案 B1（有固定公网 IP 但封 <code>80/443</code> · 首选公网直连）</h4>
+<p>无需经过云服务器中转流量，零额外带宽瓶颈，国内直连延迟低于 <code>20ms</code>：</p>
+<ol><li>在服务器放行 <code>8443/tcp</code> 与 <code>8443/udp</code>（以及 <code>5100/tcp</code>、<code>3478/tcp+udp</code>、<code>7881/tcp</code>、<code>49160-49600/udp</code>、<code>50000-50200/udp</code>）；</li><li>通过 <strong>DNS-01</strong>（如 Cloudflare DNS API）签发真实受信任的 <strong>Let&#x27;s Encrypt 通配符证书</strong>（<code>im.enpu.com</code> + <code>*.im.enpu.com</code>），部署至 <code>/etc/caddy/certs/</code>（<code>root:caddy</code>，私钥 <code>0640</code>）；</li><li><strong>DNS 解析防绕行</strong>：在 Cloudflare 中将 <code>im</code>、<code>api.im</code>、<code>admin.im</code>、<code>minio.im</code> 4 条 <code>A</code> 记录保持为 <strong>仅 DNS（灰色云朵）</strong> 国内直连；如需免端口访问入口，仅在独立跳转域名（如 <code>chat.enpu.com</code>）开启橙色云朵代理并配置 <code>302</code> 跳转至 <code>https://im.enpu.com:8443</code>；</li><li>执行 <code>sudo bash server/install.sh --domain im.enpu.com --ip 203.0.113.88 --lan-ip 203.0.113.88 --https-port 8443 --tls-cert /etc/caddy/certs/im.enpu.com.crt --tls-key /etc/caddy/certs/im.enpu.com.key --email ops@enpu.com --skip-swap</code>，并使用 <code>api_url=&quot;https://api.im.enpu.com:8443&quot;</code> 编译全平台六端安装包。</li></ol>
+<h4 id="2方案-b2无固定公网-ip-轻量云入口-wireguard-四层隧道兜底">（2）方案 B2（无固定公网 IP · 轻量云入口 + WireGuard 四层隧道兜底）</h4>
 <p><strong>架构思路</strong>：保留现有 <strong>轻量云主机（2C2G）</strong> 作为纯公网流量入口，在云主机与本地浪潮 NF5280M5 之间建立加密 <strong>WireGuard 四层直通隧道</strong>（或 FRP）：</p>
 <ul><li><strong>免端口体验</strong>：员工依然访问标准 <code>https://im.enpu.com</code>，无需任何非标端口号；</li><li><strong>隐藏源站抗攻击</strong>：公网 DNS 仅指向云主机 IP，公司机房真实宽带 IP 完全不对外暴露，天然抵御针对企业宽带的直接扫描与攻击；</li><li><strong>计算与 4TB 存储留在机房</strong>：MySQL、WuKongIM、OA、MinIO 与 4TB RAID1 备份全部运行在公司本地浪潮物理机上，云主机仅做轻量加密转发。</li></ul>
 <h4 id="wireguard-隧道核心配置参考">WireGuard 隧道核心配置参考</h4>
@@ -839,7 +843,7 @@ sudo sshd -t &amp;&amp; sudo systemctl reload ssh
 <h3 id="53-第-3-层caddy-边缘网关防护与五端-iframe-兼容性铁律">5.3 第 3 层：Caddy 边缘网关防护与「五端 iframe 兼容性铁律」</h3>
 <p><code>server/caddy/Caddyfile.template</code> 已内置公共安全片段 <code>(enpu_security)</code> 并注入三大站点：</p>
 <ul><li><strong>隐藏指纹</strong>：<code>header -Server</code>，不向扫描器泄露服务器类型与版本号；</li><li><strong>安全响应头</strong>：<code>X-Content-Type-Options &quot;nosniff&quot;</code>、<code>Referrer-Policy &quot;strict-origin-when-cross-origin&quot;</code>、<code>Permissions-Policy &quot;camera=(self), microphone=(self), display-capture=(self), autoplay=(self)&quot;</code>（显式放行本域摄像头、麦克风与桌面屏幕共享权限）；</li><li><strong>扫描探针即时拦截</strong>：自动匹配 <code>/.env*</code>、<code>/.git*</code>、<code>/.svn*</code>、<code>/wp-admin*</code>、<code>/wp-login*</code>、<code>/phpmyadmin*</code>、<code>/*.php</code>、<code>/*.asp*</code> 直接返回 <code>HTTP 403</code>；</li><li><strong>请求体大小限制</strong>：<code>request_body { max_size 100MB }</code>，既满足日常审批附件与聊天文件上传，又防止超大请求体耗尽内存。</li></ul>
-<blockquote class="callout"><strong>极其关键的兼容性铁律（切勿误加！）</strong>：<br/><strong>严禁在主站站点块（如 <code>im.enpu.com</code>）设置 <code>X-Frame-Options: DENY</code> 或 <code>SAMEORIGIN</code>！</strong><br/>原因：Windows / macOS Electron 桌面端（运行在 <code>file://</code> 或本地源）以及 Android / iOS 原生 App 的 WebView 均通过 <code>&lt;iframe&gt;</code> 嵌套加载 <code>https://im.enpu.com/oa-web/</code>（工作台/审批/通讯录）与 <code>/rtc-web/</code>（多人会议室）。一旦主站下发 <code>X-Frame-Options</code>，桌面端与手机端工作台将立即白屏。仅 <code>api.im.enpu.com</code> 纯接口域名可安全附加 <code>X-Frame-Options &quot;DENY&quot;</code>。</blockquote>
+<blockquote class="callout"><strong>极其关键的兼容性铁律（切勿误加！）</strong>：<br/><strong>严禁在主站站点块（如 <code>im.enpu.com</code>）设置 <code>X-Frame-Options: DENY</code> 或 <code>SAMEORIGIN</code>！</strong><br/>原因：Windows / macOS Electron 桌面端（运行在 <code>file://</code> 或本地源）以及 Android / iOS 原生 App 的 WebView 均通过 <code>&lt;iframe&gt;</code> 嵌套加载 <code>https://im.enpu.com/oa-web/</code>（工作台/审批/通讯录）与 <code>/rtc-web/</code>（多人会议室）。一旦主站下发 <code>X-Frame-Options</code>，桌面端与手机端工作台将立即白屏。<code>api.im.enpu.com</code> 子域也已通过 <code>@api_non_embed not path /oa-web* /rtc-web*</code> 精准放行嵌套路径，仅对纯 API 接口附加 <code>X-Frame-Options &quot;DENY&quot;</code>。</blockquote>
 <h3 id="54-第-4-层应用层防爆破-宿主机-fail2ban-联动封禁">5.4 第 4 层：应用层防爆破 + 宿主机 <code>fail2ban</code> 联动封禁</h3>
 <ol><li><strong>OA 管理后台防暴力破解（<code>enpu-oa</code>）</strong>：<div class="sub-li">• <code>POST /v1/oa/auth/admin-login</code> 内置线程安全滑动窗口限流器：</div><div class="sub-li">• <strong>防 IP 伪造</strong>：仅当直连对端属于受信代理（默认 <code>127.0.0.1</code>、<code>::1</code>，可通过环境变量 <code>OA_TRUSTED_PROXIES</code> 扩展）时，才信任 <code>X-Forwarded-For</code> 第一跳 IP，彻底封堵攻击者伪造请求头绕过封禁；</div><div class="sub-li">• <strong>锁定策略</strong>：同一 IP 在 <code>OA_LOGIN_WINDOW_SECONDS</code>（默认 <code>300</code> 秒）内输错密码达 <code>OA_LOGIN_MAX_ATTEMPTS</code>（默认 <code>5</code> 次），自动锁定 <code>OA_LOGIN_LOCKOUT_SECONDS</code>（默认 <code>900</code> 秒 / 15 分钟），返回 <strong><code>HTTP 429 Too Many Requests</code></strong> 与 <code>Retry-After</code> 响应头；正确登录即自动清空该 IP 失败计数；</div><div class="sub-li">• <strong>结构化安全日志</strong>：输出 <code>[SECURITY][ADMIN_LOGIN_FAIL] ip=&lt;ip&gt; username=&lt;user&gt; locked=&lt;0|1&gt;</code>。</div></li><li><strong>RTC 音视频信令防刷（<code>enpu-rtc</code>）</strong>：<div class="sub-li">• 同一 IP 在 <code>60</code> 秒内无效 Token 鉴权失败达 <code>15</code> 次，本地直接返回 <code>HTTP 429</code> 锁定 <code>300</code> 秒（不再穿透打向 <code>tsdd-server</code>），并打印 <code>[SECURITY][RTC_AUTH_FAIL] ip=&lt;ip&gt;</code>；</div><div class="sub-li">• 单账号最大并发信令 WebSocket 连接数限制为 <code>RTC_MAX_CONNS_PER_UID=12</code>，防恶意连接耗尽内存。</div></li><li><strong>宿主机 <code>fail2ban</code> 自动内核级封禁</strong>：<div class="sub-li">• <code>optimize-and-harden-debian13.sh</code> 自动部署 <code>/etc/fail2ban/filter.d/enpu-oa-auth.conf</code>、<code>/etc/fail2ban/filter.d/enpu-rtc-auth.conf</code> 与 <code>/etc/fail2ban/jail.d/99-enpu-im.local</code>，实时监控 <code>systemd journal</code> 中的 <code>sshd</code>、<code>enpu-oa</code> 与 <code>enpu-rtc</code> 安全告警日志，达到阈值后直接在内核防火墙拉黑攻击者 IP。</div></li></ol>
 <h3 id="55-第-5-层大流量-ddos-应对建议与紧急处置-sop">5.5 第 5 层：大流量 DDoS 应对建议与紧急处置 SOP</h3>

@@ -20,8 +20,9 @@ flowchart LR
     CD -->|/v1/oa/* & /oa-web* :8096| OA["enpu-oa\n组织架构 / RBAC / 审批工作流引擎"]
     CD -->|api.* /v1/rtc/* :8095| RTC["enpu-rtc\n1v1 WebRTC 信令与 ICE 签发"]
     CD -->|minio.* :9000| MINIO["MinIO\n图片/文件/语音存储"]
-    C1 -.->|STUN/TURN :3478 & UDP 49160-49200| TURN["coturn\nNAT 穿透与媒体中继"]
-    C2 -.->|STUN/TURN :3478 & UDP 49160-49200| TURN
+    C1 -.->|STUN/TURN :3478 & UDP 49160-49600| TURN["coturn\nNAT 穿透与媒体中继"]
+    C2 -.->|STUN/TURN :3478 & UDP 49160-49600| TURN
+    CD -->|/livekit :7880| LK["enpu-livekit SFU\n25人多人会议与屏幕共享\nTCP :7881 / UDP 50000-50200"]
 
     API --> MYSQL["MySQL 8.0\n用户/群组/组织/审批台账"]
     API --> REDIS["Redis 7.2\n缓存/会话"]
@@ -36,12 +37,12 @@ flowchart LR
 ## 新服务器 3 步极速部署
 
 > 适用系统：Debian 11/12/13、Ubuntu 20.04/22.04/24.04（最低配置 **2 核 2G 内存 + 20GB 硬盘**）。
-> 部署前请在云厂商防火墙 / 安全组放行入站端口：**`80/tcp`、`443/tcp`、`443/udp`、`5100/tcp`、`3478/tcp+udp`（STUN/TURN）、`49160-49200/udp`（WebRTC 媒体中继）**。
+> 部署前请在云厂商防火墙 / 安全组放行入站端口：**`80/tcp`、`443/tcp`、`443/udp`（若运营商封禁 `80/443`，可改用 `--https-port 8443` 放行 `8443/tcp+udp` 搭配 DNS-01 证书）、`5100/tcp`、`3478/tcp+udp`（STUN/TURN）、`7881/tcp`（LiveKit RTC over TCP）、`49160-49600/udp`（WebRTC TURN 媒体中继）、`50000-50200/udp`（LiveKit 多人音视频媒体直连）**。
 
-### 五端 1v1 自建 WebRTC 音视频通话
+### 五端 1v1 与多人自建 WebRTC / LiveKit 音视频会议
 
-- **零第三方云依赖**：服务端自带轻量 `enpu-rtc`（WebSocket 信令 + 动态 HMAC-SHA1 TURN 临时凭证签发）与本地 `coturn` 中继，全链路私有化部署。
-- **五端互通**：Android、iOS、Windows、macOS、网页端均已内置单聊 1v1 实时语音与视频通话（含来电振铃、多端同步取消 `call.handled`、静音/扬声器/前后镜头切换及自动通话摘要记录）。
+- **零第三方云依赖**：服务端自带轻量 `enpu-rtc`（WebSocket 信令 + 动态 HMAC-SHA1 TURN 临时凭证签发）、`enpu-livekit`（开源 LiveKit SFU 零转码转发，最高支持 25 人同时参会与桌面屏幕共享）与本地 `coturn` 中继，全链路私有化部署。
+- **全端互通**：Android、iOS、Windows 10/11、Windows 7 兼容版、macOS（arm64/x64）、网页端均已内置单聊 1v1 与群聊多人实时语音/视频通话（含来电振铃、多端同步取消 `call.handled`、静音/扬声器/前后镜头切换及自动通话摘要记录）。
 
 ### 企业微信风审批工作流、组织架构与 RBAC 权限管理（`enpu-oa`）
 
@@ -67,6 +68,19 @@ git clone https://github.com/vjhlv/tsdd-client-builds.git /opt/enpu-im
 cd /opt/enpu-im
 sudo bash server/install.sh --domain im.enpu.com --email ops@enpu.com
 ```
+
+### 方式三：运营商封禁 80/443 或纯内网场景（v1.5.9+）
+
+- **固定公网 IP 封禁 `80/443`（非标端口 `:8443` + DNS-01 通配符证书直连）**：
+  ```bash
+  sudo bash server/install.sh --domain im.enpu.com --https-port 8443 \
+    --tls-cert /etc/caddy/certs/im.enpu.com.crt \
+    --tls-key /etc/caddy/certs/im.enpu.com.key --email ops@enpu.com
+  ```
+- **纯内网单 IP 免域名 HTTPS 部署**（自动启用 Caddy Local CA 并导出 `enpu-internal-ca.crt`）：
+  ```bash
+  sudo bash server/install.sh --ip 192.168.10.50 --lan-ip 192.168.10.50
+  ```
 
 ### 部署完成后验证与创建首批账号
 
@@ -112,4 +126,5 @@ sudo bash /opt/enpu-im/server/scripts/create-user.sh 13800000002 Enpu2026! 测�
 3. [03 - 日常运维、备份迁移与排障手册](docs/03-日常运维备份迁移与排障手册.md)
 4. [04 - 管理员与全端软件安装使用手册（业务管理与员工安装图文版）](docs/04-管理员与全端软件安装使用手册.md) · [单文件离线带图 HTML 版](docs/04-管理员与全端软件安装使用手册.html)
 5. [05 - IT 运维部署、迁移与排障手册（服务器与网络运维专版）](docs/05-IT运维部署迁移与排障手册.md) · [单文件离线带图 HTML 版](docs/05-IT运维部署迁移与排障手册.html)
-6. [方案B（雾光淡蓝）品牌视觉规范](brand/DESIGN-SPEC.md)
+6. [06 - 物理服务器（Debian 13）上线演练与网络安全方案](docs/06-物理服务器Debian13上线演练与网络安全方案.md) · [单文件离线带图 HTML 版](docs/06-物理服务器Debian13上线演练与网络安全方案.html)
+7. [方案B（雾光淡蓝）品牌视觉规范](brand/DESIGN-SPEC.md)

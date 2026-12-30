@@ -1,4 +1,4 @@
-# 06 - 恩普内部通信（EnpuIM v1.5.1）物理服务器（Debian 13）上线演练与网络安全方案
+# 06 - 恩普内部通信（EnpuIM v1.5.9）物理服务器（Debian 13）上线演练与网络安全方案
 
 > **适用对象**：企业 IT 运维工程师、网络与安全管理员、机房交付负责人  
 > **目标硬件基线**：**浪潮 NF5280M5**（2U 机架式 / Intel Xeon Silver 4210 10核20线程 / 32GB ECC / 480GB SSD + 4TB SAS × 2 + EP400 阵列卡 / 800W 单电源）  
@@ -249,9 +249,18 @@ sudo bash server/install.sh \
 
 ---
 
-### 4.2 方案 B（兜底 · 运营商封禁 80/443 或动态公网 IP）
+### 4.2 方案 B：运营商封禁 80/443 或无固定公网 IP 的两套实战方案
 
-**适用条件**：企业所在写字楼宽带/普通商宽默认封禁 `80/443` 入站端口，或者运营商只提供动态公网 IP / 仅大内网 NAT（无独立公网 IP）。
+**适用条件**：企业固定公网 IP 被运营商机房默认封禁 `80/443` 入站端口，或者仅拥有动态公网 IP / 大内网 NAT（无独立固定公网 IP）。
+
+#### （1）方案 B1（有固定公网 IP 但封 `80/443` · 首选公网直连）
+无需经过云服务器中转流量，零额外带宽瓶颈，国内直连延迟低于 `20ms`：
+1. 在服务器放行 `8443/tcp` 与 `8443/udp`（以及 `5100/tcp`、`3478/tcp+udp`、`7881/tcp`、`49160-49600/udp`、`50000-50200/udp`）；
+2. 通过 **DNS-01**（如 Cloudflare DNS API）签发真实受信任的 **Let's Encrypt 通配符证书**（`im.enpu.com` + `*.im.enpu.com`），部署至 `/etc/caddy/certs/`（`root:caddy`，私钥 `0640`）；
+3. **DNS 解析防绕行**：在 Cloudflare 中将 `im`、`api.im`、`admin.im`、`minio.im` 4 条 `A` 记录保持为 **仅 DNS（灰色云朵）** 国内直连；如需免端口访问入口，仅在独立跳转域名（如 `chat.enpu.com`）开启橙色云朵代理并配置 `302` 跳转至 `https://im.enpu.com:8443`；
+4. 执行 `sudo bash server/install.sh --domain im.enpu.com --ip 203.0.113.88 --lan-ip 203.0.113.88 --https-port 8443 --tls-cert /etc/caddy/certs/im.enpu.com.crt --tls-key /etc/caddy/certs/im.enpu.com.key --email ops@enpu.com --skip-swap`，并使用 `api_url="https://api.im.enpu.com:8443"` 编译全平台六端安装包。
+
+#### （2）方案 B2（无固定公网 IP · 轻量云入口 + WireGuard 四层隧道兜底）
 
 **架构思路**：保留现有 **轻量云主机（2C2G）** 作为纯公网流量入口，在云主机与本地浪潮 NF5280M5 之间建立加密 **WireGuard 四层直通隧道**（或 FRP）：
 - **免端口体验**：员工依然访问标准 `https://im.enpu.com`，无需任何非标端口号；
@@ -357,7 +366,7 @@ sudo sshd -t && sudo systemctl reload ssh
 
 > **极其关键的兼容性铁律（切勿误加！）**：  
 > **严禁在主站站点块（如 `im.enpu.com`）设置 `X-Frame-Options: DENY` 或 `SAMEORIGIN`！**  
-> 原因：Windows / macOS Electron 桌面端（运行在 `file://` 或本地源）以及 Android / iOS 原生 App 的 WebView 均通过 `<iframe>` 嵌套加载 `https://im.enpu.com/oa-web/`（工作台/审批/通讯录）与 `/rtc-web/`（多人会议室）。一旦主站下发 `X-Frame-Options`，桌面端与手机端工作台将立即白屏。仅 `api.im.enpu.com` 纯接口域名可安全附加 `X-Frame-Options "DENY"`。
+> 原因：Windows / macOS Electron 桌面端（运行在 `file://` 或本地源）以及 Android / iOS 原生 App 的 WebView 均通过 `<iframe>` 嵌套加载 `https://im.enpu.com/oa-web/`（工作台/审批/通讯录）与 `/rtc-web/`（多人会议室）。一旦主站下发 `X-Frame-Options`，桌面端与手机端工作台将立即白屏。`api.im.enpu.com` 子域也已通过 `@api_non_embed not path /oa-web* /rtc-web*` 精准放行嵌套路径，仅对纯 API 接口附加 `X-Frame-Options "DENY"`。
 
 ### 5.4 第 4 层：应用层防爆破 + 宿主机 `fail2ban` 联动封禁
 
