@@ -480,6 +480,22 @@ ${tls_directive}
 		reverse_proxy 127.0.0.1:8096
 	}
 
+	handle /v1/common/appversion/*/* {
+		reverse_proxy 127.0.0.1:8096
+	}
+
+	handle /api/v1/common/appversion/*/* {
+		reverse_proxy 127.0.0.1:8096
+	}
+
+	handle /v1/common/updater/*/* {
+		reverse_proxy 127.0.0.1:8096
+	}
+
+	handle /api/v1/common/updater/*/* {
+		reverse_proxy 127.0.0.1:8096
+	}
+
 	handle /v1/oa/* {
 		reverse_proxy 127.0.0.1:8096
 	}
@@ -838,6 +854,7 @@ OA_LISTEN_HOST=127.0.0.1
 OA_LISTEN_PORT=${OA_LISTEN_PORT}
 OA_BOT_UID=${OA_BOT_UID}
 OA_BOT_NAME=${OA_BOT_NAME}
+OA_HOTFIX_CLIENT_BASE=${OA_HOTFIX_CLIENT_BASE:-}
 EOF
 chmod 600 "${ENV_FILE}" 2>/dev/null || true
 ok "已生成 ${ENV_FILE}（内存档位 ${HOST_MEM_MB}MB -> OA_WORKERS=${OA_WORKERS}, MYSQL_INNODB_POOL=${MYSQL_INNODB_POOL}）"

@@ -11,10 +11,13 @@ import hashlib
 import json
 import logging
 import os
+import plistlib
 import re
+import struct
 import subprocess
 import sys
 import unicodedata
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -42,7 +45,7 @@ PACKAGE_SPECS = [
     ("macos_intel", "macOS (Intel)", ["*x64*.dmg", "*amd64*.dmg"]),
 ]
 
-# 文件哈希内存缓存: (path, mtime_ns, size) -> {"sha256": hex, "sha512_b64": base64}
+# 文件哈希与真实安装包版本号内存缓存: (path, mtime_ns, size) -> {"sha256": hex, "sha512_b64": base64, "binary_version": semver}
 _SHA_CACHE: dict[tuple[str, int, int], dict[str, str]] = {}
 
 PCUPDATER_MANIFEST_MAP: dict[str, str] = {
@@ -53,6 +56,7 @@ PCUPDATER_MANIFEST_MAP: dict[str, str] = {
 }
 
 pcupdater_router = APIRouter(prefix="/common/pcupdater", tags=["pcupdater"])
+common_version_router = APIRouter(prefix="/common", tags=["common-version"])
 
 
 class ReleasePayload(BaseModel):
@@ -90,6 +94,65 @@ def has_newer_version(
     return False
 
 
+def _extract_package_binary_version(fpath: Path) -> str:
+    """从真实的 .ipa / .apk 安装包元数据中提取内嵌语义化版本号（失败时安全返回空串）。"""
+    suffix = fpath.suffix.lower()
+    if suffix not in (".ipa", ".apk"):
+        return ""
+    try:
+        with zipfile.ZipFile(fpath, "r") as zf:
+            if suffix == ".ipa":
+                plist_names = [n for n in zf.namelist() if n.endswith(".app/Info.plist")]
+                if not plist_names:
+                    return ""
+                info = plistlib.loads(zf.read(plist_names[0]))
+                ver = str(info.get("CFBundleShortVersionString") or "").strip().lstrip("v")
+                return ver if re.fullmatch(r"\d+\.\d+\.\d+", ver) else ""
+            if suffix == ".apk":
+                axml = zf.read("AndroidManifest.xml")
+                if len(axml) < 32:
+                    return ""
+                _sp_type, sp_hdr_size, _sp_size, str_cnt, _style_cnt, flags, str_start, _style_start = (
+                    struct.unpack_from("<HHIIIIII", axml, 8)
+                )
+                if str_cnt <= 0 or str_cnt > 20000:
+                    return ""
+                is_utf8 = bool(flags & (1 << 8))
+                offsets = struct.unpack_from(f"<{str_cnt}I", axml, 8 + sp_hdr_size)
+                pool_base = 8 + str_start
+                for off in offsets[:200]:
+                    pos = pool_base + off
+                    if pos >= len(axml):
+                        continue
+                    if is_utf8:
+                        u16len = axml[pos]
+                        pos += 2 if (u16len & 0x80) else 1
+                        if pos >= len(axml):
+                            continue
+                        u8len = axml[pos]
+                        pos += 2 if (u8len & 0x80) else 1
+                        end = axml.find(b"\x00", pos)
+                        if end == -1:
+                            continue
+                        s = axml[pos:end].decode("utf-8", "ignore")
+                    else:
+                        if pos + 2 > len(axml):
+                            continue
+                        u16len = struct.unpack_from("<H", axml, pos)[0]
+                        pos += 2
+                        if u16len & 0x8000:
+                            if pos + 2 > len(axml):
+                                continue
+                            u16len = ((u16len & 0x7FFF) << 16) | struct.unpack_from("<H", axml, pos)[0]
+                            pos += 2
+                        s = axml[pos : pos + u16len * 2].decode("utf-16le", "ignore")
+                    if re.fullmatch(r"\d+\.\d+\.\d+", s):
+                        return s
+    except Exception:
+        return ""
+    return ""
+
+
 def _calc_file_hashes(fpath: Path) -> dict[str, str]:
     st = fpath.stat()
     key = (str(fpath), st.st_mtime_ns, st.st_size)
@@ -104,9 +167,27 @@ def _calc_file_hashes(fpath: Path) -> dict[str, str]:
     digests = {
         "sha256": h256.hexdigest(),
         "sha512_b64": base64.b64encode(h512.digest()).decode("ascii"),
+        "binary_version": _extract_package_binary_version(fpath),
     }
     _SHA_CACHE[key] = digests
     return digests
+
+
+def _detect_live_client_binary_version(settings: OaSettings | None) -> str:
+    """从下载目录已上架的真实 APK / IPA 中识别当前可下载客户端的最高语义化版本号。"""
+    if settings is None or not settings.download_dir.is_dir():
+        return ""
+    found: list[str] = []
+    for fname in ("EnpuIM-Android.apk", "EnpuIM-iOS-sideload.ipa"):
+        fpath = settings.download_dir / fname
+        if fpath.is_file():
+            ver = _calc_file_hashes(fpath).get("binary_version", "")
+            if ver:
+                found.append(ver)
+    if not found:
+        return ""
+    found.sort(key=parse_semver_tuple, reverse=True)
+    return found[0]
 
 
 def _calc_file_sha256(fpath: Path) -> str:
@@ -135,29 +216,33 @@ def _wrap_cjk_line(line: str, max_width: int = 48) -> list[str]:
     return out
 
 
-def _resolve_desktop_binary_version(cur_rel: SysRelease) -> str:
+def _resolve_desktop_binary_version(cur_rel: SysRelease, settings: OaSettings | None = None) -> str:
     """
-    若配置了 OA_HOTFIX_CLIENT_BASE=<基线版本>:<热更上限版本>（或仅填 <基线版本>），
-    当当前版本处于热更新区间内时，向客户端检查更新、electron-updater 与原生 app_version 表
-    统一返回实际已打包的客户端基线版本号，避免服务端/网页热修后已装最新包的设备反复弹窗。
+    结合下载目录真实 APK/IPA 内嵌版本号与 OA_HOTFIX_CLIENT_BASE 环境变量，
+    计算实际可下载客户端的目标基线版本号，防止服务端/网页热更新后或基线误配导致客户端反复/降级弹窗。
     """
-    hotfix_pair = os.environ.get("OA_HOTFIX_CLIENT_BASE", "").strip()
     cur_ver = cur_rel.version.lstrip("v")
-    if not hotfix_pair:
-        return cur_ver
     cur_t = parse_semver_tuple(cur_ver)
-    if ":" in hotfix_pair:
-        base_ver, hotfix_ver = [x.strip().lstrip("v") for x in hotfix_pair.split(":", 1)]
-        if base_ver and hotfix_ver:
-            base_t = parse_semver_tuple(base_ver)
-            hotfix_t = parse_semver_tuple(hotfix_ver)
-            if base_t <= cur_t <= hotfix_t:
-                return base_ver
-    else:
-        base_ver = hotfix_pair.lstrip("v")
-        if base_ver and cur_t >= parse_semver_tuple(base_ver):
-            return base_ver
-    return cur_ver
+    resolved_ver = cur_ver
+
+    hotfix_pair = os.environ.get("OA_HOTFIX_CLIENT_BASE", "").strip()
+    if hotfix_pair:
+        if ":" in hotfix_pair:
+            base_ver, hotfix_ver = [x.strip().lstrip("v") for x in hotfix_pair.split(":", 1)]
+            if base_ver and hotfix_ver:
+                base_t = parse_semver_tuple(base_ver)
+                hotfix_t = parse_semver_tuple(hotfix_ver)
+                if base_t <= cur_t <= hotfix_t:
+                    resolved_ver = base_ver
+        else:
+            base_ver = hotfix_pair.lstrip("v")
+            if base_ver and cur_t >= parse_semver_tuple(base_ver):
+                resolved_ver = base_ver
+
+    detected_ver = _detect_live_client_binary_version(settings)
+    if detected_ver and parse_semver_tuple(detected_ver) <= cur_t:
+        return detected_ver
+    return resolved_ver
 
 
 def _build_pcupdater_yaml(
@@ -314,8 +399,12 @@ def sync_to_tsdd_app_version(db: Session, settings: OaSettings, current_rel: Sys
 
     base_web_url = _resolve_base_web_url(settings)
     packages = scan_download_packages(settings, base_web_url)
-    notes = loads_json(rel.notes_json, [])
-    desc_lines = [f"v{rel.version} {rel.title}".strip()]
+    target_ver = _resolve_desktop_binary_version(rel, settings)
+    target_t = parse_semver_tuple(target_ver)
+    rel_t = parse_semver_tuple(rel.version)
+    desc_rel = db.scalars(select(SysRelease).where(SysRelease.version == target_ver)).first() or rel
+    notes = loads_json(desc_rel.notes_json, [])
+    desc_lines = [f"v{desc_rel.version} {desc_rel.title}".strip()]
     for idx, line in enumerate(notes[:6], start=1):
         desc_lines.append(f"{idx}. {str(line).strip()}")
     full_desc = "\n".join(desc_lines)
@@ -328,9 +417,6 @@ def sync_to_tsdd_app_version(db: Session, settings: OaSettings, current_rel: Sys
         except Exception:
             db.rollback()
 
-        target_ver = _resolve_desktop_binary_version(rel)
-        target_t = parse_semver_tuple(target_ver)
-        rel_t = parse_semver_tuple(rel.version)
         safe_desc = full_desc[:950]
         pkg_by_plat = {p["platform"]: p for p in packages}
         for os_name in ("android", "ios", "web", "windows", "macos"):
@@ -359,7 +445,7 @@ def sync_to_tsdd_app_version(db: Session, settings: OaSettings, current_rel: Sys
                         "WHERE `id` = :id"
                     ),
                     {
-                        "is_force": int(rel.is_force),
+                        "is_force": int(desc_rel.is_force),
                         "desc": safe_desc,
                         "dl_url": dl_url[:250],
                         "sig": sig[:950],
@@ -375,7 +461,7 @@ def sync_to_tsdd_app_version(db: Session, settings: OaSettings, current_rel: Sys
                     {
                         "ver": target_ver,
                         "os": os_name,
-                        "is_force": int(rel.is_force),
+                        "is_force": int(desc_rel.is_force),
                         "desc": safe_desc,
                         "dl_url": dl_url[:250],
                         "sig": sig[:950],
@@ -502,7 +588,7 @@ def check_client_update(
         current_code=version_code,
         latest_code=cur_rel.version_code,
     )
-    binary_target_ver = _resolve_desktop_binary_version(cur_rel)
+    binary_target_ver = _resolve_desktop_binary_version(cur_rel, settings)
     if need_update and binary_target_ver != cur_rel.version.lstrip("v"):
         if parse_semver_tuple(current_version) >= parse_semver_tuple(binary_target_ver):
             need_update = False
@@ -702,7 +788,7 @@ def serve_electron_pcupdater(
     if not pkg or not pkg["exists"] or not pkg["sha512_b64"]:
         return Response(status_code=204)
 
-    desktop_ver = _resolve_desktop_binary_version(cur_rel)
+    desktop_ver = _resolve_desktop_binary_version(cur_rel, settings)
     target_rel = db.scalars(select(SysRelease).where(SysRelease.version == desktop_ver)).first() or cur_rel
     notes = loads_json(target_rel.notes_json, [])
     wrapped_lines: list[str] = []
@@ -724,5 +810,95 @@ def serve_electron_pcupdater(
     return Response(
         content=yml_body,
         media_type="text/yaml; charset=utf-8",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+    )
+
+
+def _format_release_desc(rel: SysRelease) -> str:
+    notes = loads_json(rel.notes_json, [])
+    lines = [f"v{rel.version} {rel.title}".strip()]
+    for idx, line in enumerate(notes[:6], start=1):
+        lines.append(f"{idx}. {str(line).strip()}")
+    return "\n".join(lines)[:950]
+
+
+@common_version_router.get("/appversion/{os_name}/{client_version}", include_in_schema=False)
+def serve_native_appversion_check(
+    os_name: str,
+    client_version: str,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """
+    接管 TangSengDaoDao 原生移动端/通用更新检查（/v1/common/appversion/{os}/{version}）。
+    上游 Go 实现仅做字符串 != 判断，会导致低版本记录或热更基线误触发死循环/降级弹窗；
+    此处统一按语义化版本号严格比大小，并保证版本号与 update_desc 说明完全一致。
+    """
+    norm_os = os_name.strip().lower()
+    if not norm_os or norm_os == "web":
+        return {}
+    cur_rel = _get_current_release(db)
+    if not cur_rel:
+        return {}
+    settings: OaSettings = getattr(request.app.state, "settings", None) or build_settings()
+    target_ver = _resolve_desktop_binary_version(cur_rel, settings)
+    if not has_newer_version(client_version, target_ver):
+        return {}
+
+    base_web_url = _resolve_base_web_url(settings, request)
+    packages = scan_download_packages(settings, base_web_url)
+    dl_url = _resolve_platform_download_url(norm_os, base_web_url, packages)
+    if not dl_url:
+        return {}
+    target_rel = db.scalars(select(SysRelease).where(SysRelease.version == target_ver)).first() or cur_rel
+    created_at = f"{target_rel.release_date} 00:00:00" if target_rel.release_date else ""
+    return {
+        "app_version": target_ver,
+        "os": norm_os,
+        "is_force": int(target_rel.is_force),
+        "update_desc": _format_release_desc(target_rel),
+        "download_url": dl_url,
+        "created_at": created_at,
+    }
+
+
+@common_version_router.get("/updater/{os_name}/{client_version}", include_in_schema=False)
+def serve_native_updater_check(
+    os_name: str,
+    client_version: str,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> Response:
+    """接管 /v1/common/updater/{os}/{version}，按语义化版本号严格比大小防止误弹窗。"""
+    norm_os = os_name.strip().lower()
+    cur_rel = _get_current_release(db)
+    if not cur_rel or not norm_os or norm_os == "web":
+        return Response(status_code=204)
+    settings: OaSettings = getattr(request.app.state, "settings", None) or build_settings()
+    target_ver = _resolve_desktop_binary_version(cur_rel, settings)
+    if not has_newer_version(client_version, target_ver):
+        return Response(status_code=204)
+
+    base_web_url = _resolve_base_web_url(settings, request)
+    packages = scan_download_packages(settings, base_web_url)
+    pkg = next((p for p in packages if p["platform"] == norm_os), None)
+    dl_url = _resolve_platform_download_url(norm_os, base_web_url, packages)
+    if not dl_url:
+        return Response(status_code=204)
+    target_rel = db.scalars(select(SysRelease).where(SysRelease.version == target_ver)).first() or cur_rel
+    sig = (pkg or {}).get("sha512_b64", "") if norm_os in ("windows", "macos") else (pkg or {}).get("sha256", "")
+    pub_date = (pkg or {}).get("updated_iso") or (
+        f"{target_rel.release_date}T00:00:00Z" if target_rel.release_date else ""
+    )
+    payload = {
+        "url": dl_url,
+        "version": target_ver,
+        "notes": _format_release_desc(target_rel),
+        "pub_date": pub_date,
+        "signature": sig,
+    }
+    return Response(
+        content=json.dumps(payload, ensure_ascii=False),
+        media_type="application/json; charset=utf-8",
         headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
     )

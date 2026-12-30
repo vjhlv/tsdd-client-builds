@@ -176,6 +176,10 @@ object EnpuOaManager {
                                 }
                                 return@post
                             }
+                            // 自动检查时非强制更新交由原生 TabActivity (/v1/common/appversion) 统一提示一次，避免双重弹窗
+                            if (!manual && !isForce) {
+                                return@post
+                            }
                             val act = try {
                                 ActManagerUtils.getInstance().currentActivity as? Activity
                             } catch (_: Throwable) {

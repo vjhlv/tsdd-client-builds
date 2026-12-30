@@ -1,8 +1,8 @@
 {
-  "current_version": "1.5.10",
-  "version_code": 21,
+  "current_version": "1.5.11",
+  "version_code": 22,
   "release_date": "2026-12-30",
-  "hero_tagline": "企业公网专线直连正式版（im.hbepyy.com:8443），修复网页与桌面登录界面排版错位及误弹升级提醒",
+  "hero_tagline": "企业公网专线直连正式版（im.hbepyy.com:8443），修复手机端误弹旧版升级提醒并优化登录排版",
   "is_force": false,
   "packages": {
     "android": "EnpuIM-Android.apk",
@@ -13,6 +13,17 @@
     "macos_intel": "EnpuIM-macOS-x64.dmg"
   },
   "releases": [
+    {
+      "version": "1.5.11",
+      "version_code": 22,
+      "date": "2026-12-30",
+      "title": "修复手机端误弹旧版（1.5.8）升级提示与版本号说明错位",
+      "is_force": false,
+      "notes": [
+        "彻底修复已安装最新客户端（v1.5.9）的手机打开时误弹「发现新版本 · 最新版本：1.5.8」升级框的问题，本次为服务端热修复，无需重新下载安装手机 App，关闭后台重开即可恢复正常。",
+        "由服务端统一接管移动端与通用版本检查接口（/v1/common/appversion/*/* 与 /v1/common/updater/*/*），严格按语义化版本号比大小并自动识别已上架安装包真实版本号，杜绝版本倒挂或更新说明错位弹窗。"
+      ]
+    },
     {
       "version": "1.5.10",
       "version_code": 21,

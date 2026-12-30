@@ -243,3 +243,73 @@ def test_pcupdater_yaml_single_url_and_base64_sha512(client: TestClient, admin_h
     assert r_mac.status_code == 204
 
 
+def test_native_appversion_endpoint_prevents_downgrade_and_aligns_desc(
+    client: TestClient, admin_headers, tmp_path, monkeypatch
+):
+    """验证接管的原生 /v1/common/appversion/{os}/{ver} 严格比大小防降级死循环弹窗，且说明与版本号严格一致。"""
+    import plistlib
+    import zipfile
+
+    settings = client.app.state.settings
+    dl_dir = tmp_path / "dl_mobile"
+    dl_dir.mkdir(parents=True, exist_ok=True)
+    # 构造带真实 Info.plist (CFBundleShortVersionString=9.9.1) 的最小 IPA 供自动版本识别测试
+    ipa_path = dl_dir / "EnpuIM-iOS-sideload.ipa"
+    with zipfile.ZipFile(ipa_path, "w") as zf:
+        zf.writestr(
+            "Payload/EnpuIM.app/Info.plist",
+            plistlib.dumps({"CFBundleShortVersionString": "9.9.1", "CFBundleVersion": "991"}),
+        )
+    (dl_dir / "EnpuIM-Android.apk").write_bytes(b"fake-apk-not-zip")
+
+    monkeypatch.setattr(settings, "download_dir", dl_dir)
+    monkeypatch.setattr(settings, "release_json_path", tmp_path / "RELEASE.json")
+    monkeypatch.setattr(settings, "public_web_url", "https://chat.example.com")
+
+    r1 = client.post(
+        "/v1/oa/releases",
+        headers=admin_headers,
+        json={
+            "version": "9.9.1",
+            "version_code": 991,
+            "title": "客户端基线正式版",
+            "notes": ["内置新地址"],
+            "set_as_current": True,
+        },
+    )
+    assert r1.status_code == 200
+    r2 = client.post(
+        "/v1/oa/releases",
+        headers=admin_headers,
+        json={
+            "version": "9.9.2",
+            "version_code": 992,
+            "title": "纯服务端热更新",
+            "notes": ["仅更新服务端无需重装客户端"],
+            "set_as_current": True,
+        },
+    )
+    assert r2.status_code == 200
+
+    # 模拟人为误配 OA_HOTFIX_CLIENT_BASE 为低于真实安装包(9.9.1)的 9.9.0
+    monkeypatch.setenv("OA_HOTFIX_CLIENT_BASE", "9.9.0:9.9.2")
+
+    # 1. 已安装真实最新版 9.9.1 的 Android 客户端必须收到 {}，绝不弹 9.9.0 降级框
+    r_same = client.get("/v1/common/appversion/android/9.9.1")
+    assert r_same.status_code == 200
+    assert r_same.json() == {}
+
+    # 2. 旧版 1.5.0 客户端收到纠偏后的 9.9.1 且 update_desc 以 v9.9.1 开头（绝不错位成 v9.9.2）
+    r_old = client.get("/v1/common/appversion/android/1.5.0")
+    assert r_old.status_code == 200
+    body = r_old.json()
+    assert body["app_version"] == "9.9.1"
+    assert body["update_desc"].startswith("v9.9.1 ")
+    assert "v9.9.2" not in body["update_desc"]
+
+    # 3. 网页端调用原生接口一律返回 {}
+    r_web = client.get("/v1/common/appversion/web/1.5.0")
+    assert r_web.status_code == 200
+    assert r_web.json() == {}
+
+

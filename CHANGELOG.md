@@ -2,6 +2,11 @@
 
 > 本文件与根目录 [`RELEASE.json`](./RELEASE.json) 保持同步，五端客户端构建、在线检查更新接口及下载中心更新记录均统一以 `RELEASE.json` 为单一权威数据源。
 
+## v1.5.11 (2026-12-30) · 修复手机端误弹旧版（1.5.8）升级提示与版本号说明错位
+- 彻底修复手机客户端已安装 `v1.5.9` 却误弹 `最新版本：1.5.8`（正文显示 `v1.5.10`）升级弹窗的问题：根因为服务端 `OA_HOTFIX_CLIENT_BASE` 基线误配为 `1.5.8`，且上游 Go `getNewVersion` 与 Android 原生 `TabActivity` 仅判断字符串 `!=` 不比大小，同时 `sync_to_tsdd_app_version()` 写入了当前热更版本说明。
+- 升级 `server/oa/enpu_oa/routers/release_router.py` 与 `app.py`：新增 `common_version_router` 接管 `/v1/common/appversion/*/*` 与 `/v1/common/updater/*/*`（同步更新 `Caddyfile.template` 与 `install.sh`），严格按语义化版本号比大小并从下载目录真实 `.apk`/`.ipa` 自动提取并缓存客户端真实版本号，保证 `app_version` 与 `update_desc` 严格一致；同步优化 `clients/android_oa/EnpuOaManager.kt` 避免未来非强制更新双重弹窗。
+- `server/install.sh` 保留已有 `OA_HOTFIX_CLIENT_BASE` 配置项，并在 `server/oa/tests/test_release_management.py` 与 `test_debian13_physical_rehearsal.py` 补充防降级弹窗回归测试。
+
 ## v1.5.10 (2026-12-30) · 修复登录界面排版错位与网页端误弹版本升级窗口
 - 修复网页端与电脑桌面端登录界面排版错位：为 `.wk-login-content-phonelogin` 与 `.wk-login-content-form` 增加居中宽度约束（`340px` / `320px`），解决宽屏下密码框、「显示」按钮及「记住密码 / 自动登录」勾选框左右贴边裂开的问题；同步补齐深色模式样式并修复手机窄屏下工作台容器 `left` / `bottom` 偏移。
 - 修复误弹「发现新版本」弹窗与按钮隐形问题：`EnpuOaBridge` 移除登录前抢跑弹窗，网页端不再自动弹升级框，桌面端仅在管理员开启强制更新时弹拦截窗（普通更新交由原生 `electron-updater` 统一提示），并将「稍后提醒」改为高对比度 `.enpu-update-secondary-btn` 样式。

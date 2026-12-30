@@ -583,6 +583,8 @@ class TestScenario2InspurNF5280M5DryRunRender:
         api_block = strip_comments(find_caddy_block(blocks, "https://api.im.hbepyy.test:8443"))
         assert "@api_non_embed not path /oa-web* /rtc-web*" in api_block
         assert 'header @api_non_embed X-Frame-Options "DENY"' in api_block
+        assert "handle /v1/common/appversion/*/*" in api_block
+        assert "reverse_proxy 127.0.0.1:8096" in api_block
 
 
 # ===========================================================================
