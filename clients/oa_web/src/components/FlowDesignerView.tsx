@@ -79,6 +79,7 @@ import {
   WidgetType,
 } from "../types";
 import { DynamicFormRenderer } from "./DynamicFormRenderer";
+import { DingTalkImportModal } from "./DingTalkImportModal";
 import { DeptPickerModal, MemberPickerModal } from "./OrgPickerModal";
 
 export interface FlowDesignerViewProps {
@@ -548,6 +549,7 @@ export const FlowDesignerView: React.FC<FlowDesignerViewProps> = ({
 
   // 四步设计器编辑器状态
   const [designerOpen, setDesignerOpen] = useState(false);
+  const [dingtalkImportOpen, setDingtalkImportOpen] = useState(false);
   const [designerStep, setDesignerStep] = useState<1 | 2 | 3 | 4>(1);
   const [editingTplId, setEditingTplId] = useState<number>(0); // 0=新建
   const [editingCode, setEditingCode] = useState<string>("");
@@ -3836,9 +3838,19 @@ export const FlowDesignerView: React.FC<FlowDesignerViewProps> = ({
         </div>
 
         {topTab === "templates" && canDesignTemplates && (
-          <button className="oa-btn oa-btn-primary" onClick={handleCreateNewTemplate}>
-            <Plus size={16} /> 新建自定义审批
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="oa-btn"
+              style={{ borderColor: "#2563EB", color: "#2563EB", background: "#EFF6FF" }}
+              onClick={() => setDingtalkImportOpen(true)}
+            >
+              <Download size={16} /> 导入钉钉模板
+            </button>
+            <button className="oa-btn oa-btn-primary" onClick={handleCreateNewTemplate}>
+              <Plus size={16} /> 新建自定义审批
+            </button>
+          </div>
         )}
 
         {topTab === "ledger" && canViewLedger && (
@@ -4543,6 +4555,17 @@ export const FlowDesignerView: React.FC<FlowDesignerViewProps> = ({
         />
       )}
       {renderCategoryModal()}
+      <DingTalkImportModal
+        api={api}
+        open={dingtalkImportOpen}
+        onClose={() => setDingtalkImportOpen(false)}
+        onImported={async () => {
+          await reloadCategoriesOnly();
+          await loadTemplatesManage();
+          onRefreshContext?.();
+        }}
+        onToast={onToast}
+      />
     </div>
   );
 };

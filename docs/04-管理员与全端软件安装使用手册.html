@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>恩普内部通信（EnpuIM v1.5.13）管理员与全端软件安装使用手册</title>
+  <title>恩普内部通信（EnpuIM v1.5.14）管理员与全端软件安装使用手册</title>
   <style>
     :root {
       --primary: #4A90E2;
@@ -521,7 +521,7 @@
 </svg>
 
       <span class="brand-title">恩普内部通信 · 管理员与全端软件安装使用手册</span>
-      <span class="ver-pill">v1.5.13</span>
+      <span class="ver-pill">v1.5.14</span>
     </div>
     <div class="top-actions">
       
@@ -562,10 +562,10 @@
     <main class="main-wrap">
       <article class="doc-sheet">
         <div class="hero-head">
-          <h1>恩普内部通信（EnpuIM v1.5.13）管理员与全端软件安装使用手册</h1>
+          <h1>恩普内部通信（EnpuIM v1.5.14）管理员与全端软件安装使用手册</h1>
           <div class="hero-meta">
             <span>📘 单文件离线图文版（图片全部内嵌，离线秒开）</span>
-            <span>🕒 生成时间：2026-12-30 14:50 UTC+8</span>
+            <span>🕒 生成时间：2026-12-30 16:32 UTC+8</span>
             <span>✅ 内嵌高清实景截图：9 张（含矢量流程图）</span>
           </div>
         </div>
@@ -684,7 +684,7 @@
 <ul><li><strong>查看六端状态</strong>：实时确认 Android、iOS、Win10/11、Win7、macOS 六个安装包是否已就绪。</li><li><strong>发布版本与推送升级提醒</strong>：当 IT 运维人员上传新版安装包后，点击 <strong><code>+ 发布新版本</code></strong> 填写版本号与中文更新说明（可勾选是否「强制更新」），保存后全员手机/电脑端启动时将自动弹出更新提示。</li><li><strong>一键直达下载与手册</strong>：页面顶部提供 <strong><code>打开下载中心</code></strong> 与 <strong><code>使用手册</code></strong> 快捷入口，历史版本与更新记录按数字有序列表清晰呈现。</li></ul>
 <hr class="sec-divider" />
 <h3 id="47-业务管理与客户端高频问题-faq">4.7 业务管理与客户端高频问题 FAQ</h3>
-<div class="table-wrap"><table><thead><tr><th>常见问题</th><th>原因与快速解决办法</th></tr></thead><tbody><tr><td><strong>1. iPhone 用满 7 天后点击图标闪退怎么办？</strong></td><td>免费个人 Apple ID 签名有效期为 7 天。<strong>千万不要卸载 App！</strong> 重新连电脑用 Sideloadly / 爱思助手用<strong>同一个 Apple ID</strong> 覆盖重签即可立即恢复，聊天记录 100% 不丢。</td></tr><tr><td><strong>2. 安卓/鸿蒙手机锁屏后收不到新消息弹窗？</strong></td><td>手机系统省电策略自动休眠了后台。请让员工按 <a href="#24-android-安卓手机--鸿蒙-harmonyos-安装与后台保活必读">2.4 节</a> 完成通知横幅、电池无限制、自启动与多任务卡片加锁 3 步设置。</td></tr><tr><td><strong>3. 员工忘记登录密码或提示被禁止登录？</strong></td><td>管理员登录 OA 后台 →「用户与组织权限」→ 找到该员工点击 <strong><code>改密</code></strong> 重置密码，或查看其账号是否处于「已封禁 / 已离职」状态并按需解封。</td></tr><tr><td><strong>4. 手机 App 一直提示「连接中」但电脑网页版正常？</strong></td><td>通常是公司 Wi-Fi 防火墙限制了手机端连接端口。先让员工切手机 4G/5G 验证，如 4G 正常请联系 IT 运维处理（详见 <a href="./05-IT运维部署迁移与排障手册.html">IT 运维手册</a>）。</td></tr><tr><td><strong>5. 语音/视频通话听不到声音或看不到画面？</strong></td><td>请检查手机系统或电脑浏览器是否已允许「恩普内部通信」使用<strong>麦克风和摄像头</strong>；无摄像头的台式机接听视频通话会自动转为纯语音参与。</td></tr><tr><td><strong>6. 新员工在组织架构点选同事发消息，提示「你已被禁言或全员禁言」？</strong></td><td>一是请管理员在 OA 后台「用户与组织权限」确认该员工已开通 <strong>IM 聊天登录账号</strong>（列表显示有恩普号而非「未开通」）；二是旧版服务器未开启企业免好友直聊开关时，非好友单聊会触发该提示，联系 IT 运维将 <code>WK_WHITELISTOFFOFPERSON=true</code> 写入配置并重建消息容器即可全员免好友直聊。</td></tr><tr><td><strong>7. 修改「恩普内部通信号」支持哪些字符格式？为什么只能改一次？</strong></td><td>须以<strong>英文字母开头</strong>，仅支持 <strong>6～20 位</strong>字母、数字、下划线（<code>_</code>）、减号（<code>-</code>）自由组合（<strong>不强制包含数字</strong>，如 <code>Devil_zhan</code>、<code>EnpuZhang</code> 均可直接保存）。恩普内部通信号全员唯一（不区分大小写）且仅允许员工自行修改一次，请确认无误后提交。</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>常见问题</th><th>原因与快速解决办法</th></tr></thead><tbody><tr><td><strong>1. iPhone 用满 7 天后点击图标闪退怎么办？</strong></td><td>免费个人 Apple ID 签名有效期为 7 天。<strong>千万不要卸载 App！</strong> 重新连电脑用 Sideloadly / 爱思助手用<strong>同一个 Apple ID</strong> 覆盖重签即可立即恢复，聊天记录 100% 不丢。</td></tr><tr><td><strong>2. 安卓/鸿蒙手机锁屏后收不到新消息弹窗？</strong></td><td>手机系统省电策略自动休眠了后台。请让员工按 <a href="#24-android-安卓手机--鸿蒙-harmonyos-安装与后台保活必读">2.4 节</a> 完成通知横幅、电池无限制、自启动与多任务卡片加锁 3 步设置。</td></tr><tr><td><strong>3. 员工忘记登录密码或提示被禁止登录？</strong></td><td>管理员登录 OA 后台 →「用户与组织权限」→ 找到该员工点击 <strong><code>改密</code></strong> 重置密码，或查看其账号是否处于「已封禁 / 已离职」状态并按需解封。</td></tr><tr><td><strong>4. 手机 App 一直提示「连接中」但电脑网页版正常？</strong></td><td>通常是公司 Wi-Fi 防火墙限制了手机端连接端口。先让员工切手机 4G/5G 验证，如 4G 正常请联系 IT 运维处理（详见 <a href="./05-IT运维部署迁移与排障手册.html">IT 运维手册</a>）。</td></tr><tr><td><strong>5. 语音/视频通话听不到声音或看不到画面？</strong></td><td>请检查手机系统或电脑浏览器是否已允许「恩普内部通信」使用<strong>麦克风和摄像头</strong>；无摄像头的台式机接听视频通话会自动转为纯语音参与。</td></tr><tr><td><strong>6. 新员工在组织架构点选同事发消息，提示「你已被禁言或全员禁言」？</strong></td><td>一是请管理员在 OA 后台「用户与组织权限」确认该员工已开通 <strong>IM 聊天登录账号</strong>（列表显示有恩普号而非「未开通」）；二是旧版服务器未开启企业免好友直聊开关时，非好友单聊会触发该提示，联系 IT 运维将 <code>WK_WHITELISTOFFOFPERSON=true</code> 写入配置并重建消息容器即可全员免好友直聊。</td></tr><tr><td><strong>7. 修改「恩普内部通信号」支持哪些字符格式？为什么只能改一次？</strong></td><td>须以<strong>英文字母开头</strong>，仅支持 <strong>6～20 位</strong>字母、数字、下划线（<code>_</code>）、减号（<code>-</code>）自由组合（<strong>不强制包含数字</strong>，如 <code>Devil_zhan</code>、<code>EnpuZhang</code> 均可直接保存）。恩普内部通信号全员唯一（不区分大小写）且仅允许员工自行修改一次，请确认无误后提交。</td></tr><tr><td><strong>8. 原来在钉钉用的大量审批单，能不能批量导入到本系统？</strong></td><td>可以。使用超级管理员进入 OA 管理后台「<strong>流程设计 → 审批模板库与自定义设计器</strong>」，点击右上角 <strong>「导入钉钉模板」</strong>，支持复制内置采集脚本导出 <code>.json</code>、直接上传浏览器 F12 导出的 <code>.har</code> 网络包，或使用开放平台 <code>AppKey/AppSecret</code> 在线拉取。系统会自动转换分组、表单字段、明细子表与条件分支，默认跳过「智能财务」冗余套件，并以「已停用」状态导入，方便核对 <code>[原: 姓名]</code> 审批人备注后再逐个启用。</td></tr></tbody></table></div>
         </div>
 
         <footer class="doc-footer">

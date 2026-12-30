@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import re
 import uuid
 from pathlib import Path
@@ -22,6 +23,12 @@ from sqlalchemy.orm import Session
 from ..auth import CurrentUser, get_current_user, require_perm
 from ..config import OaSettings, build_settings
 from ..db import get_db
+from ..dingtalk_importer import (
+    build_dingtalk_import_preview,
+    commit_dingtalk_templates,
+    extract_raw_dingtalk_templates,
+    fetch_dingtalk_templates_via_openapi,
+)
 from ..engine.condition_eval import enrich_and_validate_form_data
 from ..engine.flow_executor import (
     STATUS_LABELS,
@@ -1202,3 +1209,95 @@ def get_stats_overview(
         "avg_approve_hours": avg_hours,
         "top_templates": top_templates,
     }
+
+
+# ==============================================================================
+# 钉钉 OA 审批模板批量迁移导入接口（仅 wf:template:design 可操作）
+# ==============================================================================
+
+MAX_DINGTALK_IMPORT_BYTES = 50 * 1024 * 1024  # 50MB（兼容完整浏览器 HAR 包）
+
+
+class DingTalkOpenApiFetchPayload(BaseModel):
+    app_key: str
+    app_secret: str
+
+
+class DingTalkCommitPayload(BaseModel):
+    items: list[dict[str, Any]]
+    default_status: int = 0
+    conflict_mode: str = "overwrite"  # overwrite | skip | copy
+    disable_replaced_builtin: bool = True
+
+
+@router.post("/dingtalk/parse")
+async def parse_dingtalk_import_file(
+    request: Request,
+    _user: CurrentUser = Depends(require_perm("wf:template:design")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    content_type = (request.headers.get("content-type") or "").lower()
+    raw_bytes = b""
+
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        upload = form.get("file")
+        if upload is None or not hasattr(upload, "read"):
+            raise HTTPException(status_code=400, detail="请上传钉钉模板采集包（.json）或浏览器录制包（.har）")
+        raw_bytes = await upload.read()
+    else:
+        raw_bytes = await request.body()
+
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="文件内容为空，请重新导出后上传")
+    if len(raw_bytes) > MAX_DINGTALK_IMPORT_BYTES:
+        raise HTTPException(status_code=400, detail="上传文件超过 50MB 上限")
+
+    try:
+        payload = json.loads(raw_bytes.decode("utf-8-sig", errors="replace"))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"不是有效的 JSON / HAR 文件：{exc}") from exc
+
+    raw_templates = extract_raw_dingtalk_templates(payload)
+    if not raw_templates:
+        raise HTTPException(
+            status_code=400,
+            detail="未能从文件中识别到钉钉审批模板数据。请确认已在钉钉审批后台（oa.dingtalk.com）使用采集脚本导出，或在 F12 网络面板点开模板后再导出 HAR。",
+        )
+
+    return build_dingtalk_import_preview(raw_templates, db)
+
+
+@router.post("/dingtalk/fetch-openapi")
+def fetch_dingtalk_openapi(
+    body: DingTalkOpenApiFetchPayload,
+    _user: CurrentUser = Depends(require_perm("wf:template:design")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        raw_templates = fetch_dingtalk_templates_via_openapi(body.app_key, body.app_secret)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"连接钉钉开放平台失败：{exc}") from exc
+
+    return build_dingtalk_import_preview(raw_templates, db)
+
+
+@router.post("/dingtalk/commit")
+def commit_dingtalk_import(
+    body: DingTalkCommitPayload,
+    user: CurrentUser = Depends(require_perm("wf:template:design")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    if not body.items:
+        raise HTTPException(status_code=400, detail="请至少勾选 1 个需要导入的审批模板")
+    mode = body.conflict_mode if body.conflict_mode in ("overwrite", "skip", "copy") else "overwrite"
+    return commit_dingtalk_templates(
+        db=db,
+        items=body.items,
+        operator_name=user.real_name,
+        default_status=body.default_status,
+        conflict_mode=mode,
+        disable_replaced_builtin=body.disable_replaced_builtin,
+    )

@@ -1,8 +1,8 @@
 {
-  "current_version": "1.5.13",
-  "version_code": 24,
+  "current_version": "1.5.14",
+  "version_code": 25,
   "release_date": "2026-12-30",
-  "hero_tagline": "修复修改恩普内部通信号时纯字母或字母加下划线（不含数字）误报格式错误的问题，无需重装即刻生效",
+  "hero_tagline": "OA 审批后台新增「导入钉钉模板」功能，支持采集包 / HAR / 开放平台一键批量迁移分组、表单与流程分支",
   "is_force": false,
   "packages": {
     "android": "EnpuIM-Android.apk",
@@ -13,6 +13,17 @@
     "macos_intel": "EnpuIM-macOS-x64.dmg"
   },
   "releases": [
+    {
+      "version": "1.5.14",
+      "version_code": 25,
+      "date": "2026-12-30",
+      "title": "新增钉钉 OA 审批模板批量迁移导入工具",
+      "is_force": false,
+      "notes": [
+        "在 OA 管理后台「流程设计 → 审批模板库」新增「导入钉钉模板」按钮，支持内置浏览器一键采集脚本导出（.json）、免脚本浏览器网络录制包（.har）及钉钉开放平台 API（AppKey/AppSecret）三种方式批量导入。",
+        "自动识别并转换全部分组、常用表单控件、明细子表（TableField）、请假套件及条件分支流程树；默认智能跳过「智能财务」「智能薪酬」「码上放心」等专有套件单据，导入后默认设为「已停用」供核对审批人后逐个启用，未建号原审批人自动保留 `[原: 姓名]` 备注。"
+      ]
+    },
     {
       "version": "1.5.13",
       "version_code": 24,

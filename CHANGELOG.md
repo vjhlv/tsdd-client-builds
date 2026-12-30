@@ -2,6 +2,11 @@
 
 > 本文件与根目录 [`RELEASE.json`](./RELEASE.json) 保持同步，五端客户端构建、在线检查更新接口及下载中心更新记录均统一以 `RELEASE.json` 为单一权威数据源。
 
+## v1.5.14 (2026-12-30) · 新增钉钉 OA 审批模板批量迁移导入工具
+- 新增 `server/oa/enpu_oa/dingtalk_importer.py` 并在 `workflow_router.py` 挂载 `/v1/oa/dingtalk/parse`、`/v1/oa/dingtalk/fetch-openapi`、`/v1/oa/dingtalk/commit`（均受 `wf:template:design` RBAC 保护），支持采集包 `.json`、浏览器 `.har` 与钉钉开放平台 `AppKey/AppSecret` 三种输入源。
+- 完整支持 17 类控件、`TableField` 明细子表、`DDHolidayField` 请假套件展开、数组型日期区间标题清洗及 `processConfig` 条件分支转换；未建号指定审批人自动降级为 `INITIATOR_SELECT` 并保留 `[原: 姓名]` 备注，默认跳过「智能财务」「智能薪酬」「码上放心」等专有套件单据，导入后默认设为停用并支持自动停用同名内置示例模板。
+- 新增前端弹窗 `clients/oa_web/src/components/DingTalkImportModal.tsx`（内置右上角悬浮采集脚本一键复制与分组勾选预览）并接入 `FlowDesignerView.tsx`，重新构建 `server/oa/web_dist` 与 `server/dist/enpu-oa-web-dist.tar.gz`，补充自动化测试 `server/oa/tests/test_dingtalk_import.py`。
+
 ## v1.5.13 (2026-12-30) · 修复修改恩普内部通信号（短号）强制要求包含数字的校验缺陷
 - 在 `server/oa/enpu_oa/routers/im_user_hook_router.py`（`PUT /v1/user/current`）直接接管 `short_no`（恩普内部通信号）校验与原子落库，复用 `auth.py` 缓存反查与 `/v1/user/qrcode` 原生鉴权，彻底修复上游 `TangSengDaoDaoServer` 写死 `!isIncludeNum` 导致 `Devil_zhan` 等不含数字组合误报格式错误的缺陷。
 - 统一校验规则为 `^[A-Za-z][A-Za-z0-9_-]{5,19}$`（以英文字母开头，6～20 位字母、数字、下划线 `_`、减号 `-` 自由组合，不强制包含数字），保留全员大小写不敏感唯一性校验、`short_status=0` 仅限修改一次的原子更新与 `TS_SHORTNO_EDITOFF` 开关控制；纯服务端热修复，无需重装任何客户端。
