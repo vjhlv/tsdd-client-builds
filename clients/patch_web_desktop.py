@@ -558,9 +558,10 @@ def patch_trusted_host_and_internal_ca():
 
     pre_ready_snippet = f'''// 更名 IM 平滑升级保护：1) 继承旧 EnpuIM userData 避免丢失登录态；2) 清理旧桌面快捷方式
 try {{
+  const pathMod = require("path");
   const appDataDir = app.getPath("appData");
-  const legacyUserData = path.join(appDataDir, "EnpuIM");
-  const newUserData = path.join(appDataDir, "IM");
+  const legacyUserData = pathMod.join(appDataDir, "EnpuIM");
+  const newUserData = pathMod.join(appDataDir, "IM");
   if (fs.existsSync(legacyUserData) && !fs.existsSync(newUserData)) {{
     app.setPath("userData", legacyUserData);
   }}
@@ -632,9 +633,10 @@ app.on("certificate-error", (event: any, _webContents: any, url: string, _error:
   }} catch (_e) {{}}
   if (process.platform === "win32") {{
     try {{
+      const pathMod = require("path");
       const desktopDir = app.getPath("desktop");
-      const newLnk = path.join(desktopDir, "IM.lnk");
-      const oldLnk = path.join(desktopDir, "恩普内部通信.lnk");
+      const newLnk = pathMod.join(desktopDir, "IM.lnk");
+      const oldLnk = pathMod.join(desktopDir, "恩普内部通信.lnk");
       if (fs.existsSync(newLnk) && fs.existsSync(oldLnk)) {{
         fs.unlinkSync(oldLnk);
       }}
