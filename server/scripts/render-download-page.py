@@ -1404,8 +1404,8 @@ def main() -> None:
                 continue
             exe = cand
             break
-    dmg_arm = find_first(dl_dir, ["*arm64*.dmg"])
-    dmg_x64 = find_first(dl_dir, ["*x64*.dmg", "*amd64*.dmg"])
+    dmg_arm = find_first(dl_dir, ["IM-macOS-arm64.dmg", "EnpuIM-macOS-arm64.dmg", "*arm64*.dmg"])
+    dmg_x64 = find_first(dl_dir, ["IM-macOS-x64.dmg", "EnpuIM-macOS-x64.dmg", "*x64*.dmg", "*amd64*.dmg"])
 
     manifest = load_release_manifest(dl_dir, args.releases_json)
     if args.version and args.version.lower() != "auto":
