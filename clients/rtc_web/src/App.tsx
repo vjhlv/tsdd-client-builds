@@ -830,10 +830,10 @@ export default function App() {
         <div className="rtc-topbar-left">
           <div className="rtc-shield">
             <ShieldCheck size={14} />
-            <span>恩普加密会议</span>
+            <span>加密会议</span>
           </div>
           <div className="rtc-title-group">
-            <div className="rtc-room-title">{roomSnap?.groupName || "恩普群语音/视频会议"}</div>
+            <div className="rtc-room-title">{roomSnap?.groupName || "群语音/视频会议"}</div>
             <div className="rtc-room-sub">
               <span className="rtc-live-dot" />
               <span>{formatMMSS(elapsedSec)}</span>
@@ -888,7 +888,7 @@ export default function App() {
       {status === "connecting" && (
         <div className="rtc-center-state">
           <div className="rtc-spinner" />
-          <div style={{ fontSize: 15, fontWeight: 600 }}>正在接入恩普加密多人会议室...</div>
+          <div style={{ fontSize: 15, fontWeight: 600 }}>正在接入加密多人会议室...</div>
           <div style={{ fontSize: 13, color: "var(--enpu-text-muted)" }}>
             正在协商 LiveKit SFU 媒体通道与音视频设备
           </div>

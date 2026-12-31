@@ -40,7 +40,7 @@ im_user_hook_router = APIRouter(tags=["im-user-hooks"])
 
 _SKIP_FORWARD_HEADERS = {"host", "content-length", "connection", "transfer-encoding"}
 _SHORT_NO_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{5,19}$")
-_SHORT_NO_RULE_MSG = "恩普内部通信号须以英文字母开头，仅支持 6～20 位字母、数字、下划线（_）、减号（-）自由组合"
+_SHORT_NO_RULE_MSG = "IM号须以英文字母开头，仅支持 6～20 位字母、数字、下划线（_）、减号（-）自由组合"
 
 
 def _tsdd_json_response(payload: dict[str, Any], status_code: int = 200) -> Response:
@@ -222,7 +222,7 @@ def _resolve_im_login_uid(
 def _handle_short_no_update(db: Session, login_uid: str, raw_short_no: Any) -> Response | None:
     """接管恩普内部通信号（short_no）校验与原子落库，移除上游强制包含数字的错误限制"""
     if os.environ.get("TS_SHORTNO_EDITOFF", "").strip().lower() in ("1", "true", "yes"):
-        return _tsdd_error_response("当前系统已关闭修改恩普内部通信号", 400)
+        return _tsdd_error_response("当前系统已关闭修改IM号", 400)
 
     if not isinstance(raw_short_no, str) or not _SHORT_NO_RE.fullmatch(raw_short_no):
         return _tsdd_error_response(_SHORT_NO_RULE_MSG, 400)
@@ -235,14 +235,14 @@ def _handle_short_no_update(db: Session, login_uid: str, raw_short_no: Any) -> R
         if not user_row:
             return _tsdd_error_response("用户信息不存在！", 400)
         if int(user_row[1] or 0) == 1:
-            return _tsdd_error_response("恩普内部通信号只允许修改一次", 400)
+            return _tsdd_error_response("IM号只允许修改一次", 400)
 
         dup_row = db.execute(
             text("SELECT uid FROM `user` WHERE short_no = :short_no LIMIT 1"),
             {"short_no": raw_short_no},
         ).fetchone()
         if dup_row:
-            return _tsdd_error_response("该恩普内部通信号已被占用，请换一个", 400)
+            return _tsdd_error_response("该IM号已被占用，请换一个", 400)
 
         try:
             res = db.execute(
@@ -254,12 +254,12 @@ def _handle_short_no_update(db: Session, login_uid: str, raw_short_no: Any) -> R
             )
             if (res.rowcount or 0) == 0:
                 db.rollback()
-                return _tsdd_error_response("恩普内部通信号只允许修改一次", 400)
+                return _tsdd_error_response("IM号只允许修改一次", 400)
             db.commit()
             return None
         except IntegrityError:
             db.rollback()
-            return _tsdd_error_response("该恩普内部通信号已被占用，请换一个", 400)
+            return _tsdd_error_response("该IM号已被占用，请换一个", 400)
         except Exception as exc:
             db.rollback()
             logger.warning("更新恩普内部通信号失败 uid=%s: %s", login_uid, exc)
@@ -269,12 +269,12 @@ def _handle_short_no_update(db: Session, login_uid: str, raw_short_no: Any) -> R
     if not rec or int(rec.get("is_destroy", 0) or 0) == 1:
         return _tsdd_error_response("用户信息不存在！", 400)
     if int(rec.get("short_status", 0) or 0) == 1:
-        return _tsdd_error_response("恩普内部通信号只允许修改一次", 400)
+        return _tsdd_error_response("IM号只允许修改一次", 400)
 
     target_lower = raw_short_no.lower()
     for other in _MOCK_IM_USERS.values():
         if str(other.get("short_no") or "").lower() == target_lower:
-            return _tsdd_error_response("该恩普内部通信号已被占用，请换一个", 400)
+            return _tsdd_error_response("该IM号已被占用，请换一个", 400)
 
     rec["short_no"] = raw_short_no
     rec["short_status"] = 1

@@ -220,7 +220,7 @@ class EnpuGroupCallActivity : AppCompatActivity() {
         }
 
         val badge = TextView(this).apply {
-            text = if (callType == "video") "恩普群视频通话邀请" else "恩普群语音通话邀请"
+            text = if (callType == "video") "群视频通话邀请" else "群语音通话邀请"
             setTextColor(Color.parseColor("#93C5FD"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setPadding(dp(14), dp(6), dp(14), dp(6))

@@ -71,7 +71,7 @@ interface DingTalkImportModalProps {
 // 内置在浏览器钉钉审批后台运行的只读一键采集助手脚本（免开放平台权限）
 const DINGTALK_COLLECTOR_SCRIPT = `(() => {
   if (document.getElementById('__enpu_dt_collector__')) {
-    alert('恩普采集助手已在运行中，请查看页面右上角悬浮窗。');
+    alert('IM 采集助手已在运行中，请查看页面右上角悬浮窗。');
     return;
   }
   const map = new Map();
@@ -208,7 +208,7 @@ const DINGTALK_COLLECTOR_SCRIPT = `(() => {
   panel.style.cssText = 'position:fixed;top:16px;right:16px;z-index:2147483647;width:300px;background:#fff;border:2px solid #2563EB;border-radius:12px;box-shadow:0 12px 36px rgba(15,23,42,.22);padding:14px;font-family:system-ui,sans-serif;font-size:13px;color:#1E293B;';
   panel.innerHTML = \`
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-      <strong style="color:#1E40AF;">恩普OA · 钉钉模板采集助手</strong>
+      <strong style="color:#1E40AF;">IM · 钉钉模板采集助手</strong>
       <button id="__enpu_dt_close__" style="border:none;background:none;font-size:16px;cursor:pointer;color:#64748B;">×</button>
     </div>
     <div id="__enpu_dt_stat__" style="background:#EFF6FF;border-radius:8px;padding:8px 10px;margin-bottom:10px;line-height:1.6;">
@@ -509,7 +509,7 @@ export const DingTalkImportModal: React.FC<DingTalkImportModalProps> = ({
                     <ol style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: "#334155", lineHeight: 1.75 }}>
                       <li>用电脑浏览器登录钉钉管理后台 → 进入「<strong>OA审批 → 审批管理</strong>」（看到全部分组卡片页面）。</li>
                       <li>按键盘 <strong>F12</strong> 打开控制台（Console）；如提示安全限制，输入 <code>allow pasting</code> 回车，再粘贴运行上面复制的脚本。</li>
-                      <li>页面右上角出现「<strong>恩普OA · 钉钉模板采集助手</strong>」悬浮窗 → <strong>按 F5 刷新前先点开需要保留的模板</strong>（或直接点「下载 JSON」），然后把下载的文件上传到下方。</li>
+                      <li>页面右上角出现「<strong>IM · 钉钉模板采集助手</strong>」悬浮窗 → <strong>按 F5 刷新前先点开需要保留的模板</strong>（或直接点「下载 JSON」），然后把下载的文件上传到下方。</li>
                     </ol>
                   </div>
 

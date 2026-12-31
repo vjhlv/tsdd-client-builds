@@ -389,22 +389,22 @@ def patch_api_and_electron_config():
     cfg = SRC / "apps/web/src-election/main/confing.ts"
     c = cfg.read_text(encoding="utf-8")
     c = c.replace('appId: "com.tsdaodao.im"', 'appId: "com.enpu.im"')
-    c = c.replace('name: "唐僧叨叨"', 'name: "恩普内部通信"')
+    c = c.replace('name: "唐僧叨叨"', 'name: "IM"')
     c = c.replace("https://api.botgate.cn/", f"{API_BASE}/")
     cfg.write_text(c, encoding="utf-8")
 
     eb = SRC / "apps/web/electron-builder.js"
     e = eb.read_text(encoding="utf-8")
-    e = e.replace('productName: "TangSengDaoDao"', 'productName: "EnpuIM"')
+    e = e.replace('productName: "TangSengDaoDao"', 'productName: "IM"')
     e = e.replace('appId: "com.xinbida.macapp"', 'appId: "com.enpu.im"')
-    e = e.replace('copyright: "Copyright © ShangHaiXinBiDa"', 'copyright: "Copyright © Enpu Internal IM"')
-    e = e.replace('shortcutName: "唐僧叨叨"', 'shortcutName: "恩普内部通信"')
+    e = e.replace('copyright: "Copyright © ShangHaiXinBiDa"', 'copyright: "Copyright © IM"')
+    e = e.replace('shortcutName: "唐僧叨叨"', 'shortcutName: "IM"')
     e = e.replace("https://api.botgate.cn/v1/common/pcupdater/", f"{API_V1}common/pcupdater/")
     e = re.sub(r"electronDownload\s*:\s*\{[\s\S]*?\}\s*,?", "", e, count=1)
     if "NSCameraUsageDescription" not in e and "mac: {" in e:
         e = e.replace(
             "mac: {",
-            'mac: {\n    extendInfo: {\n      NSCameraUsageDescription: "恩普内部通信需要使用摄像头进行视频通话",\n      NSMicrophoneUsageDescription: "恩普内部通信需要使用麦克风进行语音与视频通话",\n    },',
+            'mac: {\n    extendInfo: {\n      NSCameraUsageDescription: "IM 需要使用摄像头进行视频通话",\n      NSMicrophoneUsageDescription: "IM 需要使用麦克风进行语音与视频通话",\n    },',
             1,
         )
     eb.write_text(e, encoding="utf-8")
@@ -556,7 +556,17 @@ def patch_trusted_host_and_internal_ca():
     if ca_file.is_file():
         ca_pem = ca_file.read_text(encoding="utf-8").strip()
 
-    pre_ready_snippet = f'''// EnpuIM 通用自有服务端 TLS 信任保护（严格限定仅匹配内置 API_HOST/ROOT_DOMAIN，绝不放行第三方域名）
+    pre_ready_snippet = f'''// 更名 IM 平滑升级保护：1) 继承旧 EnpuIM userData 避免丢失登录态；2) 清理旧桌面快捷方式
+try {{
+  const appDataDir = app.getPath("appData");
+  const legacyUserData = path.join(appDataDir, "EnpuIM");
+  const newUserData = path.join(appDataDir, "IM");
+  if (fs.existsSync(legacyUserData) && !fs.existsSync(newUserData)) {{
+    app.setPath("userData", legacyUserData);
+  }}
+}} catch (_e) {{}}
+
+// EnpuIM 通用自有服务端 TLS 信任保护（严格限定仅匹配内置 API_HOST/ROOT_DOMAIN，绝不放行第三方域名）
 const ENPU_TRUSTED_API_HOST = {json.dumps(API_HOST)};
 const ENPU_TRUSTED_ROOT_DOMAIN = {json.dumps(ROOT_DOMAIN)};
 const ENPU_INTERNAL_CA_PEM = {json.dumps(ca_pem)};
@@ -619,7 +629,17 @@ app.on("certificate-error", (event: any, _webContents: any, url: string, _error:
       }}
       callback(-3);
     }});
-  }} catch (_e) {{}}'''
+  }} catch (_e) {{}}
+  if (process.platform === "win32") {{
+    try {{
+      const desktopDir = app.getPath("desktop");
+      const newLnk = path.join(desktopDir, "IM.lnk");
+      const oldLnk = path.join(desktopDir, "恩普内部通信.lnk");
+      if (fs.existsSync(newLnk) && fs.existsSync(oldLnk)) {{
+        fs.unlinkSync(oldLnk);
+      }}
+    }} catch (_e) {{}}
+  }}'''
 
     if "ENPU_TRUSTED_ROOT_DOMAIN" not in em:
         em = em.replace(ready_anchor, pre_ready_snippet, 1)
@@ -655,7 +675,7 @@ def patch_win7_compat():
     assert n_tgt == 1, "Win7 补丁：electron-builder.js 未匹配到 win.target"
     e, n_art = re.subn(
         r'artifactName:\s*"\$\{productName\}-Setup-\$\{version\}\.\$\{ext\}"',
-        'artifactName: "EnpuIM-Win7-Setup.${ext}"',
+        'artifactName: "IM-Win7-Setup.${ext}"',
         e,
         count=1,
     )
@@ -850,7 +870,7 @@ function applyStaticTrayAndBadge(force: boolean = false): void {
       if (isOsx) {
         tray.setTitle(unread > 0 ? " " + unread : "");
       } else {
-        tray.setToolTip(unread > 0 ? `恩普内部通信 (${unread} 条未读消息)` : "恩普内部通信");
+        tray.setToolTip(unread > 0 ? `IM (${unread} 条未读消息)` : "IM");
       }
     } catch (_e) {}
   }
@@ -908,10 +928,10 @@ function startAttentionFlash(urgent: boolean = false): void {
     try {
       const tip =
         currentUnreadCount > 0
-          ? `恩普内部通信 (${currentUnreadCount} 条未读消息)`
+          ? `IM (${currentUnreadCount} 条未读消息)`
           : urgent
-          ? "恩普内部通信 - 语音/视频来电"
-          : "恩普内部通信 - 有新消息";
+          ? "IM - 语音/视频来电"
+          : "IM - 有新消息";
       tray.setToolTip(tip);
     } catch (_e) {}
   }
@@ -956,7 +976,7 @@ function updateTray(unread: number = 0, isFlash: boolean = false): any {
     const applyUpdate = () => {
       if (!tray || tray.isDestroyed()) {
         tray = new Tray(trayIcon);
-        tray.setToolTip("恩普内部通信");
+        tray.setToolTip("IM");
 
         tray.on("right-click", () => {
           tray.popUpContextMenu(trayContextMenu);
@@ -1359,7 +1379,7 @@ class Login extends Component<any, LoginState> {
                             <img src={`${process.env.PUBLIC_URL}/logo.png`} alt="logo" />
                         </div>
                         <div className="wk-login-content-slogan">
-                            恩普内部通信
+                            IM
                         </div>
                         <div className="enpu-login-sub">
                             安全高效的企业内部通信平台
@@ -1512,13 +1532,13 @@ def patch_html_strings_and_css():
     h = h.replace('<html lang="en">', '<html lang="zh-CN">')
     h = h.replace('<meta name="theme-color" content="#000000" />', '<meta name="theme-color" content="#4A90E2" />')
     h = h.replace('<meta name="description" content="唐僧叨叨" />', '<meta name="description" content="安全高效的企业内部通信平台" />')
-    h = h.replace("<title>唐僧叨叨</title>", "<title>恩普内部通信</title>")
+    h = h.replace("<title>唐僧叨叨</title>", "<title>IM</title>")
     html_file.write_text(h, encoding="utf-8")
 
     manifest_file = SRC / "apps/web/public/manifest.json"
     manifest = {
-        "short_name": "恩普通信",
-        "name": "恩普内部通信",
+        "short_name": "IM",
+        "name": "IM",
         "icons": [
             {"src": "favicon.ico", "sizes": "64x64 32x32 24x24 16x16", "type": "image/x-icon"},
             {"src": "logo192.png", "type": "image/png", "sizes": "192x192"},
@@ -1532,7 +1552,7 @@ def patch_html_strings_and_css():
 
     app_tsx = SRC / "packages/tsdaodaobase/src/App.tsx"
     a = app_tsx.read_text(encoding="utf-8")
-    a = a.replace('appName: string = "唐僧叨叨";', 'appName: string = "恩普内部通信";')
+    a = a.replace('appName: string = "唐僧叨叨";', 'appName: string = "IM";')
     a = re.sub(
         r'appVersion:\s*string\s*=\s*"[^"]*"',
         f'appVersion: string = "{RELEASE_VERSION}"',
@@ -1556,7 +1576,7 @@ def patch_html_strings_and_css():
     if "更愉快的与朋友交流" in lt:
         lt = lt.replace(
             "更愉快的与朋友交流",
-            '恩普内部通信\n                        </div>\n                        <div className="enpu-login-sub">\n                            安全高效的企业内部通信平台',
+            'IM\n                        </div>\n                        <div className="enpu-login-sub">\n                            安全高效的企业内部通信平台',
             1,
         )
         login_tsx.write_text(lt, encoding="utf-8")
@@ -1568,11 +1588,11 @@ def patch_html_strings_and_css():
         for f in list(root.rglob("*.ts")) + list(root.rglob("*.tsx")):
             txt = f.read_text(encoding="utf-8", errors="ignore")
             txt2 = (
-                txt.replace("唐僧叨叨", "恩普内部通信")
-                   .replace("WuKong ID", "恩普账号")
-                   .replace("悟空ID", "恩普账号")
-                   .replace("悟空 ID", "恩普账号")
-                   .replace("叨叨号", "恩普账号")
+                txt.replace("唐僧叨叨", "IM")
+                   .replace("WuKong ID", "IM号")
+                   .replace("悟空ID", "IM号")
+                   .replace("悟空 ID", "IM号")
+                   .replace("叨叨号", "IM号")
             )
             if txt2 != txt:
                 f.write_text(txt2, encoding="utf-8")

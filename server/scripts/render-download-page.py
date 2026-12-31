@@ -249,9 +249,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>恩普内部通信 · 客户端发行中心与技术手册</title>
+  <title>IM · 客户端发行中心与技术手册</title>
   <meta name="theme-color" content="#4A90E2" />
-  <meta name="description" content="恩普内部通信私有化部署全平台客户端下载中心、安装保活使用手册与版本更新记录" />
+  <meta name="description" content="IM 私有化部署全平台客户端下载中心、安装保活使用手册与版本更新记录" />
   <link rel="icon" href="/favicon.ico" />
   <style>
     :root {
@@ -990,7 +990,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     <div class="topbar-inner">
       <a class="brand" href="#downloads">
         __LOGO_SVG__
-        <span>恩普内部通信</span>
+        <span>IM</span>
         <span class="brand-slash">/ 客户端与文档</span>
       </a>
       <div class="nav-right">
@@ -1102,18 +1102,18 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
               </div>
               <div class="def-row">
                 <div class="def-term"><span class="jewel-dot indigo"></span>添加同事与通话</div>
-                <div class="def-desc">点击「+ → 添加朋友」通过手机号、恩普账号或二维码添加同事。单聊窗口支持 1v1 加密实时语音与视频通话，首次发起请授予麦克风与摄像头权限。</div>
+                <div class="def-desc">点击「+ → 添加朋友」通过手机号、IM号或二维码添加同事。单聊窗口支持 1v1 加密实时语音与视频通话，首次发起请授予麦克风与摄像头权限。</div>
               </div>
             </div>
           </article>
 
           <article class="doc-pane active" id="doc2">
             <h3>02 Android 后台保活与提醒</h3>
-            <p class="doc-lead">私有化部署环境下，恩普内部通信不依赖第三方厂商推送通道，而是通过内置的 <code>EnpuKeepAliveService</code> 前台守护服务维持长连接。为确保锁屏与切后台后消息即时送达，请按以下路径完成三项系统放行：</p>
+            <p class="doc-lead">私有化部署环境下，IM 不依赖第三方厂商推送通道，而是通过内置的 <code>EnpuKeepAliveService</code> 前台守护服务维持长连接。为确保锁屏与切后台后消息即时送达，请按以下路径完成三项系统放行：</p>
             <div class="keycap-row">
               <span class="keycap">设置</span><span class="keycap-sep">›</span>
               <span class="keycap">应用</span><span class="keycap-sep">›</span>
-              <span class="keycap">恩普内部通信</span><span class="keycap-sep">›</span>
+              <span class="keycap">IM</span><span class="keycap-sep">›</span>
               <span class="keycap">通知管理</span>
             </div>
             <div class="def-list">
@@ -1127,13 +1127,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
               </div>
               <div class="def-row">
                 <div class="def-term"><span class="jewel-dot emerald"></span>最近任务卡片加锁</div>
-                <div class="def-desc">呼出系统多任务视图，下拉或长按恩普内部通信卡片并点击锁定图标，避免一键清理误杀进程。鸿蒙 5+ 用户可先装「卓易通」后直接安装本 APK。</div>
+                <div class="def-desc">呼出系统多任务视图，下拉或长按 IM 卡片并点击锁定图标，避免一键清理误杀进程。鸿蒙 5+ 用户可先装「卓易通」后直接安装本 APK。</div>
               </div>
             </div>
             <div class="cmd-label">安装包完整性校验示例（macOS / Linux）：</div>
             <div class="terminal-bar mono">
-              <span><span class="term-prompt">$</span>shasum <span class="term-flag">-a 256</span> EnpuIM-macOS-arm64.dmg</span>
-              <button type="button" class="term-copy" data-copy="shasum -a 256 EnpuIM-macOS-arm64.dmg">复制</button>
+              <span><span class="term-prompt">$</span>shasum <span class="term-flag">-a 256</span> IM-macOS-arm64.dmg</span>
+              <button type="button" class="term-copy" data-copy="shasum -a 256 IM-macOS-arm64.dmg">复制</button>
             </div>
           </article>
 
@@ -1172,7 +1172,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
               </div>
               <div class="def-row">
                 <div class="def-term"><span class="jewel-dot indigo"></span>Windows 7 SP1（32/64 位）</div>
-                <div class="def-desc">老旧办公电脑请下载「<strong>Windows 7 兼容版</strong>」（<code>EnpuIM-Win7-Setup.exe</code>，支持 32 位与 64 位系统自动适配）。已内置老旧集显防白屏保护与缺失根证书直连兜底，安装后即可直接登录聊天、音视频通话与使用审批工作台。</div>
+                <div class="def-desc">老旧办公电脑请下载「<strong>Windows 7 兼容版</strong>」（<code>IM-Win7-Setup.exe</code>，支持 32 位与 64 位系统自动适配）。已内置老旧集显防白屏保护与缺失根证书直连兜底，安装后即可直接登录聊天、音视频通话与使用审批工作台。</div>
               </div>
               <div class="def-row">
                 <div class="def-term"><span class="jewel-dot emerald"></span>macOS 架构区分</div>
@@ -1185,8 +1185,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             </div>
             <div class="cmd-label">macOS 终端一键放行命令：</div>
             <div class="terminal-bar mono">
-              <span><span class="term-prompt">$</span>sudo xattr <span class="term-flag">-rd</span> com.apple.quarantine /Applications/EnpuIM.app</span>
-              <button type="button" class="term-copy" data-copy="sudo xattr -rd com.apple.quarantine /Applications/EnpuIM.app">复制</button>
+              <span><span class="term-prompt">$</span>sudo xattr <span class="term-flag">-rd</span> com.apple.quarantine /Applications/IM.app</span>
+              <button type="button" class="term-copy" data-copy="sudo xattr -rd com.apple.quarantine /Applications/IM.app">复制</button>
             </div>
           </article>
 
@@ -1209,8 +1209,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             </div>
             <div class="cmd-label">Windows PowerShell 校验示例：</div>
             <div class="terminal-bar mono">
-              <span><span class="term-prompt">PS&gt;</span>Get-FileHash .\EnpuIM-Windows-Setup.exe <span class="term-flag">-Algorithm SHA256</span></span>
-              <button type="button" class="term-copy" data-copy="Get-FileHash .\EnpuIM-Windows-Setup.exe -Algorithm SHA256">复制</button>
+              <span><span class="term-prompt">PS&gt;</span>Get-FileHash .\IM-Windows-Setup.exe <span class="term-flag">-Algorithm SHA256</span></span>
+              <button type="button" class="term-copy" data-copy="Get-FileHash .\IM-Windows-Setup.exe -Algorithm SHA256">复制</button>
             </div>
           </article>
         </div>
@@ -1225,7 +1225,7 @@ __CHANGELOG_ROWS__
     </section>
 
     <footer class="footer">
-      <span>恩普内部通信 · 私有化部署内部发行站</span>
+      <span>IM · 私有化部署内部发行站</span>
       <span class="mono">同步时间 __RENDER_TIME__ UTC+8</span>
     </footer>
   </main>
@@ -1394,10 +1394,10 @@ def main() -> None:
     else:
         logo_svg = ""
 
-    apk = find_first(dl_dir, ["EnpuIM-Android.apk", "*.apk"])
-    ipa = find_first(dl_dir, ["EnpuIM-iOS-sideload.ipa", "*.ipa"])
-    exe_win7 = find_first(dl_dir, ["EnpuIM-Win7-Setup.exe", "*Win7*.exe", "*win7*.exe"])
-    exe = find_first(dl_dir, ["EnpuIM-Windows-Setup.exe"])
+    apk = find_first(dl_dir, ["IM-Android.apk", "EnpuIM-Android.apk", "*.apk"])
+    ipa = find_first(dl_dir, ["IM-iOS-sideload.ipa", "EnpuIM-iOS-sideload.ipa", "*.ipa"])
+    exe_win7 = find_first(dl_dir, ["IM-Win7-Setup.exe", "EnpuIM-Win7-Setup.exe", "*Win7*.exe", "*win7*.exe"])
+    exe = find_first(dl_dir, ["IM-Windows-Setup.exe", "EnpuIM-Windows-Setup.exe"])
     if not exe:
         for cand in sorted(dl_dir.glob("*.exe")):
             if exe_win7 and cand == exe_win7:
@@ -1543,7 +1543,7 @@ def main() -> None:
                 "date": latest_date,
                 "title": "最新正式发行版本",
                 "is_current": True,
-                "notes": ["恩普内部通信企业私有化全平台客户端正式版。"],
+                "notes": ["IM 企业私有化全平台客户端正式版。"],
             }
         ]
     hero_tagline = (

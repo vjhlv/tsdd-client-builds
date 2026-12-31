@@ -66,7 +66,7 @@ def get_root_dept(db: Session) -> OrgDept:
     ).first()
     if dept:
         return dept
-    dept = OrgDept(parent_id=0, ancestors="0", name="恩普科技", code="root", sort_order=1, status=1)
+    dept = OrgDept(parent_id=0, ancestors="0", name="总部", code="root", sort_order=1, status=1)
     db.add(dept)
     db.flush()
     return dept

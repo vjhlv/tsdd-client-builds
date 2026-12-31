@@ -307,8 +307,8 @@ ENPU_OA_BRIDGE_JS = r"""(function () {
     },
     {
       prefix: "/workplace",
-      title: "旧版工作台配置已由 EnpuOA 原生替代",
-      desc: "恩普内部通信已深度原生集成企业微信风审批工作台、组织通讯录与自定义流程设计器，请直接在 OA 后台管理。",
+      title: "旧版工作台配置已由 IM 审批工作台原生替代",
+      desc: "IM 已深度原生集成审批工作台、组织通讯录与自定义流程设计器，请直接在 OA 后台管理。",
       target: OA_BASE + "?tab=designer",
       btnText: "前往 OA 流程设计与审批中心 ↗"
     }
@@ -485,7 +485,22 @@ def patch_directory(target_dir: Path) -> None:
         html = html + inject_body
 
     index_html.write_text(html, encoding="utf-8", newline="\n")
-    print(f"[OK] 已为管理后台目录注入统一 OA 样式与冲突菜单治理: {target_dir}")
+    # 幂等将底层原生后台静态包中的旧中文品牌名统一替换为 IM / IM号
+    brand_replaced = 0
+    for asset_file in list(target_dir.rglob("*.html")) + list(target_dir.rglob("*.js")):
+        if asset_file.name == "enpu-oa-bridge.js":
+            continue
+        raw_txt = asset_file.read_text(encoding="utf-8", errors="ignore")
+        new_txt = (
+            raw_txt.replace("恩普内部通信", "IM")
+                   .replace("恩普通信", "IM")
+                   .replace("恩普账号", "IM号")
+                   .replace("恩普号", "IM号")
+        )
+        if new_txt != raw_txt:
+            asset_file.write_text(new_txt, encoding="utf-8", newline="\n")
+            brand_replaced += 1
+    print(f"[OK] 已为管理后台目录注入统一 OA 样式与冲突菜单治理: {target_dir} (品牌替换={brand_replaced})")
 
 
 def patch_tarball(tar_path: Path) -> None:

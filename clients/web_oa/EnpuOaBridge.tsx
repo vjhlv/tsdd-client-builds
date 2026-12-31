@@ -545,7 +545,7 @@ const EnpuOaRouteView: React.FC<{ tab: "approval" | "org" }> = ({ tab }) => {
           key={`enpu-oa-${tab}-${cred.uid}`}
           className="enpu-oa-iframe"
           src={src}
-          title={tab === "approval" ? "恩普审批工作台" : "恩普企业组织架构"}
+          title={tab === "approval" ? "审批工作台" : "企业组织架构"}
           allow="clipboard-read; clipboard-write"
         />
       ) : (

@@ -251,7 +251,7 @@ def test_1v1_regression_and_rtc_web_static_serving():
             resp_web = await client.get("/rtc-web/")
             assert resp_web.status == 200
             html = await resp_web.text()
-            assert "恩普内部通信" in html
+            assert "IM · 多人音视频会议" in html
 
             # 2. 验证 /v1/rtc/health 字段完整
             resp_h = await client.get("/v1/rtc/health")

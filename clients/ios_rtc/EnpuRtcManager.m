@@ -1013,7 +1013,7 @@ static void enpuRtcShowToast(NSString *text) {
     self.ringingLayer = layer;
 
     UILabel *badge = [[UILabel alloc] init];
-    badge.text = self.isVideo ? @"恩普群视频通话邀请" : @"恩普群语音通话邀请";
+    badge.text = self.isVideo ? @"群视频通话邀请" : @"群语音通话邀请";
     badge.textColor = enpuRtcColorHex(0x93C5FD, 1.0);
     badge.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightMedium];
     badge.textAlignment = NSTextAlignmentCenter;

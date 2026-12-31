@@ -87,7 +87,7 @@ interface ReportItem {
 }
 
 const DEFAULT_CONFIG: ImAppConfig = {
-  welcome_message: "欢迎使用恩普内部通信。",
+  welcome_message: "欢迎使用 IM。",
   revoke_second: 120,
   new_user_join_system_group: 1,
   search_by_phone: 1,
@@ -354,7 +354,7 @@ export const ImAdminView: React.FC<Props> = ({ api, userCtx, auditAdminUrl, onTo
     {
       key: "search_by_phone",
       title: "允许通过手机号搜索添加同事",
-      desc: "关闭后员工仅可通过恩普号或企业组织架构通讯录发起聊天。",
+      desc: "关闭后员工仅可通过 IM号或企业组织架构通讯录发起聊天。",
     },
     {
       key: "new_user_join_system_group",

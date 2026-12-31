@@ -1566,7 +1566,7 @@ const EnpuGroupOverlay: React.FC = () => {
             <div className="enpu-rtc-header">
               <div className="enpu-rtc-badge">
                 <span className="enpu-rtc-dot" />
-                <span>恩普群{gState.incomingInvite.callType === "video" ? "视频" : "语音"}通话邀请</span>
+                <span>群{gState.incomingInvite.callType === "video" ? "视频" : "语音"}通话邀请</span>
               </div>
             </div>
             <div className="enpu-rtc-center">
@@ -1611,7 +1611,7 @@ const EnpuGroupOverlay: React.FC = () => {
               src={gState.activeRoom.iframeUrl}
               allow="camera *; microphone *; display-capture *; autoplay *; fullscreen *"
               allowFullScreen
-              title="恩普多人音视频会议室"
+              title="多人音视频会议室"
             />
           </div>
           {gState.activeRoom.minimized && (
@@ -1716,7 +1716,7 @@ const EnpuRtcOverlay: React.FC = () => {
         <div className="enpu-rtc-header">
           <div className="enpu-rtc-badge">
             <span className="enpu-rtc-dot" />
-            <span>{isVideo ? "恩普加密视频通话" : "恩普加密语音通话"}</span>
+            <span>{isVideo ? "加密视频通话" : "加密语音通话"}</span>
           </div>
         </div>
 

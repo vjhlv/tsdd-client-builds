@@ -92,7 +92,7 @@ def make_ops_architecture_svg(version_badge: str = "v1.5.1") -> str:
     """零 CDN 内联矢量 SVG：恩普内部通信全栈私有化部署与端口拓扑图"""
     safe_ver = html.escape(version_badge)
     return f"""<div class="diagram-card">
-<div class="diagram-title">恩普内部通信（EnpuIM {safe_ver}）全栈私有化服务与端口拓扑</div>
+<div class="diagram-title">IM ({safe_ver}) 全栈私有化服务与端口拓扑</div>
 <svg class="diagram-svg" viewBox="0 0 1040 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="全栈服务拓扑">
   <defs>
     <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -304,7 +304,7 @@ def make_five_layer_security_svg() -> str:
     ]
     parts = [
         '<div class="diagram-card">',
-        '<div class="diagram-title">恩普内部通信（EnpuIM）物理服务器五层纵深安全与防攻击防御体系</div>',
+        '<div class="diagram-title">IM 物理服务器五层纵深安全与防攻击防御体系</div>',
         '<svg class="diagram-svg" viewBox="0 0 1040 370" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="五层纵深安全与防攻击体系">',
         '<defs>',
         '<marker id="secArr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">',
@@ -382,7 +382,7 @@ class MarkdownHtmlCompiler:
         self.version_badge = version_badge
         self.toc: List[Dict[str, str]] = []
         self.used_ids: Dict[str, int] = {}
-        self.doc_title: str = "恩普内部通信使用手册"
+        self.doc_title: str = "IM 使用手册"
         self.embedded_image_count: int = 0
 
     def _unique_id(self, raw_title: str) -> str:
@@ -1201,7 +1201,7 @@ HTML_SHELL = r"""<!DOCTYPE html>
         </div>
 
         <footer class="doc-footer">
-          <span>恩普内部通信（EnpuIM）官方配套手册</span>
+          <span>IM 官方配套手册</span>
           <span>提示：点击任意截图可全屏放大 · 点击右上角可一键打印或另存为 PDF</span>
         </footer>
       </article>

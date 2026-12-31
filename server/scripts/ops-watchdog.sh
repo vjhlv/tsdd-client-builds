@@ -318,7 +318,7 @@ emit_fault() {
   local detail="$3"
   local full_text
 
-  full_text="【恩普物理机监控告警】${summary}
+  full_text="【IM 物理机监控告警】${summary}
 主机：${HOST_NAME}
 时间：${NOW_HUMAN}
 故障标识：${fault_key}
@@ -561,4 +561,4 @@ check_raid_and_smart
 check_ups_status
 check_core_services
 check_tls_certs
-echo "[DONE] 恩普物理机巡检完成（主机: ${HOST_NAME}）"
+echo "[DONE] IM 物理机巡检完成（主机: ${HOST_NAME}）"

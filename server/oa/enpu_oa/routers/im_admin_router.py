@@ -25,7 +25,7 @@ router = APIRouter(prefix="/im-admin", tags=["im-admin"])
 _MOCK_GROUPS: list[dict[str, Any]] = [
     {
         "group_no": "grp_all_company",
-        "name": "恩普科技全员大群",
+        "name": "全员大群",
         "status": 1,
         "forbidden": 0,
         "member_count": 28,
@@ -51,7 +51,7 @@ _MOCK_PROHIBIT_WORDS: list[dict[str, Any]] = [
 ]
 
 _MOCK_APP_CONFIG: dict[str, Any] = {
-    "welcome_message": "欢迎使用恩普内部通信，请遵守公司信息安全规范。",
+    "welcome_message": "欢迎使用 IM，请遵守公司信息安全规范。",
     "revoke_second": 120,
     "new_user_join_system_group": 1,
     "search_by_phone": 1,
@@ -70,7 +70,7 @@ _MOCK_NOTICES: list[dict[str, Any]] = [
         "receiver_name": "全体员工",
         "receiver_channel_type": 1,
         "handler_name": "超级管理员",
-        "content": "恩普内部通信已完成全面升级，欢迎使用企业审批与组织架构工作台。",
+        "content": "IM 已完成全面升级，欢迎使用企业审批与组织架构工作台。",
         "created_at": "2026-12-18 09:00:00",
     }
 ]
@@ -100,7 +100,7 @@ class ProhibitWordTogglePayload(BaseModel):
 
 
 class AppConfigPayload(BaseModel):
-    welcome_message: str = "欢迎使用恩普内部通信。"
+    welcome_message: str = "欢迎使用 IM。"
     revoke_second: int = Field(default=120, ge=0, le=86400)
     new_user_join_system_group: int = Field(default=1, ge=0, le=1)
     search_by_phone: int = Field(default=1, ge=0, le=1)

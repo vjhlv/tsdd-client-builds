@@ -314,7 +314,7 @@ class EnpuCallActivity : AppCompatActivity(), EnpuRtcManager.CallEventListener {
         infoContainer.addView(nameView)
 
         val callBadge = TextView(this).apply {
-            text = if (callType == "video") "恩普安全视频通话" else "恩普安全语音通话"
+            text = if (callType == "video") "加密视频通话" else "加密语音通话"
             setTextColor(Color.parseColor("#8AB4E8"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             gravity = Gravity.CENTER

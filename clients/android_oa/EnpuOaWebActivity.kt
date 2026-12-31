@@ -335,7 +335,7 @@ class EnpuOaWebActivity : AppCompatActivity() {
         val uid = WKConfig.getInstance().uid?.trim().orEmpty()
         val token = WKConfig.getInstance().token?.trim().orEmpty()
         if (origin.isEmpty() || uid.isEmpty() || token.isEmpty()) {
-            WKToastUtils.getInstance().showToastNormal("请先登录恩普账号后再打开工作台")
+            WKToastUtils.getInstance().showToastNormal("请先登录 IM 账号后再打开工作台")
             finish()
             return
         }

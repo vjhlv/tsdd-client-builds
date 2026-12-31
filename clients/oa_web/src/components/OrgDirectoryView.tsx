@@ -163,7 +163,7 @@ export const OrgDirectoryView: React.FC<OrgDirectoryViewProps> = ({
     if (bridged) {
       onToast(`正在打开与「${m.real_name}」的聊天会话...`);
     } else {
-      onToast(`已发送与「${m.real_name} (${m.uid})」发起单聊指令（请在恩普 IM 客户端内体验无缝跳转）`);
+      onToast(`已发送与「${m.real_name} (${m.uid})」发起单聊指令（请在 IM 客户端内体验无缝跳转）`);
     }
   };
 
@@ -586,7 +586,7 @@ export const OrgDirectoryView: React.FC<OrgDirectoryViewProps> = ({
                           type="button"
                           className={`oa-btn oa-btn-sm ${isSelf ? "" : "oa-btn-primary"}`}
                           onClick={() => handleOpenChat(m)}
-                          title={isSelf ? "向自己打开会话" : `在恩普 IM 中向 ${m.real_name} 发消息`}
+                          title={isSelf ? "向自己打开会话" : `在 IM 中向 ${m.real_name} 发消息`}
                         >
                           <MessageSquare size={13} /> 发消息
                         </button>

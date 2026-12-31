@@ -36,7 +36,7 @@ def test_seed_defaults_ready(client: TestClient, admin_headers: dict[str, str]):
     tree = dept_resp.json()["tree"]
     assert len(tree) == 1
     root = tree[0]
-    assert root["name"] == "恩普科技"
+    assert root["name"] == "总部"
     assert root["code"] == "enpu_root"
     assert root["ancestors"] == "0"
     child_codes = {c["code"] for c in root["children"]}

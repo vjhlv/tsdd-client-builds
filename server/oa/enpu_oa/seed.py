@@ -929,7 +929,7 @@ def seed_all_defaults(db: Session) -> None:
     # 1. 初始化默认部门树（仅当尚无任何部门时初始化标准示范树）
     has_dept = db.scalars(select(OrgDept).limit(1)).first()
     if not has_dept:
-        root = OrgDept(parent_id=0, ancestors="0", name="恩普科技", code="enpu_root", sort_order=1, status=1)
+        root = OrgDept(parent_id=0, ancestors="0", name="总部", code="enpu_root", sort_order=1, status=1)
         db.add(root)
         db.flush()
         sub_depts = [

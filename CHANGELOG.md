@@ -2,6 +2,11 @@
 
 > 本文件与根目录 [`RELEASE.json`](./RELEASE.json) 保持同步，五端客户端构建、在线检查更新接口及下载中心更新记录均统一以 `RELEASE.json` 为单一权威数据源。
 
+## v1.5.15 (2026-12-31) · 全平台软件统一更名为 IM（支持在线自动升级无损改名）
+- 全面更新六端客户端补丁脚本与原生桥接组件（`patch_android.py`、`patch_ios.py`、`patch_web_desktop.py`、`android_oa/*`、`android_rtc/*`、`ios_rtc/*`、`web_oa/*`、`web_rtc/*`）、OA 工作台（`clients/oa_web`）、多人会议室（`clients/rtc_web`）、底层管理后台补丁（`patch_manager_ui.py`）、下载发行页（`render-download-page.py`）与服务端提示文案：主名称统一为 **IM**，账号短号统一为 **IM号**，工作台/会议室/告警文案全面去除旧品牌字样，默认根部门调整为 **总部**，保留原 EP 图标不变。
+- 自动升级无损迁移保障：严格保持 Android `applicationId=com.test.ts` 与签名密钥、桌面端 `appId=com.enpu.im` 不变；Electron 主进程新增启动前继承旧 `%APPDATA%/EnpuIM` 目录（避免丢失记住密码与登录态）与 Windows 桌面旧快捷方式 `恩普内部通信.lnk` 自动清理逻辑。
+- 更新 `.github/workflows/build.yml` 六端产物命名为 `IM-*`（服务端 `release_router.py` 与 `render-download-page.py` 同时兼容 `IM-*` 与 `EnpuIM-*`），并重新触发全平台六端云编译打包发布。
+
 ## v1.5.14 (2026-12-30) · 新增钉钉 OA 审批模板批量迁移导入工具
 - 新增 `server/oa/enpu_oa/dingtalk_importer.py` 并在 `workflow_router.py` 挂载 `/v1/oa/dingtalk/parse`、`/v1/oa/dingtalk/fetch-openapi`、`/v1/oa/dingtalk/commit`（均受 `wf:template:design` RBAC 保护），支持采集包 `.json`、浏览器 `.har` 与钉钉开放平台 `AppKey/AppSecret` 三种输入源。
 - 完整支持 17 类控件、`TableField` 明细子表、`DDHolidayField` 请假套件展开、数组型日期区间标题清洗及 `processConfig` 条件分支转换；未建号指定审批人自动降级为 `INITIATOR_SELECT` 并保留 `[原: 姓名]` 备注，默认跳过「智能财务」「智能薪酬」「码上放心」等专有套件单据，导入后默认设为停用并支持自动停用同名内置示例模板。

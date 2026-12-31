@@ -149,14 +149,14 @@ jobs:
           test -n "$APK_PATH"
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
           "$APKSIGNER" verify --verbose "$APK_PATH"
-          cp "$APK_PATH" out/EnpuIM-Android.apk
-          ls -lh out/EnpuIM-Android.apk
+          cp "$APK_PATH" out/IM-Android.apk
+          ls -lh out/IM-Android.apk
 
       - name: Upload EnpuIM Android APK
         uses: actions/upload-artifact@v4
         with:
           name: enpu-android-apk
-          path: out/EnpuIM-Android.apk
+          path: out/IM-Android.apk
 
   build-ios:
     name: Build EnpuIM iOS Sideload IPA
@@ -232,14 +232,14 @@ jobs:
           mkdir -p "$APP_BUNDLE/Frameworks"
           cp -R src/Vendor/WebRTC.framework "$APP_BUNDLE/Frameworks/"
           codesign --force --deep --sign - "$APP_BUNDLE"
-          zip -qry out/EnpuIM-iOS-sideload.ipa Payload
-          ls -lh out/EnpuIM-iOS-sideload.ipa
+          zip -qry out/IM-iOS-sideload.ipa Payload
+          ls -lh out/IM-iOS-sideload.ipa
 
       - name: Upload EnpuIM iOS IPA
         uses: actions/upload-artifact@v4
         with:
           name: enpu-ios-ipa
-          path: out/EnpuIM-iOS-sideload.ipa
+          path: out/IM-iOS-sideload.ipa
 
   build-desktop:
     name: Build EnpuIM Desktop & Web (${{ matrix.os }})
@@ -359,7 +359,7 @@ jobs:
           yarn build-ele:win
           mkdir -p ../out
           EXE_FILE=$(ls -1 apps/web/dist-ele/*.exe | head -n 1)
-          cp "$EXE_FILE" ../out/EnpuIM-Windows-Setup.exe
+          cp "$EXE_FILE" ../out/IM-Windows-Setup.exe
           ls -lh ../out/
 
       - name: Build macOS Electron DMG
@@ -373,11 +373,13 @@ jobs:
           set -euo pipefail
           yarn build-ele:mac
           mkdir -p ../out
-          for f in apps/web/dist-ele/*arm64*.dmg; do
-            [ -e "$f" ] && cp "$f" ../out/EnpuIM-macOS-arm64.dmg
-          done
-          for f in apps/web/dist-ele/*x64*.dmg; do
-            [ -e "$f" ] && cp "$f" ../out/EnpuIM-macOS-x64.dmg
+          for f in apps/web/dist-ele/*.dmg; do
+            [ -e "$f" ] || continue
+            if echo "$(basename "$f")" | grep -qi "arm64"; then
+              cp "$f" ../out/IM-macOS-arm64.dmg
+            else
+              cp "$f" ../out/IM-macOS-x64.dmg
+            fi
           done
           ls -lh ../out/
 
@@ -449,11 +451,11 @@ jobs:
           mkdir -p ../out
           EXE_FILE=$(ls -1 apps/web/dist-ele/*.exe | head -n 1)
           test -n "$EXE_FILE"
-          cp "$EXE_FILE" ../out/EnpuIM-Win7-Setup.exe
+          cp "$EXE_FILE" ../out/IM-Win7-Setup.exe
           ls -lh ../out/
 
       - name: Upload EnpuIM Windows 7 Compat Artifact
         uses: actions/upload-artifact@v4
         with:
           name: enpu-desktop-win7
-          path: out/EnpuIM-Win7-Setup.exe
+          path: out/IM-Win7-Setup.exe

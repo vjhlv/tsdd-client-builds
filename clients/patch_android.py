@@ -134,7 +134,7 @@ class EnpuKeepAliveService : Service() {
             )
             val notification = NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_logo)
-                .setContentTitle("恩普内部通信")
+                .setContentTitle("IM")
                 .setContentText("消息实时接收服务运行中")
                 .setContentIntent(pendingIntent)
                 .setOngoing(true)
@@ -559,14 +559,14 @@ def patch_background_push_and_keepalive():
 def patch_strings_and_colors():
     zh_str = SRC / "app/src/main/res/values/strings.xml"
     t = zh_str.read_text(encoding="utf-8")
-    t = re.sub(r'(<string\s+name="app_name"[^>]*>)[^<]*(</string>)', r"\g<1>恩普内部通信\g<2>", t)
+    t = re.sub(r'(<string\s+name="app_name"[^>]*>)[^<]*(</string>)', r"\g<1>IM\g<2>", t)
     t = re.sub(r'(<string\s+name="app_slogan"[^>]*>)[^<]*(</string>)', r"\g<1>安全高效的企业内部通信平台\g<2>", t)
     zh_str.write_text(t, encoding="utf-8")
 
     en_str = SRC / "app/src/main/res/values-en/strings.xml"
     if en_str.exists():
         te = en_str.read_text(encoding="utf-8")
-        te = re.sub(r'(<string\s+name="app_name"[^>]*>)[^<]*(</string>)', r"\g<1>Enpu Internal IM\g<2>", te)
+        te = re.sub(r'(<string\s+name="app_name"[^>]*>)[^<]*(</string>)', r"\g<1>IM\g<2>", te)
         te = re.sub(r'(<string\s+name="app_slogan"[^>]*>)[^<]*(</string>)', r"\g<1>Secure &amp; Efficient Enterprise Messaging\g<2>", te)
         en_str.write_text(te, encoding="utf-8")
 
@@ -574,11 +574,11 @@ def patch_strings_and_colors():
     for f in SRC.rglob("strings.xml"):
         c = f.read_text(encoding="utf-8", errors="ignore")
         c2 = (
-            c.replace("唐僧叨叨", "恩普内部通信")
-             .replace("WuKong ID", "恩普账号")
-             .replace("悟空ID", "恩普账号")
-             .replace("悟空 ID", "恩普账号")
-             .replace("叨叨号", "恩普账号")
+            c.replace("唐僧叨叨", "IM")
+             .replace("WuKong ID", "IM号")
+             .replace("悟空ID", "IM号")
+             .replace("悟空 ID", "IM号")
+             .replace("叨叨号", "IM号")
         )
         if c2 != c:
             f.write_text(c2, encoding="utf-8")

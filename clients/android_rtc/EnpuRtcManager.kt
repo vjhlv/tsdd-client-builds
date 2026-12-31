@@ -1136,7 +1136,7 @@ object EnpuRtcManager {
                         "音视频通话来电",
                         NotificationManager.IMPORTANCE_HIGH
                     ).apply {
-                        description = "恩普内部通信语音与视频通话来电提醒"
+                        description = "IM 语音与视频通话来电提醒"
                         lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                         enableVibration(true)
                         vibrationPattern = longArrayOf(0, 600, 400, 600)
@@ -1283,7 +1283,7 @@ object EnpuRtcManager {
         val uid = WKConfig.getInstance().uid?.trim().orEmpty()
         val token = WKConfig.getInstance().token?.trim().orEmpty()
         if (origin.isEmpty() || uid.isEmpty() || token.isEmpty()) {
-            showToast("请先登录恩普账号")
+            showToast("请先登录 IM 账号")
             return
         }
 

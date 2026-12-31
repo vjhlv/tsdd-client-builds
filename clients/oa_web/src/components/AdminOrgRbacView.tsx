@@ -348,7 +348,7 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
       const res = await api.request<{ synced_count: number }>("/org/sync-im-users", {
         method: "POST",
       });
-      onToast(`同步完成：从恩普 IM 同步了 ${res.synced_count} 名存量用户`);
+      onToast(`同步完成：从 IM 同步了 ${res.synced_count} 名存量用户`);
       onReloadOrgData();
       await loadAllAdminData();
     } catch (err: any) {
@@ -661,12 +661,12 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
 
   const handleCopyCredentials = async (card: CredentialCardState) => {
     const text = [
-      `【恩普内部通信账号通知】`,
+      `【IM 账号通知】`,
       `姓名：${card.real_name}`,
       `登录手机号：${card.mobile}`,
       `登录密码：${card.password}`,
-      card.short_no ? `恩普号：${card.short_no}` : "",
-      `请使用手机号与密码登录「恩普内部通信」手机或电脑客户端。`,
+      card.short_no ? `IM号：${card.short_no}` : "",
+      `请使用手机号与密码登录「IM」手机或电脑客户端。`,
     ]
       .filter(Boolean)
       .join("\n");
@@ -1060,7 +1060,7 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
                   <input
                     className="oa-input"
                     style={{ paddingLeft: 31 }}
-                    placeholder="搜索姓名、工号、恩普号、手机号..."
+                    placeholder="搜索姓名、工号、IM号、手机号..."
                     value={memberKeyword}
                     onChange={(e) => setMemberKeyword(e.target.value)}
                   />
@@ -1146,7 +1146,7 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
                                   fontVariantNumeric: "tabular-nums",
                                 }}
                               >
-                                {m.emp_no} · {m.im_short_no ? `恩普号 ${m.im_short_no}` : `UID ${m.uid.slice(0, 10)}`}
+                                {m.emp_no} · {m.im_short_no ? `IM号 ${m.im_short_no}` : `UID ${m.uid.slice(0, 10)}`}
                               </div>
                             </div>
                           </div>
@@ -1332,7 +1332,7 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
                         <div style={{ minWidth: 0 }}>
                           <div style={{ fontWeight: 700, fontSize: 15, color: "#172A3E" }}>{m.real_name}</div>
                           <div style={{ fontSize: 12, color: "#64748B" }}>
-                            {m.emp_no} · {m.im_short_no ? `恩普号 ${m.im_short_no}` : "未绑定恩普号"}
+                            {m.emp_no} · {m.im_short_no ? `IM号 ${m.im_short_no}` : "未绑定IM号"}
                           </div>
                         </div>
                       </div>
@@ -2283,7 +2283,7 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
             </div>
 
             <div className="oa-modal-body">
-              {/* 顶部：恩普 IM 聊天登录账号一站式配置卡片 */}
+              {/* 顶部：IM 聊天登录账号一站式配置卡片 */}
               <div
                 style={{
                   padding: "12px 14px",
@@ -2303,11 +2303,11 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
                   }}
                 >
                   <div style={{ fontWeight: 700, fontSize: 13.5, color: "#1D4ED8" }}>
-                    恩普 IM 聊天登录账号配置
+                    IM 聊天登录账号配置
                   </div>
                   {memberModal.im_bound ? (
                     <span className="oa-tag oa-tag-APPROVED">
-                      已开通聊天账号{memberModal.im_short_no ? ` · 恩普号 ${memberModal.im_short_no}` : ""}
+                      已开通聊天账号{memberModal.im_short_no ? ` · IM号 ${memberModal.im_short_no}` : ""}
                       {memberModal.im_status === 0 ? "（当前已封禁）" : "（正常）"}
                     </span>
                   ) : (
@@ -3121,12 +3121,12 @@ export const AdminOrgRbacView: React.FC<AdminOrgRbacViewProps> = ({
                 </div>
                 {credentialCard.short_no && (
                   <div>
-                    恩普账号：<code>{credentialCard.short_no}</code>
+                    IM号：<code>{credentialCard.short_no}</code>
                   </div>
                 )}
               </div>
               <div style={{ fontSize: 12, color: "#64748B", marginTop: 10 }}>
-                提示：员工使用上述手机号与密码即可直接登录手机端、电脑端与网页版恩普内部通信，审批与部门权限已自动生效。
+                提示：员工使用上述手机号与密码即可直接登录手机端、电脑端与网页版 IM，审批与部门权限已自动生效。
               </div>
             </div>
             <div className="oa-modal-footer">

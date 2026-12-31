@@ -94,10 +94,10 @@ def patch_api_and_branding():
     plist = SRC / "TangSengDaoDao/Info.plist"
     ptxt = plist.read_text(encoding="utf-8").replace("\r\n", "\n")
     assert "唐僧叨叨" in ptxt, "Info.plist 中未找到唐僧叨叨"
-    ptxt = ptxt.replace("唐僧叨叨", "恩普内部通信")
+    ptxt = ptxt.replace("唐僧叨叨", "IM")
 
-    cam_desc = "“恩普内部通信”需要您的同意，才能访问相机，用于拍照聊天、扫一扫及视频通话"
-    mic_desc = "“恩普内部通信”需要您的同意，才能访问麦克风，用于语音消息、语音通话及视频通话"
+    cam_desc = "“IM”需要您的同意，才能访问相机，用于拍照聊天、扫一扫及视频通话"
+    mic_desc = "“IM”需要您的同意，才能访问麦克风，用于语音消息、语音通话及视频通话"
     ptxt, cam_n = re.subn(
         r"(<key>NSCameraUsageDescription</key>\s*<string>)[^<]*(</string>)",
         rf"\g<1>{cam_desc}\g<2>",
@@ -136,8 +136,8 @@ def patch_api_and_branding():
 
     assert 'self.appName = @"唐僧叨叨";' in c, "WKAppConfig.m 未找到 appName"
     assert 'self.shortName = @"WuKong ID";' in c, "WKAppConfig.m 未找到 shortName"
-    c = c.replace('self.appName = @"唐僧叨叨";', 'self.appName = @"恩普内部通信";', 1)
-    c = c.replace('self.shortName = @"WuKong ID";', 'self.shortName = @"恩普账号";', 1)
+    c = c.replace('self.appName = @"唐僧叨叨";', 'self.appName = @"IM";', 1)
+    c = c.replace('self.shortName = @"WuKong ID";', 'self.shortName = @"IM号";', 1)
 
     old_theme = "self.themeColor = [UIColor colorWithRed:228.0f/255.0f green:99.0f/255.0f blue:66.0f/255.0f alpha:1.0];"
     assert old_theme in c, "WKAppConfig.m 未找到原始 themeColor"
@@ -322,10 +322,10 @@ def patch_api_and_branding():
         for f in list(mroot.rglob("*.strings")) + list(mroot.rglob("*.m")):
             raw_txt = f.read_text(encoding="utf-8", errors="ignore")
             new_txt = (
-                raw_txt.replace("唐僧叨叨", "恩普内部通信")
-                       .replace("WuKong ID", "恩普账号")
-                       .replace("悟空ID", "恩普账号")
-                       .replace("叨叨号", "恩普账号")
+                raw_txt.replace("唐僧叨叨", "IM")
+                       .replace("WuKong ID", "IM号")
+                       .replace("悟空ID", "IM号")
+                       .replace("叨叨号", "IM号")
             )
             if new_txt != raw_txt:
                 f.write_text(new_txt, encoding="utf-8")

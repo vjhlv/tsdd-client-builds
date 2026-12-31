@@ -62,7 +62,7 @@ def create_app(custom_settings: OaSettings | None = None) -> FastAPI:
         yield
 
     app = FastAPI(
-        title="恩普内部通信 · 组织权限与审批工作流引擎 (enpu-oa)",
+        title="IM · 组织权限与审批工作流引擎 (enpu-oa)",
         version="1.0.0",
         lifespan=lifespan,
     )
@@ -105,7 +105,7 @@ def create_app(custom_settings: OaSettings | None = None) -> FastAPI:
         if idx.is_file():
             return FileResponse(idx, headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
         return HTMLResponse(
-            "<h3>恩普内部通信 OA 工作台前端尚未构建</h3><p>请运行 clients/oa_web 构建静态产物。</p>",
+            "<h3>IM OA 工作台前端尚未构建</h3><p>请运行 clients/oa_web 构建静态产物。</p>",
             status_code=200,
         )
 

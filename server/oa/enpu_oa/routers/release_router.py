@@ -37,12 +37,12 @@ logger = logging.getLogger("enpu-oa.release")
 router = APIRouter(prefix="/releases", tags=["releases"])
 
 PACKAGE_SPECS = [
-    ("android", "Android / 鸿蒙", ["EnpuIM-Android.apk", "*.apk"]),
-    ("ios", "iPhone / iPad", ["EnpuIM-iOS-sideload.ipa", "*.ipa"]),
-    ("windows", "Windows 10 / 11", ["EnpuIM-Windows-Setup.exe"]),
-    ("windows_win7", "Windows 7 兼容版", ["EnpuIM-Win7-Setup.exe", "*Win7*.exe"]),
-    ("macos", "macOS (Apple Silicon)", ["*arm64*.dmg"]),
-    ("macos_intel", "macOS (Intel)", ["*x64*.dmg", "*amd64*.dmg"]),
+    ("android", "Android / 鸿蒙", ["IM-Android.apk", "EnpuIM-Android.apk", "*.apk"]),
+    ("ios", "iPhone / iPad", ["IM-iOS-sideload.ipa", "EnpuIM-iOS-sideload.ipa", "*.ipa"]),
+    ("windows", "Windows 10 / 11", ["IM-Windows-Setup.exe", "EnpuIM-Windows-Setup.exe"]),
+    ("windows_win7", "Windows 7 兼容版", ["IM-Win7-Setup.exe", "EnpuIM-Win7-Setup.exe", "*Win7*.exe"]),
+    ("macos", "macOS (Apple Silicon)", ["IM-macOS-arm64.dmg", "*arm64*.dmg"]),
+    ("macos_intel", "macOS (Intel)", ["IM-macOS-x64.dmg", "*x64*.dmg", "*amd64*.dmg"]),
 ]
 
 # 文件哈希与真实安装包版本号内存缓存: (path, mtime_ns, size) -> {"sha256": hex, "sha512_b64": base64, "binary_version": semver}
@@ -178,7 +178,7 @@ def _detect_live_client_binary_version(settings: OaSettings | None) -> str:
     if settings is None or not settings.download_dir.is_dir():
         return ""
     found: list[str] = []
-    for fname in ("EnpuIM-Android.apk", "EnpuIM-iOS-sideload.ipa"):
+    for fname in ("IM-Android.apk", "IM-iOS-sideload.ipa", "EnpuIM-Android.apk", "EnpuIM-iOS-sideload.ipa"):
         fpath = settings.download_dir / fname
         if fpath.is_file():
             ver = _calc_file_hashes(fpath).get("binary_version", "")

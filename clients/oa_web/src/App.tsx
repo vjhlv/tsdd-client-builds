@@ -324,7 +324,7 @@ export const App: React.FC = () => {
         <div className="oa-brand-logo" style={{ width: 44, height: 44, fontSize: 16 }}>
           EP
         </div>
-        <div style={{ fontWeight: 600 }}>正在接入恩普审批与组织架构中心...</div>
+        <div style={{ fontWeight: 600 }}>正在接入审批与组织架构中心...</div>
       </div>
     );
   }
@@ -362,7 +362,7 @@ export const App: React.FC = () => {
               EP
             </div>
             <div style={{ fontSize: 19, fontWeight: 800, color: "#172A3E", textAlign: "center" }}>
-              恩普内部通信 · 审批与组织管理中心
+              IM · 审批与组织管理中心
             </div>
             <div style={{ fontSize: 13, color: "#52657A", marginTop: 6, textAlign: "center" }}>
               企业工作流引擎、可视化表单设计与 RBAC 权限管理后台
@@ -437,7 +437,7 @@ export const App: React.FC = () => {
               lineHeight: 1.5,
             }}
           >
-            普通员工请直接从「恩普内部通信」客户端工作台免密进入审批中心
+            普通员工请直接从「IM」客户端工作台免密进入审批中心
           </div>
         </div>
       </div>
@@ -456,7 +456,7 @@ export const App: React.FC = () => {
       <header className="oa-topbar">
         <div className="oa-brand">
           <span className="oa-brand-logo">EP</span>
-          <span>恩普审批工作台</span>
+          <span>审批工作台</span>
           {liveVersion && (
             <button
               type="button"
