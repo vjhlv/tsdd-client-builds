@@ -163,6 +163,8 @@ export class EnpuOaBridge {
       ? "web"
       : /Mac OS X|Macintosh/i.test(ua)
       ? "macos"
+      : /Windows NT 6\.[123]\b|Electron\/22\.|Chrome\/108\./i.test(ua)
+      ? "windows_win7"
       : "windows";
     const curVer = String((WKApp.config as any)?.appVersion || "0.0.0").trim() || "0.0.0";
 

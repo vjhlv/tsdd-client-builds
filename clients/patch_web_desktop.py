@@ -401,6 +401,26 @@ def patch_api_and_electron_config():
     e = e.replace('shortcutName: "唐僧叨叨"', 'shortcutName: "IM"')
     e = e.replace("https://api.botgate.cn/v1/common/pcupdater/", f"{API_V1}common/pcupdater/")
     e = re.sub(r"electronDownload\s*:\s*\{[\s\S]*?\}\s*,?", "", e, count=1)
+    if not WIN7_COMPAT:
+        nsh_file = SRC / "apps/web/resources/win10-only.nsh"
+        nsh_file.parent.mkdir(parents=True, exist_ok=True)
+        nsh_file.write_text(
+            '!include "WinVer.nsh"\n'
+            "!macro customInit\n"
+            "  ${IfNot} ${AtLeastWin10}\n"
+            '    MessageBox MB_OK|MB_ICONSTOP "当前安装包（IM-Windows-Setup.exe）仅支持 Windows 10 / 11 系统。$\\r$\\n$\\r$\\n检测到当前电脑为 Windows 7 / 8 系统，请下载并安装专用兼容版「IM-Win7-Setup.exe」（在下载中心选择“Windows 7 兼容版”）。"\n'
+            "    Quit\n"
+            "  ${EndIf}\n"
+            "!macroend\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        if 'include: "resources/win10-only.nsh"' not in e and "nsis: {" in e:
+            e = e.replace(
+                "nsis: {",
+                'nsis: {\n    include: "resources/win10-only.nsh",',
+                1,
+            )
     if "NSCameraUsageDescription" not in e and "mac: {" in e:
         e = e.replace(
             "mac: {",
@@ -408,6 +428,23 @@ def patch_api_and_electron_config():
             1,
         )
     eb.write_text(e, encoding="utf-8")
+
+    # 按系统内核自动选择 Electron autoUpdater 通道（Win7/8 走 latest-win7）
+    update_ts = SRC / "apps/web/src-election/main/update.ts"
+    if update_ts.exists():
+        ut = update_ts.read_text(encoding="utf-8").replace("\r\n", "\n")
+        if "autoUpdater.setFeedURL(feedUrl);" in ut:
+            ut = ut.replace(
+                "autoUpdater.setFeedURL(feedUrl);",
+                'const isLegacyWin = process.platform === "win32" && /^(6\\.1|6\\.2|6\\.3)\\./.test(require("os").release());\n'
+                "  autoUpdater.setFeedURL(\n"
+                "    isLegacyWin\n"
+                '      ? ({ provider: "generic", url: feedUrl, channel: "latest-win7" } as any)\n'
+                "      : feedUrl\n"
+                "  );",
+                1,
+            )
+            update_ts.write_text(ut, encoding="utf-8", newline="\n")
     print(f"[Web/Desktop] API 路由 ({API_V1}) 与 Electron 打包配置完成")
 
 

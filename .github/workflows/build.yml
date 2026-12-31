@@ -114,22 +114,15 @@ jobs:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
         run: |
           set -euo pipefail
-          printf "sdk.dir=%s\napplicationId=com.test.ts\n" "$ANDROID_HOME" > src/local.properties
+          printf "sdk.dir=%s\napplicationId=com.enpu.im\n" "$ANDROID_HOME" > src/local.properties
 
-          if [ -n "${ANDROID_KEYSTORE_B64:-}" ]; then
-            echo "$ANDROID_KEYSTORE_B64" | base64 -d > src/tsdd-release.jks
-            echo "Loaded persistent Android release keystore from secret."
-          else
-            keytool -genkeypair -v \
-              -keystore src/tsdd-release.jks \
-              -alias tsdd \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -storepass tsdd123456 \
-              -keypass tsdd123456 \
-              -dname "CN=EnpuIM, OU=IT, O=Enpu, L=SH, ST=SH, C=CN"
+          if [ -z "${ANDROID_KEYSTORE_B64:-}" ]; then
+            echo "::error::ANDROID_KEYSTORE_B64 secret is missing! Refusing to generate ephemeral keystore."
+            exit 1
           fi
+          echo "$ANDROID_KEYSTORE_B64" | base64 -d > src/tsdd-release.jks
+          keytool -list -keystore src/tsdd-release.jks -storepass tsdd123456 -alias tsdd >/dev/null
+          echo "Verified persistent Android release keystore (alias=tsdd)."
 
           python3 -m venv .venv
           .venv/bin/pip install --quiet resvg-py pillow

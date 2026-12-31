@@ -215,6 +215,19 @@ def test_pcupdater_yaml_single_url_and_base64_sha512(client: TestClient, admin_h
     assert 'url: "https://chat.example.com/download/EnpuIM-Win7-Setup.exe"' in r_win7.text
     assert f'sha512: "{expected_win7_sha512}"' in r_win7.text
 
+    # 2b. 智能按 User-Agent 分流：Win7/Electron 22 请求 latest.yml 或 releases/check 自动返回 Win7 兼容版
+    win7_ua = {"User-Agent": "Mozilla/5.0 (Windows NT 6.1; Win64; x64) Chrome/108.0.5359.215 Electron/22.3.27"}
+    win10_ua = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/116.0.5845.82 Electron/26.0.0"}
+    r_auto_w7 = client.get("/v1/common/pcupdater/latest.yml", headers=win7_ua)
+    assert r_auto_w7.status_code == 200
+    assert 'url: "https://chat.example.com/download/EnpuIM-Win7-Setup.exe"' in r_auto_w7.text
+    r_auto_w10 = client.get("/v1/common/pcupdater/latest.yml", headers=win10_ua)
+    assert r_auto_w10.status_code == 200
+    assert 'url: "https://chat.example.com/download/EnpuIM-Windows-Setup.exe"' in r_auto_w10.text
+    r_chk_w7 = client.get("/v1/oa/releases/check?platform=windows&current_version=1.0.0", headers=win7_ua)
+    assert r_chk_w7.status_code == 200
+    assert r_chk_w7.json()["download_url"] == "https://chat.example.com/download/EnpuIM-Win7-Setup.exe"
+
     # 3. 相对路径安装包请求 302 跳转至真实下载文件
     r_redir = client.get("/v1/common/pcupdater/EnpuIM-Windows-Setup.exe", follow_redirects=False)
     assert r_redir.status_code == 302

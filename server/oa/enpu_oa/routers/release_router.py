@@ -344,6 +344,23 @@ def _resolve_base_web_url(settings: OaSettings, request: Request | None = None) 
     return ""
 
 
+def _is_legacy_win7_request(request: Request | None) -> bool:
+    """根据 User-Agent 识别 Windows 7 / 8 / 8.1 或 Electron 22 / Chrome 108 兼容版客户端请求。"""
+    if request is None:
+        return False
+    ua = request.headers.get("User-Agent") or ""
+    return bool(re.search(r"Windows NT 6\.[123]\b|Electron/22\.|Chrome/108\.", ua, re.IGNORECASE))
+
+
+def _resolve_windows_channel_key(platform: str, request: Request | None, packages: list[dict[str, Any]]) -> str:
+    norm = platform.strip().lower()
+    if norm == "windows" and _is_legacy_win7_request(request):
+        win7_pkg = next((p for p in packages if p["platform"] == "windows_win7" and p["exists"]), None)
+        if win7_pkg:
+            return "windows_win7"
+    return norm
+
+
 def _resolve_platform_download_url(platform: str, base_web_url: str, packages: list[dict[str, Any]]) -> str:
     plat = platform.strip().lower()
     portal_url = f"{base_web_url}/download/" if base_web_url else "/download/"
@@ -579,7 +596,8 @@ def check_client_update(
 
     base_web_url = _resolve_base_web_url(settings, request)
     packages = scan_download_packages(settings, base_web_url)
-    download_url = _resolve_platform_download_url(platform, base_web_url, packages)
+    effective_platform = _resolve_windows_channel_key(platform, request, packages)
+    download_url = _resolve_platform_download_url(effective_platform, base_web_url, packages)
     portal_url = f"{base_web_url}/download/" if base_web_url else "/download/"
 
     need_update = has_newer_version(
@@ -784,6 +802,8 @@ def serve_electron_pcupdater(
         return Response(status_code=204)
 
     packages = scan_download_packages(settings, base_web_url)
+    if lower_name == "latest.yml":
+        plat_key = _resolve_windows_channel_key(plat_key, request, packages)
     pkg = next((p for p in packages if p["platform"] == plat_key), None)
     if not pkg or not pkg["exists"] or not pkg["sha512_b64"]:
         return Response(status_code=204)
@@ -847,7 +867,8 @@ def serve_native_appversion_check(
 
     base_web_url = _resolve_base_web_url(settings, request)
     packages = scan_download_packages(settings, base_web_url)
-    dl_url = _resolve_platform_download_url(norm_os, base_web_url, packages)
+    effective_os = _resolve_windows_channel_key(norm_os, request, packages)
+    dl_url = _resolve_platform_download_url(effective_os, base_web_url, packages)
     if not dl_url:
         return {}
     target_rel = db.scalars(select(SysRelease).where(SysRelease.version == target_ver)).first() or cur_rel
@@ -881,8 +902,9 @@ def serve_native_updater_check(
 
     base_web_url = _resolve_base_web_url(settings, request)
     packages = scan_download_packages(settings, base_web_url)
-    pkg = next((p for p in packages if p["platform"] == norm_os), None)
-    dl_url = _resolve_platform_download_url(norm_os, base_web_url, packages)
+    effective_os = _resolve_windows_channel_key(norm_os, request, packages)
+    pkg = next((p for p in packages if p["platform"] == effective_os), None)
+    dl_url = _resolve_platform_download_url(effective_os, base_web_url, packages)
     if not dl_url:
         return Response(status_code=204)
     target_rel = db.scalars(select(SysRelease).where(SysRelease.version == target_ver)).first() or cur_rel

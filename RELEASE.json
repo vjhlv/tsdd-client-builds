@@ -1,8 +1,8 @@
 {
-  "current_version": "1.5.15",
-  "version_code": 26,
+  "current_version": "1.5.16",
+  "version_code": 27,
   "release_date": "2026-12-31",
-  "hero_tagline": "全平台软件名称与界面文字统一更名为 IM（保留原 EP 图标），支持手机与电脑端在线自动升级直接改名且保留全部聊天记录与登录态",
+  "hero_tagline": "固化 Android 永久签名并支持旧版一键升级过渡，全面修复 Windows 7 启动报 DiscardVirtualMemory 错误并自动分流兼容版",
   "is_force": false,
   "packages": {
     "android": "IM-Android.apk",
@@ -13,6 +13,17 @@
     "macos_intel": "IM-macOS-x64.dmg"
   },
   "releases": [
+    {
+      "version": "1.5.16",
+      "version_code": 27,
+      "date": "2026-12-31",
+      "title": "修复 Android 自动升级签名冲突与 Windows 7 启动报错",
+      "is_force": false,
+      "notes": [
+        "Android 端固化永久生产签名密钥（禁止云端临时随机生成），并将正式包名切换为 com.enpu.im：旧版手机点击「立即升级」不再提示签名冲突，安装完成后自动弹窗一键引导卸载旧版「恩普内部通信」，后续所有版本均支持无缝原地覆盖升级。",
+        "修复 Windows 7 电脑误装 Win10/11 版导致启动报「无法定位程序输入点 DiscardVirtualMemory」的问题：服务端与客户端自动识别 Windows 7 / 8 内核并分发专用兼容版（IM-Win7-Setup.exe），同时为 Win10/11 标准安装包新增系统版本前置拦截提示。"
+      ]
+    },
     {
       "version": "1.5.15",
       "version_code": 26,

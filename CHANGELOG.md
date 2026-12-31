@@ -2,6 +2,15 @@
 
 > 本文件与根目录 [`RELEASE.json`](./RELEASE.json) 保持同步，五端客户端构建、在线检查更新接口及下载中心更新记录均统一以 `RELEASE.json` 为单一权威数据源。
 
+## v1.5.16 (2026-12-31) · 修复 Android 自动升级签名冲突与 Windows 7 启动报错
+- **Android 签名固化与旧版无缝过渡**：
+  - 仓库 Secret `ANDROID_KEYSTORE_B64` 固化永久 RSA-2048 签名密钥（同时离线备份于服务器 `/opt/tsdd/android-release.jks`），并在 `.github/workflows/build.yml` 移除临时随机生成密钥兜底逻辑，缺失 Secret 时直接中止构建。
+  - 将 Android `applicationId` 从测试包名 `com.test.ts` 切换为正式包名 `com.enpu.im`（保持 `namespace "com.test.ts"` 兼容既有 `R`/DataBinding），解决旧版 `v1.5.9` 在线升级报「签名冲突」的问题；新版启动后若检测到旧版 `com.test.ts` 会弹窗提供「一键卸载旧版」。
+  - 顺带修复 `WKIMUtils.java` 兜底标题残留与 `DownloadApkUtils.java` 语义化版本号去点转整数比较隐患。
+- **Windows 7 自动分流与安装包防呆拦截**：
+  - `server/oa/enpu_oa/routers/release_router.py` 新增 `_is_legacy_win7_request(request)`，在 `latest.yml`、`/v1/oa/releases/check`、`/v1/common/appversion/windows/*` 与 `/v1/common/updater/windows/*` 中自动识别 Windows 7/8 与 Electron 22 / Chrome 108 客户端并分发 `IM-Win7-Setup.exe`。
+  - `clients/web_oa/EnpuOaBridge.tsx` 与 `update.ts` 显式区分 `windows_win7` / `latest-win7` 更新通道；标准 Win10/11 安装包注入 NSIS `win10-only.nsh` 系统版本前置校验，防止在 Win7/8 上误装后启动报 `KERNEL32.dll!DiscardVirtualMemory`。
+
 ## v1.5.15 (2026-12-31) · 全平台软件统一更名为 IM（支持在线自动升级无损改名）
 - 全面更新六端客户端补丁脚本与原生桥接组件（`patch_android.py`、`patch_ios.py`、`patch_web_desktop.py`、`android_oa/*`、`android_rtc/*`、`ios_rtc/*`、`web_oa/*`、`web_rtc/*`）、OA 工作台（`clients/oa_web`）、多人会议室（`clients/rtc_web`）、底层管理后台补丁（`patch_manager_ui.py`）、下载发行页（`render-download-page.py`）与服务端提示文案：主名称统一为 **IM**，账号短号统一为 **IM号**，工作台/会议室/告警文案全面去除旧品牌字样，默认根部门调整为 **总部**，保留原 EP 图标不变。
 - 自动升级无损迁移保障：严格保持 Android `applicationId=com.test.ts` 与签名密钥、桌面端 `appId=com.enpu.im` 不变；Electron 主进程新增启动前继承旧 `%APPDATA%/EnpuIM` 目录（避免丢失记住密码与登录态）与 Windows 桌面旧快捷方式 `恩普内部通信.lnk` 自动清理逻辑。

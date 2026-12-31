@@ -521,7 +521,7 @@
 </svg>
 
       <span class="brand-title">IM（v1.5.15）管理员与全端软件安装使用手册</span>
-      <span class="ver-pill">v1.5.15</span>
+      <span class="ver-pill">v1.5.16</span>
     </div>
     <div class="top-actions">
       
@@ -565,7 +565,7 @@
           <h1>IM（v1.5.15）管理员与全端软件安装使用手册</h1>
           <div class="hero-meta">
             <span>📘 单文件离线图文版（图片全部内嵌，离线秒开）</span>
-            <span>🕒 生成时间：2026-12-31 14:39 UTC+8</span>
+            <span>🕒 生成时间：2026-12-31 15:25 UTC+8</span>
             <span>✅ 内嵌高清实景截图：9 张（含矢量流程图）</span>
           </div>
         </div>
@@ -593,10 +593,11 @@
 <ol><li>在下载中心点击 <strong><code>下载 Windows 10/11 安装包 (.exe)</code></strong>，保存 <code>EnpuIM-Windows-Setup.exe</code>。</li><li>双击安装包启动向导：<div class="sub-li">• 企业内网自编译软件未购买商业应用商店签名，首次运行可能弹出蓝色 <strong>「Windows 已保护你的电脑（SmartScreen）」</strong> 提示；</div><div class="sub-li">• 点击窗口里的文字链接 <strong>「更多信息」</strong> → 再点下方出现的 <strong>「仍要运行」</strong> 按钮即可放行。</div></li><li>按提示点击「下一步」完成安装，桌面自动生成 <strong>「恩普内部通信」</strong> 图标。</li><li><strong>日常常驻与消息闪烁提醒</strong>：<div class="sub-li">• 点击右上角 <code>×</code> 会默认最小化到屏幕右下角系统托盘继续接收消息；如需彻底退出，右键点击右下角托盘图标选择「退出」。</div><div class="sub-li">• <strong>新消息与来电强提醒（v1.5.4+）</strong>：当窗口最小化、隐藏在托盘或处于后台办公状态时，一旦收到新聊天消息、审批通知或语音/视频来电，<strong>任务栏图标自动橙色高亮闪烁并叠加红色未读角标，右下角托盘图标同步红点闪烁</strong>（macOS 同步支持 Dock 弹跳与未读角标）；点击任务栏或托盘唤起主窗口，或在手机端读完未读消息后自动停止闪烁。</div></li></ol>
 <hr class="sec-divider" />
 <h3 id="22-windows-7-sp1-老旧办公电脑兼容版3264-位通用">2.2 Windows 7 SP1 老旧办公电脑兼容版（32/64 位通用）</h3>
-<ul><li>老旧 Windows 7 / 8.1 电脑请务必下载清单中的 <strong><code>Windows 7 兼容版</code></strong>（<code>EnpuIM-Win7-Setup.exe</code>）。</li><li>兼容版自动适配 32 位与 64 位系统，内置<strong>老旧显卡防白屏保护</strong>与<strong>老系统缺失证书兼容处理</strong>，安装后同样可流畅聊天、接打音视频通话与使用审批工作台。</li></ul>
+<ul><li>老旧 Windows 7 / 8.1 电脑请务必下载清单中的 <strong><code>Windows 7 兼容版</code></strong>（<code>IM-Win7-Setup.exe</code>）。</li><li>若误将 Windows 10/11 标准版（<code>IM-Windows-Setup.exe</code>）拷到 Windows 7/8 电脑运行，安装器会在安装前自动弹窗拦截并提示改用兼容版，避免装完启动报 <code>KERNEL32.dll</code> 缺少 <code>DiscardVirtualMemory</code> 错误；已安装的旧版兼容客户端点击检查更新时也会自动分流至 <code>IM-Win7-Setup.exe</code>。</li><li>兼容版自动适配 32 位与 64 位系统，内置<strong>老旧显卡防白屏保护</strong>与<strong>老系统缺失证书兼容处理</strong>，安装后同样可流畅聊天、接打音视频通话与使用审批工作台。</li></ul>
 <hr class="sec-divider" />
 <h3 id="23-macos-苹果电脑安装与首次安全放行">2.3 macOS 苹果电脑安装与首次安全放行</h3>
-<ol><li><strong>确认芯片型号</strong>：点击 Mac 左上角苹果图标 <strong><code></code> → 「关于本机」</strong>：<div class="sub-li">• 显示 <strong>Apple M1 / M2 / M3 / M4</strong> → 下载 <code>EnpuIM-macOS-arm64.dmg</code>；</div><div class="sub-li">• 显示 <strong>Intel Core</strong> → 下载 <code>EnpuIM-macOS-x64.dmg</code>。</div></li><li>双击打开 <code>.dmg</code>，将左侧 <strong>「恩普内部通信」</strong> 拖入右侧 <strong>「应用程序（Applications）」</strong> 文件夹。</li><li><strong>首次打开放行（二选一，仅需操作一次）</strong>：<div class="sub-li">• <strong>方法 A（推荐，界面点击）</strong>：双击打开如提示 <em>“无法打开，因为无法验证开发者 / 已损坏”</em>，先点「好」，再打开 <strong>「系统设置 → 隐私与安全性」</strong>，拉到底部点击 <strong>「仍要打开」</strong> 并输入开机密码。</div><div class="sub-li">• <strong>方法 B（终端一键解除拦截）</strong>：打开「终端」粘贴下方命令回车并输入开机密码即可：</div><div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code>sudo xattr -rd com.apple.quarantine /Applications/EnpuIM.app</code></pre></div></li></ol>
+<ol><li><strong>确认芯片型号</strong>：点击 Mac 左上角苹果图标 <strong><code></code> → 「关于本机」</strong>：<div class="sub-li">• 显示 <strong>Apple M1 / M2 / M3 / M4</strong> → 下载 <code>IM-macOS-arm64.dmg</code>；</div><div class="sub-li">• 显示 <strong>Intel Core</strong> → 下载 <code>IM-macOS-x64.dmg</code>。</div></li><li>双击打开 <code>.dmg</code>，将左侧 <strong>「IM」</strong> 拖入右侧 <strong>「应用程序（Applications）」</strong> 文件夹。</li><li><strong>首次打开放行（二选一，仅需操作一次）</strong>：<div class="sub-li">• <strong>方法 A（推荐，界面点击）</strong>：双击打开如提示 <em>“无法打开，因为无法验证开发者 / 已损坏”</em>，先点「好」，再打开 <strong>「系统设置 → 隐私与安全性」</strong>，拉到底部点击 <strong>「仍要打开」</strong> 并输入开机密码。</div><div class="sub-li">• <strong>方法 B（终端一键解除拦截）</strong>：打开「终端」粘贴下方命令回车并输入开机密码即可：</div><div class="code-box"><div class="code-head"><span>BASH</span><button type="button" class="copy-code-btn" onclick="copyCode(this)">复制命令</button></div><pre><code>sudo xattr -rd com.apple.quarantine /Applications/IM.app</code></pre></div></li></ol>
+<blockquote class="callout"><strong>Android 旧版（v1.5.9 及更早版本）升级提示</strong>：<code>v1.5.16</code> 起已固化永久企业签名密钥并将正式包名切换为 <code>com.enpu.im</code>。旧版手机点击「立即升级」可直接安装新版 <strong>IM</strong>（不再报签名冲突），首次打开新版后会弹出「升级完成：请卸载旧版」提示，点击「一键卸载旧版」即可移除旧版「恩普内部通信」图标，后续版本全部支持原地无损覆盖升级。</blockquote>
 <hr class="sec-divider" />
 <h3 id="24-android-安卓手机-鸿蒙-harmonyos-安装与后台保活必读">2.4 Android 安卓手机 &amp; 鸿蒙 HarmonyOS 安装与后台保活（必读）</h3>
 <ol><li><strong>下载安装</strong>：<div class="sub-li">• 使用手机自带浏览器扫描下载页右侧二维码，下载并安装 <code>EnpuIM-Android.apk</code>；若遇「未知来源应用 / 纯净模式拦截」，选择 <strong>「允许本次安装 / 继续安装」</strong>。</div><div class="sub-li">• <strong>华为纯血鸿蒙 HarmonyOS 5+（NEXT）用户</strong>：请先在华为应用市场搜索安装华为官方免费的 <strong>「卓易通」</strong>，随后直接点击 <code>EnpuIM-Android.apk</code> 即可顺利安装运行。</div></li><li><strong>必做 3 步后台保活设置（防锁屏漏消息）</strong>：<blockquote class="callout">为保证企业消息 100% 私密不经过第三方推送云，安卓/鸿蒙端通过应用内置的后台守护服务保持实时在线。安装后请务必一次性完成以下 3 步放行：</blockquote><div class="sub-li">• <strong>第 ① 步（通知与锁屏横幅）</strong>：打开 <code>设置 → 应用 → 恩普内部通信 → 通知管理</code> → 开启「允许通知」，在 <strong><code>enpu_msg_high_v2</code></strong> 渠道打开 <strong>锁屏显示、横幅弹窗、铃声与震动</strong>；请勿关闭状态栏常驻的静音守护条。</div><div class="sub-li">• <strong>第 ② 步（电池无限制与自启动）</strong>：将应用电池优化设为 <strong>「无限制 / 允许后台高耗电」</strong>，并开启 <strong>「允许自启动」</strong> 与 <strong>「允许关联启动」</strong>。</div><div class="sub-li">• <strong>第 ③ 步（多任务卡片加锁）</strong>：呼出手机最近任务列表，<strong>下拉或长按</strong>「恩普内部通信」卡片并点击 <strong>锁定图标</strong>，避免一键清理内存误杀。</div></li></ol>

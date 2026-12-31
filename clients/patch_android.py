@@ -262,6 +262,9 @@ def patch_api_and_gradle():
 
     gradle_file = SRC / "app/build.gradle"
     g = gradle_file.read_text(encoding="utf-8").replace("\r\n", "\n")
+    # 固定 namespace 为 com.test.ts 以兼容全部既有 R/DataBinding 引用，同时允许 applicationId 切换为正式包名 com.enpu.im
+    g, ns_cnt = re.subn(r"\bnamespace\s+appId\b", 'namespace "com.test.ts"', g, count=1)
+    assert ns_cnt == 1, "未匹配到 app/build.gradle 中的 namespace appId"
     signing_block = "\n".join([
         "android {",
         "    signingConfigs {",
@@ -331,9 +334,22 @@ def patch_background_push_and_keepalive():
     svc_file = SRC / "app/src/main/java/com/test/demo2/EnpuKeepAliveService.kt"
     write_lf(svc_file, KEEPALIVE_SERVICE_KT)
 
-    # 4. AndroidManifest.xml 补齐 Android 14 FOREGROUND_SERVICE_DATA_SYNC / USE_FULL_SCREEN_INTENT 权限与组件声明
+    # 4. AndroidManifest.xml 补齐 Android 14 FOREGROUND_SERVICE_DATA_SYNC / USE_FULL_SCREEN_INTENT / REQUEST_DELETE_PACKAGES 权限与组件声明
     manifest = SRC / "app/src/main/AndroidManifest.xml"
     mf = manifest.read_text(encoding="utf-8").replace("\r\n", "\n")
+    if "REQUEST_DELETE_PACKAGES" not in mf:
+        mf = mf.replace(
+            '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />',
+            '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n'
+            '    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />',
+            1,
+        )
+    if '<package android:name="com.test.ts" />' not in mf:
+        mf = mf.replace(
+            '<package android:name="com.tencent.mm" />',
+            '<package android:name="com.tencent.mm" />\n        <package android:name="com.test.ts" />',
+            1,
+        )
     if "FOREGROUND_SERVICE_DATA_SYNC" not in mf:
         mf = mf.replace(
             '<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
@@ -411,16 +427,51 @@ def patch_background_push_and_keepalive():
     assert old_init_all_tail in ts, "TSApplication.kt 未找到 initAll() 尾部调用"
     ts = ts.replace(old_init_all_tail, new_init_all_tail, 1)
 
-    # 5b. onActivityResumed 中进入主页后自动拉起前台保活服务并确保 RTC 信令与 OA 待办角标同步
+    # 5b. onActivityResumed 中进入主页后自动拉起前台保活服务并确保 RTC 信令与 OA 待办角标同步，并一次性引导卸载旧版 com.test.ts
     old_resumed = """            override fun onActivityResumed(p0: Activity) {
                 ActManagerUtils.getInstance().currentActivity = p0
             }"""
-    new_resumed = """            override fun onActivityResumed(p0: Activity) {
+    new_resumed = """            private var legacyAppChecked = false
+
+            override fun onActivityResumed(p0: Activity) {
                 ActManagerUtils.getInstance().currentActivity = p0
                 if (!TextUtils.isEmpty(WKConfig.getInstance().token) && p0.javaClass.name.endsWith("TabActivity")) {
                     EnpuKeepAliveService.start(this@TSApplication)
                     EnpuRtcManager.ensureConnected()
                     EnpuOaManager.refreshBadgeFromServer()
+                }
+                if (!legacyAppChecked && packageName != "com.test.ts" && (p0.javaClass.name.endsWith("MainActivity") || p0.javaClass.name.endsWith("TabActivity"))) {
+                    legacyAppChecked = true
+                    val hasLegacy = try {
+                        packageManager.getPackageInfo("com.test.ts", 0)
+                        true
+                    } catch (_: Throwable) {
+                        false
+                    }
+                    if (hasLegacy) {
+                        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                            try {
+                                if (!p0.isFinishing && !p0.isDestroyed) {
+                                    android.app.AlertDialog.Builder(p0)
+                                        .setTitle("升级完成：请卸载旧版")
+                                        .setMessage("新版「IM」已安装就绪！检测到手机中仍保留旧版「恩普内部通信」，请点击下方按钮卸载旧版，避免桌面出现两个图标或重复收到消息通知。")
+                                        .setPositiveButton("一键卸载旧版") { _, _ ->
+                                            try {
+                                                val delIntent = android.content.Intent(
+                                                    android.content.Intent.ACTION_DELETE,
+                                                    android.net.Uri.parse("package:com.test.ts")
+                                                )
+                                                p0.startActivity(delIntent)
+                                            } catch (_: Throwable) {
+                                            }
+                                        }
+                                        .setNegativeButton("稍后", null)
+                                        .show()
+                                }
+                            } catch (_: Throwable) {
+                            }
+                        }, 400L)
+                    }
                 }
             }"""
     assert old_resumed in ts, "TSApplication.kt 未找到 onActivityResumed"
@@ -542,7 +593,7 @@ def patch_background_push_and_keepalive():
     iu = iu.replace(old_notice_guard, new_notice_guard, 1)
 
     old_title = "String showTitle = TextUtils.isEmpty(channel.channelRemark) ? channel.channelName : channel.channelRemark;"
-    new_title = 'String showTitle = (channel != null && !TextUtils.isEmpty(channel.channelRemark)) ? channel.channelRemark : ((channel != null && !TextUtils.isEmpty(channel.channelName)) ? channel.channelName : "恩普内部通信");'
+    new_title = 'String showTitle = (channel != null && !TextUtils.isEmpty(channel.channelRemark)) ? channel.channelRemark : ((channel != null && !TextUtils.isEmpty(channel.channelName)) ? channel.channelName : "IM");'
     assert old_title in iu, "WKIMUtils.java 未找到 showTitle 定义"
     iu = iu.replace(old_title, new_title, 1)
 
@@ -553,6 +604,24 @@ def patch_background_push_and_keepalive():
     iu = iu.replace(old_notify, new_notify, 1)
 
     im_utils.write_text(iu, encoding="utf-8")
+
+    # 9. DownloadApkUtils.java: 修复语义化版本号去点转整数比较（例如 1.5.16 -> 1516 > 1.6.0 -> 160）的隐患
+    dl_utils = SRC / "wkbase/src/main/java/com/chat/base/utils/DownloadApkUtils.java"
+    if dl_utils.exists():
+        du = dl_utils.read_text(encoding="utf-8").replace("\r\n", "\n")
+        old_ver_cmp = re.compile(
+            r"int appVersionCode = Integer\.valueOf\(pkgInfo\.versionName\.replaceAll\([^)]+\)\);\s*"
+            r"int netVersion = Integer\.valueOf\(version\.replaceAll\([^)]+\)\.trim\(\)\);\s*"
+            r"if \(netVersion >= appVersionCode\) \{",
+            re.MULTILINE,
+        )
+        new_ver_cmp = (
+            "if (pkgInfo != null && pkgInfo.versionName != null && version != null "
+            "&& pkgInfo.versionName.trim().equals(version.trim())) {"
+        )
+        du2, cnt_du = old_ver_cmp.subn(new_ver_cmp, du, count=1)
+        if cnt_du == 1:
+            write_lf(dl_utils, du2)
     print("[Android] 后台不断连、前台保活服务与高优先级横幅通知补丁全部应用完成！")
 
 
